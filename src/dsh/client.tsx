@@ -127,7 +127,7 @@ function TasksIcon({ size = 18 }: { size?: number }) {
 // Workspace list is read injection-free from `workspaces` (owned by a package
 // this plugin does not depend on directly), so a Client without it degrades to
 // a plain `cwd` instead of parking the whole plugin.
-export const inject = ['slots', 'remote', 'remote.session', 'resources', 'sidebarRightTabs', 'sessions', 'uiWorkspace'];
+export const inject = ['slots', 'remote', 'remote.session', 'resources', 'sidebarRightTabs', 'sessions', 'uiWorkspace', 'uiSession'];
 
 export async function apply(ctx: ClientContext): Promise<void> {
   try {

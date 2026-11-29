@@ -180,10 +180,28 @@ function countRunningSubagents(
   return count;
 }
 
+/** Resolve the session-status store across DSH versions: 0.2.3 exposes it as the
+ * separate `uiSession.sessionStatus` service, while 0.2.2 hangs it off `uiSession`. */
+function sessionStatusFace(scope: DshAdapterScope): UiSessionService['sessionStatus'] | undefined {
+  try {
+    const direct = scope.get('uiSession.sessionStatus') as { getSnapshot?: unknown; subscribe?: unknown } | undefined;
+    if (direct !== undefined && typeof direct.getSnapshot === 'function' && typeof direct.subscribe === 'function') {
+      return direct as unknown as UiSessionService['sessionStatus'];
+    }
+  } catch {
+    // fall through to the pre-0.2.3 shape
+  }
+  try {
+    return (scope.get('uiSession') as UiSessionService | undefined)?.sessionStatus;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Merges the Client's session stores into one display-only status snapshot. */
 function collectSessionStatuses(scope: DshAdapterScope): Map<string, SessionStatus> {
   const catalog = (scope.get('sessions') as SessionCatalogService | undefined)?.list.getSnapshot();
-  const status = (scope.get('uiSession') as UiSessionService | undefined)?.sessionStatus.getSnapshot();
+  const status = sessionStatusFace(scope)?.getSnapshot();
   const archived = new Set((scope.get('workspaces') as WorkspaceService | undefined)
     ?.list.getSnapshot().archivedSessionIds ?? []);
   const result = new Map<string, SessionStatus>();
@@ -237,7 +255,7 @@ export function createSessionStatusSource(scope: DshAdapterScope): SessionStatus
   };
   const ensure = () => {
     wire('sessions', (scope.get('sessions') as SessionCatalogService | undefined)?.list);
-    wire('uiSession', (scope.get('uiSession') as UiSessionService | undefined)?.sessionStatus);
+    wire('uiSession', sessionStatusFace(scope));
     wire('workspaces', (scope.get('workspaces') as WorkspaceService | undefined)?.list);
   };
   return {
