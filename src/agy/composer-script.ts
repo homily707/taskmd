@@ -252,7 +252,7 @@ export function buildComposerInjectionScript(): string {
     if (active) {
       btn.classList.add('is-active');
       label.textContent = cid ? active.title : (active.title + ' (待绑定)');
-      var pathSuffix = active.path ? ('\n目录：' + active.path) : '';
+      var pathSuffix = active.path ? ('\\n目录：' + active.path) : '';
       btn.title = (cid ? ('当前已关联任务：' + active.title) : ('发送消息后自动绑定到：' + active.title)) + pathSuffix;
     } else {
       btn.classList.remove('is-active');

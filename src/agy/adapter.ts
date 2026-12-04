@@ -21,10 +21,6 @@ export interface WindowSidecar {
   fetch(url: string, options?: RequestInit): Promise<Response>;
   getWorkspaceUris(): Promise<string[]>;
   onWorkspaceChange?(listener: (uris: string[]) => void): () => void;
-  agent?: {
-    sendMessage(message: string, conversationId?: string): Promise<unknown>;
-    startConversation(message: string, title?: string): Promise<unknown>;
-  };
   ui?: {
     toggleAuxPane?(request: unknown): void;
     toggleConversation?(conversationId: string, options?: Record<string, unknown>): void;
@@ -218,17 +214,6 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
       }
       sidecar.ui.toggleConversation(sessionId);
     },
-    create: async (taskId, options) => {
-      const result = await requestJson<{ sessionId: string }>(fetcher, '/api/sessions/create', {
-        body: {
-          taskId,
-          ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
-        },
-      });
-      void refreshStatuses();
-      notifyTasks();
-      return result;
-    },
     bind: async (taskId, sessionId) => {
       await requestJson(fetcher, '/api/bind', { body: { taskId, sessionId } });
       notifyTasks();
@@ -236,10 +221,6 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     unbind: async (taskId, sessionId) => {
       await requestJson(fetcher, '/api/unbind', { body: { taskId, sessionId } });
       notifyTasks();
-    },
-    currentDirectory: async () => {
-      const uris = await sidecar?.getWorkspaceUris?.().catch(() => []) ?? [];
-      return uris.length ? uriToWorkspacePath(uris[0]) : null;
     },
     subscribeTargets: listener => sidecar?.onWorkspaceChange ? sidecar.onWorkspaceChange(() => listener()) : () => {},
     workspaces: async () => {
@@ -253,13 +234,6 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
         items.push({ workspaceId: path, path, title: workspaceTitleFromPath(path) });
       }
       return items;
-    },
-    send: async (sessionId, text) => {
-      if (!sidecar?.agent?.sendMessage) {
-        throw new Error('当前环境不支持发送会话消息（缺少 window.sidecar.agent.sendMessage）。');
-      }
-      await sidecar.agent.sendMessage(text, sessionId);
-      void refreshStatuses();
     },
   };
 

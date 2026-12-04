@@ -54,13 +54,6 @@ export function agentView(statuses: SessionStatus[]): TaskAgentView {
   };
 }
 
-/** `48210` → `48k`; `4821000` → `4.8M`. */
-export function formatTokens(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 0 : 1)}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
-  return String(tokens);
-}
-
 /** Compact relative activity for chip and card display. */
 export function formatDuration(ms: number): string {
   const minutes = Math.max(0, Math.round(ms / 60_000));

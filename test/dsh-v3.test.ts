@@ -8,24 +8,6 @@ import { TaskError } from '../src/types.js';
 import { TaskFiles } from '../src/core/files.js';
 import { taskTool } from '../src/dsh/tools.js';
 
-function harness(bindFailure = false) {
-  const created: unknown[] = [];
-  const prompts: unknown[] = [];
-  const bindings: unknown[] = [];
-  const workspaces = [{ workspaceId: 'home', path: '/home/user/home', title: 'Home' }, { workspaceId: 'repo', path: '/code/repo', title: 'Project' }];
-  const remote = {
-    bind: async (...args: unknown[]) => { bindings.push(args); return bindFailure ? { ok: false, error: new Error('binding failed') } : { ok: true, value: undefined }; },
-    bindings: async () => ({ ok: true, value: [] }),
-  } as unknown as TaskmdRemote;
-  const scope: DshAdapterScope = {
-    get: name => name === 'remote.taskmd' ? remote : name === 'workspaces' ? { list: { getSnapshot: () => ({ items: workspaces, archivedSessionIds: [] }), subscribe: () => () => {} } } : name === 'remote.session' ? { prompt: async (args: unknown) => { prompts.push(args); return { ok: true, value: { accepted: true } }; } } : undefined,
-    sessions: { create: async options => { created.push(options); return 'created-session'; } },
-    uiWorkspace: { openSession() {} },
-    remote: {} as DshAdapterScope['remote'],
-  };
-  return { ...createDshAdapters(scope, new AbortController()), created, prompts, bindings };
-}
-
 test('status source marks forks and subagents as child sessions', async () => {
   const remote = {
     bind: async () => ({ ok: true, value: undefined }),
@@ -49,7 +31,6 @@ test('status source marks forks and subagents as child sessions', async () => {
       };
       return undefined;
     },
-    sessions: { create: async () => 'created' },
     uiWorkspace: { openSession() {} },
     remote: {} as DshAdapterScope['remote'],
   };
@@ -62,34 +43,6 @@ test('status source marks forks and subagents as child sessions', async () => {
   } finally {
     adapters.clear();
   }
-});
-
-test('DSH lists all workspaces and creates at the selected repo without a cwd fallback', async () => {
-  const h = harness();
-  assert.equal((await h.sessions.workspaces()).length, 2);
-  await h.sessions.create('task', { workspaceId: 'repo', directory: '/ignored' });
-  assert.deepEqual(h.created, [{ workspaceId: 'repo' }]);
-  assert.deepEqual(h.bindings, [['task', 'created-session']]);
-  await assert.rejects(h.sessions.create('task', {}), /Choose/);
-  assert.equal(h.created.length, 1);
-});
-
-test('binding failure preserves the created Session identity for retry', async () => {
-  const h = harness(true);
-  await assert.rejects(h.sessions.create('task', { workspaceId: 'home' }), error => {
-    assert.ok(error instanceof TaskError);
-    assert.equal(error.code, 'session_bind_failed');
-    assert.deepEqual(error.details, { sessionId: 'created-session' });
-    return true;
-  });
-  assert.equal(h.created.length, 1);
-});
-
-test('send forwards the same requestId and exact message on retry', async () => {
-  const h = harness();
-  await h.sessions.send!('s', 'saved snapshot', 'request-1');
-  await h.sessions.send!('s', 'saved snapshot', 'request-1');
-  assert.deepEqual(h.prompts[0], h.prompts[1]);
 });
 
 test('file conflicts retain business error code and latest version', async () => {

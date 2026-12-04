@@ -66,7 +66,7 @@ test('mapConversationToStatus maps Antigravity conversation states and flags', (
   });
 });
 
-test('registerTaskmdSidecar creates tasks, binds sessions, and creates bound conversations', async () => {
+test('registerTaskmdSidecar creates tasks, binds sessions, and reports statuses', async () => {
   const root = await mkdtemp(join(tmpdir(), 'taskmd-agy-'));
   const homeDir = join(root, 'home');
   const dataDir = join(root, 'data');
@@ -74,17 +74,12 @@ test('registerTaskmdSidecar creates tasks, binds sessions, and creates bound con
   const files = new TaskFiles({ localDirectory: dataDir });
   await files.init();
 
-  const createdPrompts: Array<{ projectId?: string; prompt?: string }> = [];
   const ls: ConversationServiceClient = {
     async listConversations() {
       return [{ sessionId: 'conv-existing', running: false, archived: false, child: false, title: 'Existing' }];
     },
     async getConversation() {
       return undefined;
-    },
-    async createConversation(opts) {
-      createdPrompts.push({ projectId: opts.projectId, prompt: opts.prompt });
-      return { sessionId: 'conv-new-1' };
     },
   };
 
@@ -103,21 +98,6 @@ test('registerTaskmdSidecar creates tasks, binds sessions, and creates bound con
     assert.equal(initialBindings.bindings.length, 1);
     assert.equal(initialBindings.bindings[0].sessionId, 'conv-existing');
 
-    const newSession = await fake.invokeApi<{ sessionId: string }>('/api/sessions/create', {
-      taskId: createdTask.task.id,
-      prompt: 'Start working',
-    });
-    assert.equal(newSession.sessionId, 'conv-new-1');
-    assert.deepEqual(createdPrompts, [{ projectId: 'proj-1', prompt: 'Start working' }]);
-
-    const updatedBindings = await fake.invokeApi<{ bindings: Array<{ taskId: string; sessionId: string }> }>('/api/bindings', {
-      taskId: createdTask.task.id,
-    });
-    assert.deepEqual(
-      updatedBindings.bindings.map(item => item.sessionId).sort(),
-      ['conv-existing', 'conv-new-1'],
-    );
-
     const statuses = await fake.invokeApi<{ statuses: Array<{ sessionId: string }> }>('/api/sessions/statuses', {}, 'GET');
     assert.equal(statuses.statuses[0].sessionId, 'conv-existing');
   } finally {
@@ -127,9 +107,8 @@ test('registerTaskmdSidecar creates tasks, binds sessions, and creates bound con
   }
 });
 
-test('createAgyAdapters wires toggleConversation, sendMessage, and workspace URIs', async () => {
+test('createAgyAdapters wires toggleConversation and workspace URIs', async () => {
   const toggled: string[] = [];
-  const sent: Array<{ sessionId?: string; message: string }> = [];
   const fakeSidecar: WindowSidecar = {
     conversationId: 'conv-current',
     async fetch() {
@@ -137,15 +116,6 @@ test('createAgyAdapters wires toggleConversation, sendMessage, and workspace URI
     },
     async getWorkspaceUris() {
       return ['file:///Users/demo/agent-home'];
-    },
-    agent: {
-      async sendMessage(message, conversationId) {
-        sent.push({ sessionId: conversationId, message });
-        return {};
-      },
-      async startConversation() {
-        return {};
-      },
     },
     ui: {
       toggleConversation(conversationId) {
@@ -161,9 +131,6 @@ test('createAgyAdapters wires toggleConversation, sendMessage, and workspace URI
     assert.equal(adapters.sessionId, 'conv-current');
     await adapters.sessions.open('conv-target');
     assert.deepEqual(toggled, ['conv-target']);
-
-    await adapters.sessions.send?.('conv-target', 'Hello from taskmd', 'req-1');
-    assert.deepEqual(sent, [{ sessionId: 'conv-target', message: 'Hello from taskmd' }]);
 
     const workspaces = await adapters.sessions.workspaces();
     assert.deepEqual(workspaces, [

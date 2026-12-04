@@ -1,17 +1,20 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { TaskError, type Attachment, type CreateTaskInput, type Diagnostic, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding, type SessionInboxEntry, type TaskStatus } from '../types.js';
-import { hash, MAX_DOCUMENT, UUID, validateChanges, validateId, validateTask } from './document.js';
+import { TaskError, type Attachment, type CreateTaskInput, type Diagnostic, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding, type SessionInboxEntry } from '../types.js';
+import { hash, UUID, validateChanges, validateId, validateTask } from './document.js';
 import { scanSessionInbox } from './session-inbox.js';
 
 const defaults: HomeSettings = { homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' };
 /** Only files placed in this directory below the task directory trigger import and Session launch. */
 export const INBOX_DIRECTORY = 'inbox';
+/** Deleted task folders move here, inside the tasks directory, instead of being removed. */
+export const DELETED_DIRECTORY = 'deleted';
 export const TASK_META_FILE = '.task.json';
 export const TASK_README_FILE = 'README.md';
 const MAX_LOCAL = 4 * 1024 * 1024;
+const MAX_DOCUMENT = 1024 * 1024;
 const MAX_ATTACHMENT = 8 * 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 type BindingData = Record<string, TaskSessionBinding[]>;
@@ -19,7 +22,6 @@ type BindingData = Record<string, TaskSessionBinding[]>;
 interface TaskMeta {
   taskmd: 1;
   id: string;
-  status: TaskStatus;
   parent: string | null;
   order: number;
   archived: boolean;
@@ -59,6 +61,7 @@ function cleanFolderBase(title: string): string {
   const clipped = clipBytes(cleaned, MAX_TITLE_BYTES).replace(/[. ]+$/g, '');
   const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clipped)
     || clipped === INBOX_DIRECTORY
+    || clipped === DELETED_DIRECTORY
     || clipped.startsWith('.');
   return clipped && !reserved ? clipped : `_${clipped || 'task'}`;
 }
@@ -67,8 +70,6 @@ export function taskFolderName(title: string, id?: string, idLength = 8): string
   const base = cleanFolderBase(title);
   return id ? `${base}--${id.slice(0, idLength)}` : base;
 }
-/** @deprecated Alias kept for compatibility; tasks are now folders. */
-export const taskFilename = taskFolderName;
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -139,6 +140,10 @@ async function writeJson(path: string, data: unknown): Promise<void> {
 function serializeMeta(meta: TaskMeta): string {
   return `${JSON.stringify(meta, null, 2)}\n`;
 }
+/** The folder name is the task title, so it is part of the version an editor has to match. */
+function versionOf(folder: string, rawMeta: string, body: string): string {
+  return hash(`${folder}\0${rawMeta}\0${body}`);
+}
 function parseMeta(raw: string, title: string): TaskMeta {
   let data: unknown;
   try { data = JSON.parse(raw); }
@@ -147,7 +152,6 @@ function parseMeta(raw: string, title: string): TaskMeta {
   const meta: TaskMeta = {
     taskmd: 1,
     id: data.id as string,
-    status: (data.status ?? 'todo') as TaskStatus,
     parent: (data.parent ?? null) as string | null,
     order: (data.order ?? 0) as number,
     archived: (data.archived ?? false) as boolean,
@@ -175,7 +179,7 @@ function assertSessionId(value: unknown): asserts value is string {
   }
 }
 function isTaskDirectoryName(name: string): boolean {
-  return Boolean(name) && !name.startsWith('.') && name !== INBOX_DIRECTORY;
+  return Boolean(name) && !name.startsWith('.') && name !== INBOX_DIRECTORY && name !== DELETED_DIRECTORY;
 }
 
 export class TaskFiles {
@@ -295,7 +299,7 @@ export class TaskFiles {
     } catch (error) {
       if (code(error) !== 'ENOENT') throw error;
     }
-    const initial: TaskMeta = { taskmd: 1, id: randomUUID(), status: 'todo', parent: null, order: 0, archived: false };
+    const initial: TaskMeta = { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false };
     const raw = serializeMeta(initial);
     try {
       const file = await open(metaPath, 'wx', 0o600);
@@ -335,7 +339,6 @@ export class TaskFiles {
       id: meta.id,
       title,
       ...(meta.summary !== undefined ? { summary: meta.summary } : {}),
-      status: meta.status,
       parent: meta.parent,
       order: meta.order,
       archived: meta.archived,
@@ -343,8 +346,7 @@ export class TaskFiles {
     };
     return {
       task,
-      content: body,
-      version: hash(`${rawMeta}\0${body}`),
+      version: versionOf(title, rawMeta, body),
       path: dirPath,
     };
   }
@@ -463,7 +465,6 @@ export class TaskFiles {
         title: input.title,
         ...(input.summary !== undefined ? { summary: input.summary } : {}),
         parent,
-        status: 'todo',
         order,
         archived: false,
         body,
@@ -475,7 +476,6 @@ export class TaskFiles {
       const meta: TaskMeta = {
         taskmd: 1,
         id: task.id,
-        status: task.status,
         parent: task.parent,
         order: task.order,
         archived: task.archived,
@@ -488,8 +488,7 @@ export class TaskFiles {
       }
       const created: TaskRecord = {
         task: { ...task, title: basename(dirPath) },
-        content: body,
-        version: hash(`${rawMeta}\0${body}`),
+        version: versionOf(basename(dirPath), rawMeta, body),
         path: dirPath,
       };
       this.notify();
@@ -548,7 +547,6 @@ export class TaskFiles {
       const meta: TaskMeta = {
         taskmd: 1,
         id: nextTask.id,
-        status: nextTask.status,
         parent: nextTask.parent,
         order: nextTask.order,
         archived: nextTask.archived,
@@ -569,15 +567,14 @@ export class TaskFiles {
 
       const updated: TaskRecord = {
         task: { ...nextTask, title: basename(dirPath) },
-        content: body,
-        version: hash(`${rawMeta}\0${body}`),
+        version: versionOf(basename(dirPath), rawMeta, body),
         path: dirPath,
       };
       this.notify();
       return updated;
     });
   }
-  /** Deleting a task removes its folder and whole subtree, deepest tasks first. */
+  /** Deleting a task moves its folder and whole subtree into `<Home>/deleted/<timestamp>`. */
   remove(id: string, expectedVersion: string): Promise<string[]> {
     return serialized(async () => {
       await this.prepare();
@@ -611,12 +608,32 @@ export class TaskFiles {
       const key = this.bindingKey();
       data[key] = (data[key] ?? []).filter(binding => !doomed.has(binding.taskId));
       await this.checkVersion(id, expectedVersion);
-      for (const record of ordered) await rm(record.path, { recursive: true, force: true });
-      await rm(current.path, { recursive: true, force: true });
+      const trash = await this.trashRoot();
+      for (const record of ordered) await this.moveToTrash(record, trash);
+      await this.moveToTrash(current, trash);
       await writeJson(join(this.localDirectory, 'bindings.json'), data);
       this.notify();
       return [...doomed];
     });
+  }
+  /** The trash lives next to the task folders so a move stays on the same filesystem. */
+  private async trashRoot(): Promise<string> {
+    const root = join(this.directory, DELETED_DIRECTORY);
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    return root;
+  }
+  /** Keep the task folder name; a previously deleted task with the same name gets its short ID appended. */
+  private async moveToTrash(record: TaskRecord, trash: string): Promise<void> {
+    const name = basename(record.path);
+    const candidates = [name, `${name}--${record.task.id.slice(0, 8)}`, `${name}--${record.task.id.slice(0, 8)}-${randomUUID().slice(0, 4)}`];
+    for (const candidate of candidates) {
+      const target = join(trash, candidate);
+      try { await lstat(target); continue; }
+      catch (error) { if (code(error) !== 'ENOENT') throw error; }
+      await rename(record.path, target);
+      return;
+    }
+    throw new TaskError('trash_unavailable', 'Could not find a free name under deleted/.');
   }
   /** Stable partition key for local state tied to the current task directory. */
   homeKey(): string { return this.directory ? this.bindingKey() : ''; }

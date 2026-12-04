@@ -190,21 +190,6 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
     return { statuses };
   }), 'GET');
 
-  app.api('/api/sessions/create', wrap(async data => {
-    const taskId = asString(data.taskId, 'taskId');
-    const projectId = typeof data.projectId === 'string' && data.projectId.trim()
-      ? data.projectId.trim()
-      : options.projectId;
-    const { sessionId } = await ls.createConversation({
-      ...(projectId ? { projectId } : {}),
-      ...(typeof data.title === 'string' && data.title.trim() ? { title: data.title.trim() } : {}),
-      ...(typeof data.prompt === 'string' && data.prompt.trim() ? { prompt: data.prompt.trim() } : {}),
-    });
-    await files.bind(taskId, sessionId);
-    bumpRevision();
-    return { sessionId };
-  }));
-
   return {
     bumpRevision,
     dispose: unsubscribe,

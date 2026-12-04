@@ -1,12 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { State, TaskRecord, TaskStatus } from '../types.js';
+import type { State, TaskRecord } from '../types.js';
 import type { SessionCapability, TaskPort } from './port.js';
 import { TaskOutline } from './task-outline.js';
 import { TaskEditor, useBodyDraft } from './task-editor.js';
 import { TaskProperties } from './task-properties.js';
-import { TaskSessionLauncher } from './session-launcher.js';
 import { HomeConfiguration } from './settings.js';
-import { agentLabel, descendants, failure, sessionLabel, statusLabels, useAgentView, useSessions, useTasks } from './shared.js';
+import { agentLabel, descendants, failure, sessionLabel, useAgentView, useSessions, useTasks } from './shared.js';
 import { levelOf } from './agent-status.js';
 
 const bindingStatus = (status?: Parameters<typeof levelOf>[0]) => status ? levelOf(status) : 'idle';
@@ -92,11 +91,7 @@ function TaskDetail({ record, state, port, sessions, sessionId, onChanged }: { r
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [launcherOpen, setLauncherOpen] = useState(false);
-  const launcherRef = useRef<HTMLDetailsElement>(null);
-  const id = useId();
   useEffect(() => { heading.current?.focus(); }, []);
-  useEffect(() => { if (launcherOpen) launcherRef.current?.scrollIntoView?.({ block: 'nearest' }); }, [launcherOpen]);
   useEffect(() => { setConfirming(false); }, [record.task.id]);
   const subtree = descendants(state.tasks.map(item => item.task), record.task.id).size;
   const run = (action: () => Promise<unknown>) => {
@@ -110,31 +105,20 @@ function TaskDetail({ record, state, port, sessions, sessionId, onChanged }: { r
         <h2 className="taskmd-detail-title" ref={heading} tabIndex={-1}>{record.task.title}</h2>
       </div>
       <div className="taskmd-detail-actions">
-        {sessions && <button type="button" className="taskmd-primary-action" aria-expanded={launcherOpen} aria-controls={`${id}-launcher`}
-          onClick={() => setLauncherOpen(open => !open)}>＋ 新建 Session</button>}
-        <label htmlFor={`${id}-actions`} className="taskmd-visually-hidden">任务操作</label>
-        <select id={`${id}-actions`} aria-label="任务操作" value="" disabled={busy} onChange={event => {
-          const value = event.target.value;
-          if (value === 'archive') run(() => port.updateTask(record.task.id, { archived: !record.task.archived }, record.version));
-          else if (value === 'delete') setConfirming(true);
-          else if (value) run(() => port.updateTask(record.task.id, { status: value as TaskStatus }, record.version));
-          event.target.value = '';
-        }}>
-          <option value="">{record.task.archived ? `已归档 · ${statusLabels[record.task.status]}` : statusLabels[record.task.status]}</option>
-          {Object.entries(statusLabels).filter(([value]) => value !== record.task.status).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          <option value="archive">{record.task.archived ? '恢复任务' : '归档'}</option>
-          <option value="delete" className="taskmd-danger-option">删除{subtree > 1 ? `（含 ${subtree - 1} 个子任务）` : ''}</option>
-        </select>
+        <button type="button" disabled={busy} onClick={() => run(() => port.updateTask(record.task.id, { archived: !record.task.archived }, record.version))}>
+          {record.task.archived ? '恢复任务' : '归档任务'}
+        </button>
+        <button type="button" className="taskmd-danger" disabled={busy} onClick={() => setConfirming(true)}>
+          删除{subtree > 1 ? `（含 ${subtree - 1} 个子任务）` : ''}
+        </button>
         {confirming && <div className="taskmd-delete-confirm" role="group" aria-label="确认删除任务">
-          <span>确认删除任务{subtree > 1 ? `及 ${subtree - 1} 个子任务` : ''}？</span>
+          <span>确认删除任务{subtree > 1 ? `及 ${subtree - 1} 个子任务` : ''}？会移到任务目录下的 deleted/，可手动恢复。</span>
           <button type="button" className="taskmd-danger" disabled={busy} onClick={() => run(() => port.deleteTask(record.task.id, record.version))}>确认删除</button>
           <button type="button" disabled={busy} onClick={() => setConfirming(false)}>取消</button>
         </div>}
       </div>
     </header>
     {error && <p role="alert" className="taskmd-error">{error}</p>}
-    {sessions && <TaskSessionLauncher id={`${id}-launcher`} externalTrigger expanded={launcherOpen} onClose={() => setLauncherOpen(false)} launcherRef={launcherRef}
-      record={record} settings={state.settings} capability={sessions} save={editor.save} body={editor.body} onChanged={() => void onChanged()} />}
     <TaskEditor record={record} port={port} editor={editor} />
     {sessions && <TaskSessions record={record} port={port} sessions={sessions} sessionId={sessionId} />}
     <TaskProperties record={record} state={state} port={port} onChanged={onChanged} />
@@ -168,7 +152,6 @@ export function TaskmdSidebar({ port, sessions, sessionId, onOpenTask }: { port:
     {records.length > 1 && <nav className="taskmd-session-switcher" aria-label="切换关联任务">
       {records.map(record => <button type="button" key={record.task.id} aria-current={current?.task.id === record.task.id ? 'page' : undefined}
         className={`taskmd-session-switch${current?.task.id === record.task.id ? ' is-selected' : ''}`} onClick={() => setSelected(record.task.id)}>
-        <span className={`taskmd-status-dot is-${record.task.status}`} aria-hidden="true" />
         <span>{record.task.title}</span>
       </button>)}
     </nav>}

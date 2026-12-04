@@ -5,8 +5,8 @@ import { bindNativeSessionTask, type NativeDraftActions } from '../src/ui/native
 
 function record(id = 'task-1'): TaskRecord {
   return {
-    task: { id, title: 'Existing task', body: '## 目标\n保存进展', status: 'todo', parent: null, archived: false, order: 0 },
-    version: 'v1', content: '', path: `/home/tasks/${id}.md`,
+    task: { id, title: 'Existing task', body: '## 目标\n保存进展', parent: null, archived: false, order: 0 },
+    version: 'v1', path: `/home/tasks/${id}`,
   };
 }
 function fixture(options: { draft?: string; bindings?: TaskSessionBinding[]; changed?: boolean; selected?: boolean } = {}) {
@@ -32,8 +32,7 @@ test('official New Session binding inserts saved task prompt without sending or 
   const status = await bindNativeSessionTask(f.port, f.sessions, f.editor, 'native-session', f.target.task.id, '');
   assert.equal(status, 'inserted');
   assert.deepEqual(f.bound, [['task-1', 'native-session']]);
-  assert.match(f.edits[0]!, /任务 ID：task-1/);
-  assert.match(f.edits[0]!, /任务文件：/);
+  assert.match(f.edits[0]!, /任务目录：\/home\/tasks\/task-1/);
   assert.doesNotMatch(f.edits[0]!, /action=read/);
   assert.doesNotMatch(f.edits[0]!, /保存进展/);
   assert.deepEqual(f.calls, ['capture', 'list', 'read', 'bind', 'insert', 'persist']);
@@ -48,7 +47,7 @@ test('existing user draft is preserved with a separator and task prompt at its c
 
 test('reopening a bound blank Session does not duplicate an injected prompt', async () => {
   const f = fixture({ bindings: [{ taskId: 'task-1', sessionId: 'native-session', createdAt: '' }] });
-  const status = await bindNativeSessionTask(f.port, f.sessions, f.editor, 'native-session', 'task-1', '任务 ID：task-1\nnotes');
+  const status = await bindNativeSessionTask(f.port, f.sessions, f.editor, 'native-session', 'task-1', '任务目录：/home/tasks/task-1\nnotes');
   assert.equal(status, 'already-present');
   assert.deepEqual(f.edits, []);
   assert.equal(f.calls.includes('insert'), false);

@@ -3,7 +3,6 @@ import type { State, Task, TaskSessionBinding } from '../types.js';
 import { agentView, type TaskAgentView } from './agent-status.js';
 import type { SessionCapability, SessionStatus, TaskPort, WorkspaceSummary } from './port.js';
 
-export const statusLabels = { todo: '待办', in_progress: '进行中', done: '已完成', canceled: '已取消' } as const;
 export const compareTasks = (a: Task, b: Task) => a.order - b.order || a.id.localeCompare(b.id);
 export const failure = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 /**

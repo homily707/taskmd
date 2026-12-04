@@ -95,7 +95,6 @@
     "react-test-renderer": "18.3.1",
     "tsx": "^4.20.0",
     "typescript": "^5.8.0",
-    "yaml": "^2.8.0",
     "zod": "4.6.6",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.3",
     "@deepseek-ai/dsh-agent": "0.2.2-rc.3"

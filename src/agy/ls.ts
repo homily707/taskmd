@@ -28,7 +28,6 @@ export interface AgyConversation {
 export interface ConversationServiceClient {
   listConversations(options?: { includeArchived?: boolean; pageSize?: number; projectId?: string }): Promise<SessionStatus[]>;
   getConversation(conversationId: string): Promise<SessionStatus | undefined>;
-  createConversation(options: { projectId?: string; title?: string; prompt?: string; model?: string }): Promise<{ sessionId: string }>;
 }
 
 export function mapConversationToStatus(conv: AgyConversation): SessionStatus | undefined {
@@ -103,16 +102,5 @@ export function createConversationServiceClient(options?: {
       return mapConversationToStatus(conv);
     },
 
-    async createConversation(opts) {
-      const body: Record<string, unknown> = {};
-      if (opts.projectId) body.projectId = opts.projectId;
-      if (opts.title) body.title = opts.title;
-      if (opts.model) body.model = opts.model;
-      if (opts.prompt) body.prompt = [{ text: opts.prompt }];
-      const result = await call<{ conversation?: AgyConversation }>('CreateConversation', body);
-      const id = result.conversation?.id;
-      if (!id) throw new Error('CreateConversation did not return a conversation ID.');
-      return { sessionId: id };
-    },
   };
 }

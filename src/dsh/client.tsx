@@ -4,7 +4,7 @@ import { TaskmdApp, TaskmdDetailPanel, TaskmdSidebar } from '../ui/taskmd-app.js
 import { TaskmdLeftSidebar } from '../ui/left-sidebar.js';
 import { NativeSessionTaskOption, type NativeTaskOptionProps } from '../ui/native-session-task.js';
 import type { TaskRecord } from '../types.js';
-import { asError, createDshAdapters, watchChanges, type SessionsService } from '../adapters/dsh.js';
+import { asError, createDshAdapters, watchChanges } from '../adapters/dsh.js';
 import { TYPERT_REMOTE } from './remote.js';
 
 type Dispose = () => void;
@@ -93,7 +93,6 @@ interface ClientContext {
       guide?: { id: string; order: number; title(): string; description(): string; icon: ComponentType }[];
     }): Dispose;
   };
-  sessions: SessionsService;
   uiWorkspace: { openSession(sessionId: string): void };
   /** Global main-panel selection; `null` selects the Conversation. */
   layout: { selectPanel(panelId: string | null): void };
@@ -127,7 +126,7 @@ function TasksIcon({ size = 18 }: { size?: number }) {
 // Workspace list is read injection-free from `workspaces` (owned by a package
 // this plugin does not depend on directly), so a Client without it degrades to
 // a plain `cwd` instead of parking the whole plugin.
-export const inject = ['slots', 'remote', 'remote.session', 'resources', 'sidebarRightTabs', 'sessions', 'uiWorkspace'];
+export const inject = ['slots', 'remote', 'resources', 'sidebarRightTabs', 'uiWorkspace'];
 
 export async function apply(ctx: ClientContext): Promise<void> {
   try {

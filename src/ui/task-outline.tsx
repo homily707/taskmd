@@ -10,7 +10,7 @@ import {
   useSessionPicker,
   type SessionPopoverPlacement,
 } from './session-popover.js';
-import { failure, sessionLabel, statusLabels, subtreeViews, useAgentView } from './shared.js';
+import { failure, sessionLabel, subtreeViews, useAgentView } from './shared.js';
 
 export function TaskOutline({
   state,
@@ -96,13 +96,12 @@ export function TaskOutline({
           {hasChildren ? <button type="button" className="taskmd-fold" aria-label={`${collapsed.has(task.id) ? '展开' : '收起'} ${task.title}`} aria-expanded={!collapsed.has(task.id)} onClick={() => setCollapsed(previous => {
             const next = new Set(previous); if (next.has(task.id)) next.delete(task.id); else next.add(task.id); return next;
           })}>{collapsed.has(task.id) ? '▸' : '▾'}</button> : <span className="taskmd-fold" aria-hidden="true" />}
-          <span className={`taskmd-status-dot is-${task.status}`} role="img" aria-label={`任务状态：${statusLabels[task.status]}`} />
           <button type="button" className="taskmd-outline-label" aria-current={selected === task.id ? 'page' : undefined} onClick={() => {
             clearHover();
             setPicker(undefined);
             onSelect(task.id);
           }}>
-            <strong>{task.title}</strong><small>{statusLabels[task.status]}{task.archived ? ' · 已归档' : ''}</small>
+            <strong>{task.title}</strong>{task.archived && <small>已归档</small>}
           </button>
           {badge ? (
             <button

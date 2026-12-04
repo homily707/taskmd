@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { State, TaskRecord } from '../types.js';
 import type { SessionCapability, TaskPort } from './port.js';
-import { initialPrompt } from './prompt.js';
+import { initialPrompt } from '../core/prompt.js';
 import { failure } from './shared.js';
 
 interface DraftSpan { start: number; end: number; draftRev: number }

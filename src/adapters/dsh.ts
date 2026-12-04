@@ -1,6 +1,6 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import type {
-  ModelCatalog, ModelSelection, SessionCapability, SessionStatus, SessionStatusSource, TaskPort, WorkspaceSummary,
+  SessionCapability, SessionStatus, SessionStatusSource, TaskPort, WorkspaceSummary,
 } from '../ui/port.js';
 import { TaskError, type State, type TaskRecord } from '../types.js';
 import { assertSessionReachable } from './session-nav.js';
@@ -10,48 +10,6 @@ export type Dispose = () => void;
 type Result<T> = { ok: true; value: T } | { ok: false; error: Error };
 type Value<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
 
-/**
- * Reads one stable failure code from anything the Host or a Client service
- * throws. Client plugin bundles do not share class identity, so the shape —
- * `code`, or a nested `rpcError.code` — decides.
- */
-export function failureCode(error: unknown): string | undefined {
-  if (!error || typeof error !== 'object') return undefined;
-  const candidate = error as { code?: unknown; rpcError?: { code?: unknown } };
-  if (typeof candidate.code === 'string') return candidate.code;
-  if (candidate.rpcError && typeof candidate.rpcError.code === 'string') return candidate.rpcError.code;
-  return undefined;
-}
-
-/** The Session a failed attach created, per `session/workspace-attach-failed`. */
-export function attachFailedSessionId(error: unknown): string | undefined {
-  if (failureCode(error) !== 'session/workspace-attach-failed') return undefined;
-  const details = (error as { details?: unknown }).details
-    ?? (error as { rpcError?: { details?: unknown } }).rpcError?.details;
-  if (!details || typeof details !== 'object') return undefined;
-  const sessionId = (details as { sessionId?: unknown }).sessionId;
-  return typeof sessionId === 'string' ? sessionId : undefined;
-}
-
-/** Turns one Session-creation failure into a message a user can act on. */
-export function creationMessage(error: unknown, workspacePath?: string): string {
-  const code = failureCode(error);
-  const message = asError(error).message;
-  if (code === 'workspace/not-found') {
-    return `所选 Workspace 已不存在${workspacePath ? `（${workspacePath}）` : ''}，请刷新后重新选择。`;
-  }
-  if (code === 'agent-preset/not-found' || code === 'agent-preset/invalid') {
-    return `Agent preset 不可用，请留空使用默认 preset 后重试。${message}`;
-  }
-  if (code === 'session/workspace-attach-failed') {
-    return `会话已创建，但 Host 挂载工作目录失败：${message}`;
-  }
-  if (code === 'gateway/bad-request') {
-    return `创建参数被 Host 拒绝（workspaceId 与 cwd 不能同时传）：${message}`;
-  }
-  return message;
-}
-
 // Narrow structural faces of the shipped DSH 0.2.1-rc.2 Client APIs.
 // No Host services enter the browser bundle.
 export type TaskmdRemote = {
@@ -60,28 +18,6 @@ export type TaskmdRemote = {
     : import('../dsh/remote.js').TaskmdRemote[K] extends (...args: infer A) => Promise<infer R>
       ? (...args: A) => Promise<Result<R>> : never
 };
-
-/** One fork request as the shipped Client `sessions` service accepts it. */
-export interface SessionForkOptions {
-  sessionId: string;
-  atSeq?: number;
-  increaseTitle?: boolean;
-  /** Called with the child id before the optional inherited-title update. */
-  onCreated?: (childId: string) => void;
-  allowMigration?: boolean;
-}
-
-/** The DSH Client `sessions` service face taskmd reads and wraps. */
-export interface SessionsService {
-  /** Creates a blank Session from exactly one of `workspaceId` or `cwd`. */
-  create(options: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<string>;
-  /**
-   * Forks one Session. DSH 0.2.2-rc.3 does not persist an ordinary fork's
-   * parent link, so this entry is the only place the source→child pair is
-   * observable; `onCreated` fires with the child before title updates.
-   */
-  fork?(options: SessionForkOptions): Promise<string>;
-}
 
 /** The subset of the DSH Client context the data adapters need. */
 export interface DshAdapterScope {
@@ -95,20 +31,7 @@ export interface DshAdapterScope {
       ended(): Error;
     }): AsyncIterable<{ value: T; accept(): void }> & { dispose(): Promise<void> };
   };
-  sessions: SessionsService;
   uiWorkspace: { openSession(sessionId: string): void };
-}
-
-/** The `remote.session` namespace: the model catalog and per-Session selection. */
-interface SessionRemote {
-  modelCatalog(): Promise<Result<ModelCatalog>>;
-  selectModel(selection: { sessionId: string } & ModelSelection): Promise<Result<{ selected: ModelSelection }>>;
-  prompt(request: { sessionId: string; requestId: string; mode: 'queue'; content: { type: 'text'; text: string }[]; clientTimeZone?: string }): Promise<Result<{ accepted: true }>>;
-}
-
-/** The `remote.agentPresets` namespace: the roster DSH can compose new sessions from. */
-interface AgentPresetsRemote {
-  list(): Promise<Result<{ presets: { id: string; name?: string; description?: string; broken?: string; isDefault?: boolean }[] }>>;
 }
 
 /** The `workspaces` Client service's snapshot list, as this adapter reads it. */
@@ -132,7 +55,6 @@ interface SessionListEntry {
   projectionValues?: {
     workingDirectory?: string | null;
     agentPreset?: string;
-    tokenUsage?: Partial<Record<'uncachedInputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens', number>>;
   };
 }
 
@@ -194,10 +116,6 @@ function collectSessionStatuses(scope: DshAdapterScope): Map<string, SessionStat
     const entry = catalog?.byId[id];
     const live = status?.get(id);
     const pending = visiblePending(live?.pendingInteraction?.kind);
-    const usage = entry?.projectionValues?.tokenUsage;
-    const tokens = usage
-      ? (usage.uncachedInputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-      : undefined;
     const subagents = catalog ? countRunningSubagents(catalog, status ?? new Map(), id) : undefined;
     result.set(id, {
       sessionId: id,
@@ -211,7 +129,6 @@ function collectSessionStatuses(scope: DshAdapterScope): Map<string, SessionStat
       ...(catalog?.phase === 'ready' && !entry && !archived.has(id) ? { missing: true } : {}),
       ...(entry?.displayTitle ? { title: entry.displayTitle } : {}),
       ...(entry?.projectionValues?.agentPreset ? { agentPreset: entry.projectionValues.agentPreset } : {}),
-      ...(tokens !== undefined ? { tokens } : {}),
       ...(subagents !== undefined ? { runningSubagents: subagents } : {}),
       ...(typeof entry?.updatedAt === 'number' && entry.updatedAt > 0 ? { updatedAt: entry.updatedAt } : {}),
     });
@@ -366,112 +283,12 @@ export function createDshAdapters(scope: DshAdapterScope, lifetime: AbortControl
       ];
       return () => { for (const stop of stops) stop?.(); };
     },
-    async currentDirectory(signal) {
-      signalFor(signal).throwIfAborted();
-      const catalog = (scope.get('sessions') as SessionCatalogService | undefined)?.list.getSnapshot();
-      const current = Object.values(catalog?.byId ?? {}).find(entry => (entry.retainedBy?.mainView ?? 0) > 0);
-      return current?.projectionValues?.workingDirectory ?? current?.cwd ?? null;
-    },
     async workspaces(signal) {
       signalFor(signal).throwIfAborted();
       const service = scope.get('workspaces') as WorkspaceService | undefined;
       if (!service) return [];
       const snapshot = service.list.getSnapshot();
       return snapshot.items.map(item => ({ workspaceId: item.workspaceId, path: item.path, title: item.title }));
-    },
-    async presets(signal) {
-      signalFor(signal).throwIfAborted();
-      const namespace = scope.get('remote.agentPresets') as AgentPresetsRemote | undefined;
-      if (!namespace) return [];
-      try {
-        const roster = await observe(unwrap(namespace.list()), signalFor(signal));
-        // A broken preset cannot compose a session, so it never reaches the picker.
-        return roster.presets.filter(preset => preset.broken === undefined)
-          .map(preset => ({ id: preset.id, ...(preset.name ? { name: preset.name } : {}), ...(preset.description ? { description: preset.description } : {}), ...(preset.isDefault ? { isDefault: true } : {}) }));
-      } catch (error) {
-        // Agent presets are optional: without the service every session uses the Host composition.
-        if (failureCode(error) === 'gateway/invocation-unavailable') return [];
-        throw error;
-      }
-    },
-    async catalog(signal) {
-      signalFor(signal).throwIfAborted();
-      const session = scope.get('remote.session') as SessionRemote | undefined;
-      if (!session) throw new Error('The model catalog is unavailable in this Client.');
-      return observe(unwrap(session.modelCatalog()), signalFor(signal));
-    },
-    async selectModel(sessionId, selection) {
-      lifetime.signal.throwIfAborted();
-      const session = scope.get('remote.session') as SessionRemote | undefined;
-      if (!session) throw new Error('Model selection is unavailable in this Client.');
-      await unwrap(session.selectModel({ sessionId, ...selection }));
-    },
-    async send(sessionId, text, requestId) {
-      lifetime.signal.throwIfAborted();
-      const session = scope.get('remote.session') as SessionRemote | undefined;
-      if (!session?.prompt) throw new TaskError('session_service_unavailable', '当前 DSH 未提供消息发送接口。');
-      await unwrap(session.prompt({
-        sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
-        clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      }));
-    },
-    async create(taskId, options) {
-      lifetime.signal.throwIfAborted();
-      // `workspaceId` and `cwd` are mutually exclusive on the Host: passing both
-      // is a gateway/bad-request. A Workspace wins when the caller resolved one.
-      const workspaceId = options.workspaceId?.trim();
-      const directory = workspaceId ? undefined
-        : options.directory?.trim() || undefined;
-      if (!workspaceId && !directory) throw new Error('Choose a Workspace or a directory for this task before creating a session.');
-      lifetime.signal.throwIfAborted();
-      let sessionId: string;
-      try {
-        sessionId = await scope.sessions.create({
-          ...(workspaceId ? { workspaceId } : { cwd: directory }),
-          ...(options.agentPreset ? { agentPreset: options.agentPreset } : {}),
-        });
-      } catch (error) {
-        // The Host may have created the Session before attaching the directory
-        // failed; its id rides on the error so the caller can rebind rather than
-        // orphan a real Session.
-        const created = attachFailedSessionId(error);
-        if (created) {
-          throw new TaskError(
-            'session_attach_failed',
-            `会话 ${created} 已创建，但工作目录没有挂上：${creationMessage(error)}`,
-            { sessionId: created },
-          );
-        }
-        // Keep the Host code so the UI can offer a targeted recovery, such as
-        // retrying without a rejected preset.
-        throw new TaskError(failureCode(error) ?? 'session_create_failed', creationMessage(error, directory));
-      }
-      // Retain the identity in the error if creation succeeded but binding failed.
-      try {
-        lifetime.signal.throwIfAborted();
-        await unwrap(remote.bind(taskId, sessionId));
-      } catch (error) {
-        invalidate();
-        // The Session is real and must not be orphaned, so its id travels with
-        // the failure and the UI offers a retry instead of discarding it. The
-        // store's own code and details survive so `session_already_bound` can
-        // still name the Task that owns it.
-        const code = 'session_bind_failed';
-        const details = (error as { details?: unknown }).details;
-        const existingTaskId = details && typeof details === 'object'
-          ? (details as { existingTaskId?: unknown }).existingTaskId
-          : undefined;
-        throw new TaskError(
-          code,
-          `会话 ${sessionId} 已创建，但绑定到任务失败：${asError(error).message}`,
-          {
-            sessionId,
-            ...(typeof existingTaskId === 'string' ? { existingTaskId } : {}),
-          },
-        );
-      }
-      invalidate();
-      return { sessionId };
     },
     async bind(taskId, sessionId) {
       lifetime.signal.throwIfAborted();

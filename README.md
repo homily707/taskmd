@@ -1,6 +1,6 @@
 # taskmd
 
-DSH Home 中的任务大纲、Markdown 和关联会话。点击有会话的任务直接进入最近的会话并打开右侧任务栏，无会话的任务打开正文。任务状态由人或 Agent 明确修改，与 Agent 的运行状态无关。
+DSH Home 中的任务大纲与关联会话。点击有会话的任务直接进入最近的会话并打开右侧任务栏，无会话的任务打开正文。任务只有「归档 / 未归档」两种可见性，不记录待办、进行中、已完成这类状态；Agent 跑没跑由 DSH 的会话状态显示，两者互不写入。
 
 ## 安装与更新
 
@@ -9,38 +9,40 @@ DSH Home 中的任务大纲、Markdown 和关联会话。点击有会话的任�
 ## 使用
 
 1. 启用 taskmd，在任务面板选一个 DSH Workspace 作为 Home，任务目录默认 `./tasks`。
-2. 用插件 UI 或 `taskmd` Agent 工具创建任务；从任务启动 Session 时可选择 Home 或任意 Workspace，不影响 Home 和任务位置。
-3. 任务是普通 Markdown，可用编辑器或文件工具直接改；UI 会监听变化、保留草稿，冲突时显示磁盘上的最新正文。
+2. 用插件 UI 或 `taskmd` Agent 工具创建任务；任务就是一个文件夹。
+3. 任务正文是文件夹里的 `README.md`，可用编辑器或文件工具直接改；UI 会监听变化、保留草稿，冲突时显示磁盘上的最新正文。
 4. 把 JSON 会话请求放进 `<tasksDirectory>/inbox/` 会自动创建一个 Session（一次性领取，重启不重复）；格式见下文「会话收件箱」。
-5. 从 DSH 官方「新建 Session」进入空白会话后，可在仓库、Agent preset 选项旁使用「＋任务」：选择已有任务直接绑定，或输入标题创建任务并绑定到当前 Session。任务 Prompt 只填入原生输入框供编辑，不自动发送、不创建第二个 Session。对已有草稿使用保守插入；若同时编辑导致插入失效，可在同一入口重试。已有其他关联时，先在 taskmd 侧栏解除。
+5. 会话统一走 DSH 原生「新建 Session」：在仓库、Agent preset 选项旁使用「TaskMD」：选择已有任务直接绑定，或输入标题创建任务并绑定到当前 Session。任务 Prompt 只有三行（标题、任务目录、「请先阅读该目录下的 README.md 与其中的材料」），只填入原生输入框供编辑，不自动发送、不创建第二个 Session。已有其他关联时，先在 taskmd 侧栏解除。
 
 ## 任务文件
 
-路径为 `<Home>/<tasksDirectory>/<标题>--<短ID>.md`；身份以 frontmatter 的完整 `id` 为准，可选 `summary` 供 `taskmd list` 筛选。最小格式：
+一个任务是一个目录：`<Home>/<tasksDirectory>/<标题>`，同名冲突时目录名追加 `--<短ID>`。身份以目录内 `.task.json` 的完整 `id` 为准：
 
-```markdown
----
-taskmd: 0.3
-title: 我的任务
----
-
-任务正文。
+```json
+{
+  "taskmd": 1,
+  "id": "0f4c…",
+  "parent": null,
+  "order": 0,
+  "archived": false,
+  "summary": "可选：一句话摘要"
+}
 ```
 
-导入时自动生成 `id`，并填充 `status: todo`、`parent: null`、`order`、`archived: false`。
-
-- 状态：`todo` / `in_progress` / `done` / `canceled`，独立切换，不级联。
-- 修改 `title` 会按新标题重命名文件，`id`、父子关系和 Session 关联不变。
-- `parent` 表示大纲层级，不可引用不存在的父级或成环；同级按 `order`、ID 排序。
-- 归档隐藏当前任务及其子树；删除会级联删除整个子树，需二次确认。
+- 正文是目录内的 `README.md`；没有正文时不创建该文件。目录名就是标题，重命名目录即改标题，`id`、父子关系和 Session 关联不变。
+- 目录下的其他文件（脚本、数据、图片）都是任务材料；`.task.json` 只放元数据。
+- `parent` 表示大纲层级，不可引用不存在的父级或成环；同级按 `order`、标题排序。
+- 归档隐藏当前任务及其子树，可随时恢复；删除会把任务目录连同整个子树移到 `<Home>/<tasksDirectory>/deleted/`（重名时目录名追加短 ID），需二次确认，恢复时把目录移回任务目录即可。
 - 一个任务可关联多个 Session；一个 Session 在一个任务空间内最多绑定一个主任务，重新绑定会改绑。
-- 附件放在 Home 内、用相对路径引用，规范化后须留在 Home 内；支持安全图片/文本预览，附件上限 8 MiB，任务文档上限 1 MiB。
+- 附件用相对任务目录的路径引用，规范化后须留在 Home 内；支持安全图片/文本预览，附件上限 8 MiB，正文上限 1 MiB。
+
+`tasks/` 下没有 `.task.json` 的非隐藏目录会被当成手工创建的任务，扫描时自动补一份元数据；不读旧的 `<标题>--<短ID>.md` 文件。
 
 Home 设置与 Session 绑定保存在当前 DSH profile 的 `data/taskmd/` 本机 JSON。更新/删除需 `expectedVersion`，冲突后重读并合并。
 
 ## 会话收件箱
 
-在 `<Home>/<tasksDirectory>/inbox/` 放一个 `*.json` 文件，会创建一个**会话**（不再导入任务）。处理完的请求移入 `done/` 或 `failed/`，并写同名 `<名字>.result.json` 记录 `sessionId`、`applied` 阶段和错误。
+在 `<Home>/<tasksDirectory>/inbox/` 放一个 `*.json` 文件，会创建一个**会话**。处理完的请求移入 `done/` 或 `failed/`，并写同名 `<名字>.result.json` 记录 `sessionId`、`applied` 阶段和错误。
 
 ```json
 {
@@ -70,11 +72,11 @@ Home 设置与 Session 绑定保存在当前 DSH profile 的 `data/taskmd/` 本�
 | `bindings` / `bind` / `unbind` | 查询/修改本机会话关联 |
 | `attachment` | 读取任务中的相对附件 |
 
-`read`、`update`、`list` 已从 Agent 工具中关闭（实现仍保留在核心与 UI remote，需要时再打开）。任务正文、`summary` 以及标题、状态、层级、排序、归档等元数据都直接编辑任务 Markdown 文件并保留 frontmatter；工具不隐式创建任务或向 Session 发消息。
+`read`、`update`、`list` 已从 Agent 工具中关闭（实现仍保留在核心与 UI remote，需要时再打开）。正文、`summary` 以及标题、层级、排序、归档等元数据都直接编辑任务目录里的文件；工具不隐式创建任务或向 Session 发消息。
 
 ## 边界
 
-不兼容旧数据字段，也不自动迁移旧任务；不提供 task graph、依赖边、Ready、repo 字段、Asset 实体和独立 Web 入口。安装不会改写旧任务目录。
+不兼容旧数据，也不自动迁移旧任务；删除只做移动，不清理任务目录下的 `deleted/`，需要时自行删除；不提供 task graph、依赖边、Ready、repo 字段、Asset 实体和独立 Web 入口，也不内建「新建 Session」启动器。安装不会改写旧任务目录。
 
 ## 开发
 

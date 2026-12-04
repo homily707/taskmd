@@ -135,7 +135,7 @@ export async function handleBridgeRequest(
     return {
       tasks: state.tasks
         .filter(item => !item.task.archived)
-        .map(item => ({ id: item.task.id, title: item.task.title, status: item.task.status, path: item.path })),
+        .map(item => ({ id: item.task.id, title: item.task.title, path: item.path })),
       bindings: bindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })),
     };
   }
@@ -149,7 +149,7 @@ export async function handleBridgeRequest(
     }
     onMutated?.();
     return {
-      task: { id: record.task.id, title: record.task.title, status: record.task.status, path: record.path },
+      task: { id: record.task.id, title: record.task.title, path: record.path },
     };
   }
   if (action === 'bind') {

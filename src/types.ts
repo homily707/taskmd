@@ -1,11 +1,8 @@
-export type TaskStatus = 'todo' | 'in_progress' | 'done' | 'canceled';
-
 export interface Task {
   id: string;
   title: string;
   /** One-line digest shown in task lists; written by the Agent. */
   summary?: string;
-  status: TaskStatus;
   parent: string | null;
   order: number;
   archived: boolean;
@@ -14,8 +11,8 @@ export interface Task {
 
 export interface TaskRecord {
   task: Task;
-  content: string;
   version: string;
+  /** Absolute path of the task folder. */
   path: string;
 }
 

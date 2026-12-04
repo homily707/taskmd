@@ -6,7 +6,6 @@ import { TaskError, type State, type Task, type TaskChanges, type TaskRecord } f
 import type { SessionCapability, TaskPort } from '../src/ui/port.js';
 import { TaskmdApp, TaskmdDetailPanel, TaskmdSidebar } from '../src/ui/taskmd-app.js';
 import { TaskmdLeftSidebar } from '../src/ui/left-sidebar.js';
-import { TaskSessionLauncher, continueLaunch, type LaunchProgress } from '../src/ui/session-launcher.js';
 import { outlineRows, movedOrder } from '../src/ui/outline-model.js';
 import { MarkdownPreview } from '../src/ui/markdown-preview.js';
 import { HomeConfiguration } from '../src/ui/settings.js';
@@ -14,8 +13,8 @@ import { TaskProperties } from '../src/ui/task-properties.js';
 import { clearLocal } from '../src/ui/task-editing.js';
 
 let serial = 0;
-function record(id: string, changes: Partial<Task> = {}, path = `/home/test-${++serial}/tasks/${id}.md`): TaskRecord {
-  return { task: { id, title: `Task ${id}`, status: 'todo', parent: null, order: 0, archived: false, body: '# Saved body', ...changes }, content: '', version: 'v1', path };
+function record(id: string, changes: Partial<Task> = {}, path = `/home/test-${++serial}/tasks/${id}`): TaskRecord {
+  return { task: { id, title: `Task ${id}`, parent: null, order: 0, archived: false, body: '# Saved body', ...changes }, version: 'v1', path };
 }
 function fixture(records = [record('a')]) {
   let state: State = { settings: { homeDirectory: '/home', homeWorkspaceId: 'home', tasksDirectory: 'tasks' }, tasks: records, diagnostics: [], inbox: { directory: 'inbox', pending: 0, diagnostics: [] } };
@@ -51,7 +50,7 @@ function fixture(records = [record('a')]) {
   } };
 }
 function sessions(overrides: Partial<SessionCapability> = {}): SessionCapability {
-  return { list: async () => [], open: async () => {}, create: async () => ({ sessionId: 's1' }), bind: async () => {}, unbind: async () => {}, workspaces: async () => [{ workspaceId: 'home', path: '/home', title: 'Home repo' }, { workspaceId: 'other', path: '/other', title: 'Other repo' }], ...overrides };
+  return { list: async () => [], open: async () => {}, bind: async () => {}, unbind: async () => {}, workspaces: async () => [{ workspaceId: 'home', path: '/home', title: 'Home repo' }, { workspaceId: 'other', path: '/other', title: 'Other repo' }], ...overrides };
 }
 beforeEach(() => clearLocal());
 async function mount(t: { after(fn: () => void): void }, element: React.ReactElement) {
@@ -77,23 +76,6 @@ test('outline hides archived subtrees and preserves ancestors in search', () => 
   assert.deepEqual(outlineRows(records, new Set(), false, 'Task c').map(row => row.task.id), ['p', 'c']);
   assert.equal(outlineRows(records, new Set(), true).length, 4);
   assert.deepEqual(outlineRows(records, new Set(['p'])).map(row => row.task.id), ['p']);
-});
-test('outline filters by status while preserving ancestors', () => {
-  const records = [record('p', { status: 'todo' }), record('c', { parent: 'p', status: 'in_progress' }), record('d', { status: 'done' })];
-  assert.deepEqual(outlineRows(records, new Set(), false, '', 'in_progress').map(row => row.task.id), ['p', 'c']);
-  assert.deepEqual(outlineRows(records, new Set(['p']), false, '', 'in_progress').map(row => row.task.id), ['p', 'c']);
-  assert.deepEqual(outlineRows(records, new Set(), false, '', 'done').map(row => row.task.id), ['d']);
-});
-test('left sidebar filters tasks by status', async t => {
-  const f = fixture([record('todo'), record('done', { title: 'Task done', status: 'done' })]);
-  const view = await mount(t, createElement(TaskmdLeftSidebar, { port: f.port, sessions: sessions(), wide: true, expandSidebar() {}, showSessions() {}, onOpenTask() {} }));
-  const filter = view.root.findAllByType('select').find(node => node.props['aria-label'] === '按状态筛选任务');
-  assert.ok(filter);
-  await act(async () => { filter.props.onChange({ target: { value: 'done' } }); });
-  const rowClass = (node: ReactTestInstance) => typeof node.props.className === 'string' ? node.props.className : '';
-  const rows = view.root.findAllByType('div').filter(node => rowClass(node).includes('taskmd-nav-row'));
-  assert.equal(rows.length, 1);
-  assert.match(text(rows[0]!), /Task done/);
 });
 test('archived task rows are visually marked as archived', async t => {
   const f = fixture([record('live'), record('old', { archived: true })]);
@@ -237,10 +219,9 @@ test('entering a Session highlights its bound task row; an unbound Session selec
   await act(async () => view.update(createElement(TaskmdLeftSidebar, { ...props, activeSessionId: 's-unbound' })));
   assert.ok(view.root.findAllByProps({ 'aria-current': 'true' }).length === 0);
 });
-test('body draft survives navigation and external conflict without creating Session', async t => {
-  const f = fixture([record('a'), record('b')]); let creates = 0;
-  const capability = sessions({ create: async () => { creates++; return { sessionId: 's1' }; } });
-  const props = { port: f.port, sessions: capability, taskId: 'a' };
+test('body draft survives navigation and external conflict', async t => {
+  const f = fixture([record('a'), record('b')]);
+  const props = { port: f.port, sessions: sessions(), taskId: 'a' };
   const view = await mount(t, createElement(TaskmdDetailPanel, props));
   await click(view, '编辑正文'); await body(view, 'my draft');
   await act(async () => view.update(createElement(TaskmdDetailPanel, { ...props, taskId: 'b' })));
@@ -248,66 +229,9 @@ test('body draft survives navigation and external conflict without creating Sess
   assert.equal(view.root.findByProps({ 'aria-label': 'Markdown 正文' }).props.value, 'my draft');
   await act(async () => f.external('a', { body: 'external body' }));
   assert.match(text(view.root), /文件正文已变化/);
-  await click(view, '保存并启动 Session'); assert.equal(creates, 0);
   assert.equal(view.root.findByProps({ 'aria-label': 'Markdown 正文' }).props.value, 'my draft');
   await click(view, '已核对，以最新版本为基础保留草稿'); await click(view, '保存正文');
   assert.equal(f.state().tasks[0]!.task.body, 'my draft');
-});
-test('status-only external change rebases body save and retains manual four states', async t => {
-  const f = fixture(); const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, taskId: 'a' }));
-  await click(view, '编辑正文'); await body(view, 'draft after status');
-  const select = view.root.findByProps({ 'aria-label': '任务操作' });
-  assert.deepEqual(select.findAllByType('option').map(node => node.props.value), ['', 'in_progress', 'done', 'canceled', 'archive', 'delete']);
-  await act(async () => select.props.onChange({ target: { value: 'done' } }));
-  await click(view, '保存正文');
-  assert.equal(f.state().tasks[0]!.task.status, 'done'); assert.equal(f.state().tasks[0]!.task.body, 'draft after status');
-  assert.equal(f.updates.at(-1)?.version, 'v2');
-});
-test('launcher defaults to Home, offers all repos, and sends saved snapshot', async t => {
-  const f = fixture(); const events: string[] = []; let createdOptions: unknown; let sentText = '';
-  const update = f.port.updateTask;
-  f.port.updateTask = async (...args) => { events.push('save'); return update(...args); };
-  const capability = sessions({ create: async (_id, options) => { events.push('create'); createdOptions = options; return { sessionId: 's1' }; }, send: async (_id, value) => { events.push('send'); sentText = value; }, open: async () => { events.push('open'); } });
-  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskId: 'a' }));
-  const repo = view.root.findByProps({ 'aria-label': 'Session 仓库' });
-  assert.equal(repo.props.value, 'home'); assert.deepEqual(repo.findAllByType('option').map(node => node.props.value), ['', 'home', 'other']);
-  await click(view, '编辑正文'); await body(view, 'fresh saved body'); await click(view, '保存并启动 Session');
-  assert.deepEqual(events, ['save', 'create', 'send', 'open']); assert.deepEqual(createdOptions, { workspaceId: 'home' }); assert.match(sentText, /任务文件：/); assert.doesNotMatch(sentText, /action=read/); assert.doesNotMatch(sentText, /fresh saved body/);
-});
-test('bind and send retries reuse created Session and exact request/text', async () => {
-  const calls: string[] = []; const deliveries: string[] = []; let bindFails = true; let sendFails = true;
-  const capability = sessions({
-    create: async () => { calls.push('create'); throw new TaskError('bind_failed', 'bind failed', { sessionId: 'existing' }); },
-    bind: async (_task, id) => { calls.push(`bind:${id}`); if (bindFails) { bindFails = false; throw new Error('temporary'); } },
-    send: async (id, message, requestId) => { deliveries.push(JSON.stringify([id, message, requestId])); if (sendFails) { sendFails = false; throw new Error('ack lost'); } },
-    open: async id => { calls.push(`open:${id}`); },
-  });
-  const progress: LaunchProgress = { requestId: 'fixed', text: 'snapshot', workspaceId: 'home', preset: '' };
-  await assert.rejects(continueLaunch(capability, 'a', progress, () => {}));
-  await assert.rejects(continueLaunch(capability, 'a', progress, () => {}));
-  await assert.rejects(continueLaunch(capability, 'a', progress, () => {}));
-  await continueLaunch(capability, 'a', progress, () => {});
-  assert.equal(calls.filter(value => value === 'create').length, 1);
-  assert.equal(deliveries.length, 2); assert.equal(deliveries[0], deliveries[1]); assert.equal(progress.opened, true);
-});
-test('unknown creation outcome never automatically creates a duplicate', async () => {
-  let creates = 0;
-  const capability = sessions({ create: async () => { creates++; throw new Error('connection lost after creation'); } });
-  const progress: LaunchProgress = { requestId: 'unknown', text: 'snapshot', workspaceId: 'home', preset: '' };
-  await assert.rejects(continueLaunch(capability, 'a', progress, () => {}));
-  await assert.rejects(continueLaunch(capability, 'a', progress, () => {}), /创建结果不明/);
-  assert.equal(creates, 1);
-});
-test('send retry survives component remount and does not reread changed body', async t => {
-  const target = record('retry'); let creates = 0; let attempts = 0; const deliveries: string[] = [];
-  const capability = sessions({ create: async () => { creates++; return { sessionId: 'retry-session' }; }, send: async (_id, message, request) => { deliveries.push(`${request}:${message}`); if (++attempts === 1) throw new Error('ack lost'); } });
-  const props = { record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {} };
-  const view = await mount(t, createElement(TaskSessionLauncher, props));
-  await click(view, '保存并启动 Session');
-  await act(async () => view.update(createElement('div')));
-  await act(async () => view.update(createElement(TaskSessionLauncher, { ...props, save: async () => { throw new Error('must not resave'); } })));
-  await click(view, '继续上次启动');
-  assert.equal(creates, 1); assert.equal(deliveries[0], deliveries[1]);
 });
 test('new edits made during save survive completion as a new draft', async t => {
   const f = fixture(); const update = f.port.updateTask; let release!: () => void;
@@ -342,19 +266,16 @@ test('save completion after navigation preserves a newer draft reverted to origi
   assert.equal(f.state().tasks[0]!.task.body, '# Saved body');
 });
 
-test('Sidebar shows currently bound task with action dropdown and confirmed cascade delete', async t => {
+test('Sidebar archives, restores and confirms cascade delete', async t => {
   const f = fixture([record('a'), record('child', { parent: 'a' })]);
   const capability = sessions({ list: async () => [{ taskId: 'a', sessionId: 'current', createdAt: '' }] });
   const view = await mount(t, createElement(TaskmdSidebar, { port: f.port, sessions: capability, sessionId: 'current', onOpenTask() {} }));
   assert.match(text(view.root), /Task a/);
-  const menu = view.root.findByProps({ 'aria-label': '任务操作' });
-  // The closed menu reads as the current status; options offer other states, archive and cascade delete.
-  assert.match(text(menu), /待办/);
-  await act(async () => { menu.props.onChange({ target: { value: 'archive' } }); });
+  await click(view, '归档任务');
   assert.equal(f.state().tasks.find(item => item.task.id === 'a')!.task.archived, true);
-  await act(async () => { view.root.findByProps({ 'aria-label': '任务操作' }).props.onChange({ target: { value: 'archive' } }); });
+  await click(view, '恢复任务');
   assert.equal(f.state().tasks.find(item => item.task.id === 'a')!.task.archived, false);
-  await act(async () => { view.root.findByProps({ 'aria-label': '任务操作' }).props.onChange({ target: { value: 'delete' } }); });
+  await click(view, '删除（含 1 个子任务）');
   assert.equal(f.state().tasks.length, 2);
   await click(view, '确认删除');
   assert.equal(f.state().tasks.length, 0);
@@ -394,77 +315,6 @@ test('parent selection excludes descendants and metadata edits apply', async t =
   await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
   assert.equal(f.state().tasks[0]!.task.parent, 'other'); assert.equal(f.state().tasks[0]!.task.title, 'Edited task');
 });
-test('model, effort and preset are applied before saved snapshot delivery', async t => {
-  const target = record('model'); const events: unknown[] = [];
-  const capability = sessions({ catalog: async () => ({ default: { provider: 'p', model: 'm' }, routableProviders: ['p'], groups: [{ id: 'p', name: 'Provider', models: [{ id: 'm', name: 'Model', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }], failures: [] }),
-    create: async (_task, options) => { events.push(options); return { sessionId: 's' }; },
-    selectModel: async (id, model) => { events.push([id, model]); }, send: async () => { events.push('send'); },
-  });
-  const view = await mount(t, createElement(TaskSessionLauncher, { record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {} }));
-  await act(async () => view.root.findAllByType('input')[0]!.props.onChange({ target: { value: 'coder' } }));
-  await act(async () => view.root.findAllByType('select')[1]!.props.onChange({ target: { value: JSON.stringify(['p', 'm']) } }));
-  await act(async () => view.root.findAllByType('select')[2]!.props.onChange({ target: { value: 'high' } }));
-  await click(view, '保存并启动 Session');
-  assert.deepEqual(events, [{ workspaceId: 'home', agentPreset: 'coder' }, ['s', { provider: 'p', model: 'm', reasoningEffort: 'high' }], 'send']);
-});
-test('preset roster drives a dropdown and marks the default', async t => {
-  const target = record('preset'); let createdOptions: unknown;
-  const capability = sessions({
-    presets: async () => [{ id: 'standard', name: 'Standard', isDefault: true }, { id: 'coder', name: 'Coder' }],
-    create: async (_task, options) => { createdOptions = options; return { sessionId: 's' }; },
-  });
-  const view = await mount(t, createElement(TaskSessionLauncher, { record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {} }));
-  const preset = view.root.findByProps({ 'aria-label': 'Agent preset' });
-  assert.deepEqual(preset.findAllByType('option').map(node => node.props.value), ['', 'standard', 'coder']);
-  await act(async () => { preset.props.onChange({ target: { value: 'coder' } }); });
-  await click(view, '保存并启动 Session');
-  assert.deepEqual(createdOptions, { workspaceId: 'home', agentPreset: 'coder' });
-});
-test('preset roster miss falls back to the free-text input', async t => {
-  const target = record('preset-fallback'); let createdOptions: unknown;
-  const capability = sessions({ create: async (_task, options) => { createdOptions = options; return { sessionId: 's' }; } });
-  const view = await mount(t, createElement(TaskSessionLauncher, { record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {} }));
-  assert.equal(view.root.findAllByProps({ 'aria-label': 'Agent preset' }).length, 0);
-  await act(async () => { view.root.findByProps({ placeholder: '使用 DSH 默认 preset' }).props.onChange({ target: { value: 'hand-typed' } }); });
-  await click(view, '保存并启动 Session');
-  assert.deepEqual(createdOptions, { workspaceId: 'home', agentPreset: 'hand-typed' });
-});
-test('custom prompt replaces the generated snapshot text; reset restores it', async t => {
-  const target = record('prompt'); let sent = '';
-  const capability = sessions({ send: async (_id, value) => { sent = value; } });
-  const view = await mount(t, createElement(TaskSessionLauncher, { record: target, settings: fixture().state().settings, capability, save: async () => target, body: 'unsaved draft', onChanged() {} }));
-  const field = view.root.findByProps({ 'aria-label': '自定义 Prompt' });
-  // The default preview carries task identity and direct-edit guidance, not the draft body.
-  assert.match(field.props.value, /任务文件：/);
-  assert.doesNotMatch(field.props.value, /action=read/);
-  assert.doesNotMatch(field.props.value, /unsaved draft/);
-  await act(async () => { field.props.onChange({ target: { value: '只发这句话。' } }); });
-  await click(view, '保存并启动 Session');
-  assert.equal(sent, '只发这句话。');
-  await click(view, '准备另一个 Session');
-  await click(view, '恢复默认');
-  await click(view, '保存并启动 Session');
-  assert.match(sent, /任务文件：/);
-  assert.doesNotMatch(sent, /action=read/);
-  assert.doesNotMatch(sent, /# Saved body/);
-});
-test('remount during pending creation reuses progress and prevents concurrent launch', async t => {
-  const target = record('inflight'); let creates = 0; let release!: (value: { sessionId: string }) => void;
-  const pending = new Promise<{ sessionId: string }>(resolve => { release = resolve; });
-  const capability = sessions({ create: async () => { creates++; return pending; } });
-  const props = { record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {} };
-  const first = await mount(t, createElement(TaskSessionLauncher, props));
-  await click(first, '保存并启动 Session');
-  await act(async () => first.update(createElement('div')));
-  const second = await mount(t, createElement(TaskSessionLauncher, props));
-  await click(second, '继续上次启动');
-  assert.match(text(second.root), /另一个面板/);
-  await act(async () => { release({ sessionId: 'single' }); });
-  await click(second, '继续上次启动');
-  assert.equal(creates, 1); assert.match(text(second.root), /已发送并打开 Session/); assert.doesNotMatch(text(second.root), /创建结果不明/);
-});
-
-
 test('repeated sidebar request reselects the same task after panel navigation', async t => {
   const f = fixture([record('a'), record('b')]);
   const props = { port: f.port, initialTaskId: 'a', selectionToken: 1 };
@@ -486,54 +336,6 @@ test('unavailable Home leaves explicit configuration controls accessible', async
 });
 
 
-test('review mode previews the scoped prompt and uses the selected model', async t => {
-  const target = record('review', { body: 'Only fix login timeout handling.' });
-  const sent: string[] = [];
-  const applied: unknown[] = [];
-  const capability = sessions({
-    catalog: async () => ({ default: { provider: 'p', model: 'default' }, routableProviders: ['p'],
-      groups: [{ id: 'p', name: 'Provider', models: [{ id: 'reviewer', name: 'Reviewer' }] }], failures: [] }),
-    selectModel: async (_sessionId, selection) => { applied.push(selection); },
-    send: async (_sessionId, value) => { sent.push(value); },
-  });
-  const view = await mount(t, createElement(TaskSessionLauncher, {
-    record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {},
-  }));
-  const review = view.root.findAllByType('input').find(node => node.props.type === 'checkbox')!;
-  assert.equal(review.props.checked, false);
-  await act(async () => review.props.onChange({ target: { checked: true } }));
-  const prompt = view.root.findByProps({ 'aria-label': '自定义 Prompt' });
-  assert.doesNotMatch(prompt.props.value, /action=read/);
-  assert.doesNotMatch(prompt.props.value, /Only fix login timeout handling/);
-  assert.match(prompt.props.value, /独立审查者/);
-  assert.match(prompt.props.value, /代码实现/);
-  const model = view.root.findAllByType('select').find(node => node.props.id && String(node.props.id).endsWith('-model'))!;
-  await act(async () => model.props.onChange({ target: { value: JSON.stringify(['p', 'reviewer']) } }));
-  await click(view, '保存并启动 Session');
-  assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /独立审查者/);
-  assert.deepEqual(applied, [{ provider: 'p', model: 'reviewer' }]);
-});
-
-test('review mode resets custom prompt on mode switch and keeps normal launch intact', async t => {
-  const target = record('switch-review');
-  let sent = '';
-  const capability = sessions({ send: async (_id, value) => { sent = value; } });
-  const view = await mount(t, createElement(TaskSessionLauncher, {
-    record: target, settings: fixture().state().settings, capability, save: async () => target, onChanged() {},
-  }));
-  const review = view.root.findAllByType('input').find(node => node.props.type === 'checkbox')!;
-  const field = view.root.findByProps({ 'aria-label': '自定义 Prompt' });
-  await act(async () => field.props.onChange({ target: { value: 'custom review only' } }));
-  await act(async () => review.props.onChange({ target: { checked: true } }));
-  assert.match(view.root.findByProps({ 'aria-label': '自定义 Prompt' }).props.value, /独立审查者/);
-  await act(async () => review.props.onChange({ target: { checked: false } }));
-  assert.match(view.root.findByProps({ 'aria-label': '自定义 Prompt' }).props.value, /任务文件：/);
-  await click(view, '保存并启动 Session');
-  assert.match(sent, /任务文件：/);
-  assert.doesNotMatch(sent, /独立审查者/);
-});
-
 test('right sidebar displays one selected task with a clear task switcher', async t => {
   const f = fixture([record('a'), record('b')]);
   const capability = sessions({ list: async () => [
@@ -552,20 +354,13 @@ test('right sidebar displays one selected task with a clear task switcher', asyn
   assert.deepEqual(opened, ['b']);
 });
 
-test('right detail keeps one status and Session entry, revealing launch options on demand', async t => {
+test('right detail offers archive and a single Session entry', async t => {
   const f = fixture();
   const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: sessions(), taskId: 'a' }));
-  const launch = view.root.findAllByType('button').filter(node => text(node) === '＋ 新建 Session');
-  assert.equal(launch.length, 1);
-  const options = view.root.findByProps({ className: 'taskmd-launcher is-external' });
-  assert.equal(options.props.open, false);
-  const status = view.root.findByProps({ 'aria-label': '任务操作' });
-  assert.equal(text(status.findAllByType('option')[0]!), '待办');
-  assert.equal(view.root.findAllByProps({ className: 'taskmd-status-tag is-todo' }).length, 0);
-  await click(view, '＋ 新建 Session');
-  assert.equal(options.props.open, true);
-  await click(view, '收起');
-  assert.equal(options.props.open, false);
+  assert.equal(view.root.findAllByType('button').filter(node => text(node) === '＋ 新建 Session').length, 0);
+  await click(view, '归档任务');
+  assert.equal(f.state().tasks[0]!.task.archived, true);
+  assert.match(text(view.root), /ARCHIVED TASK/);
   assert.ok(view.root.findAllByProps({ className: 'taskmd-editor-tabs' }).length);
   await click(view, '编辑正文');
   await body(view, 'updated body');
@@ -587,25 +382,6 @@ test('unbound session promotes the binding form without changing the bound layou
   }));
   const boundForm = bound.root.findAllByType('details').find(node => String(node.props.className).includes('taskmd-bind-panel'))!;
   assert.doesNotMatch(boundForm.props.className, /is-unbound/);
-});
-
-test('clicking new Session reveals model options', async t => {
-  const f = fixture();
-  const capability = sessions({
-    catalog: async () => ({ default: { provider: 'p', model: 'm' }, routableProviders: ['p'],
-      groups: [{ id: 'p', name: 'Provider', models: [{ id: 'm', name: 'Model' }] }], failures: [] }),
-    selectModel: async () => {},
-  });
-  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskId: 'a' }));
-  const trigger = view.root.findAllByType('button').find(node => text(node) === '＋ 新建 Session')!;
-  const launcher = () => view.root.findAllByType('details').find(node => String(node.props.className).includes('taskmd-launcher'))!;
-  assert.equal(trigger.props['aria-expanded'], false);
-  assert.equal(launcher().props.open, false);
-  await act(async () => { trigger.props.onClick({}); });
-  assert.equal(trigger.props['aria-expanded'], true);
-  assert.equal(launcher().props.open, true);
-  assert.ok(launcher().findAllByType('select').some(node => String(node.props.id).endsWith('-model')));
-  assert.match(text(launcher()), /Model/);
 });
 
 test('recent Session rows delegate right-click and keyboard menus to DSH', async t => {

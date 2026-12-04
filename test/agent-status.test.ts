@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { SessionStatus } from '../src/ui/port.js';
 import {
-  agentView, chipLabel, formatDuration, formatTokens, levelOf, levelRank,
+  agentView, chipLabel, formatDuration, levelOf, levelRank,
 } from '../src/ui/agent-status.js';
 
 function status(over: Partial<SessionStatus> & Pick<SessionStatus, 'sessionId'>): SessionStatus {
@@ -51,13 +51,6 @@ test('chipLabel prefers attention, then running, then fresh, then session count'
   assert.equal(chipLabel(agentView([status({ sessionId: 'a', fresh: true })]), 1), '✓ 新结果');
   assert.equal(chipLabel(agentView([status({ sessionId: 'a' })]), 2), '2 会话');
   assert.equal(chipLabel(agentView([status({ sessionId: 'a' })]), 1), undefined);
-});
-
-test('formatTokens stays compact', () => {
-  assert.equal(formatTokens(482), '482');
-  assert.equal(formatTokens(48_210), '48k');
-  assert.equal(formatTokens(4_821_000), '4.8M');
-  assert.equal(formatTokens(48_210_000), '48M');
 });
 
 test('formatDuration buckets minutes through months', () => {

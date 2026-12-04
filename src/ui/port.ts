@@ -11,26 +11,7 @@ export interface TaskPort {
   subscribe(listener: () => void): () => void;
 }
 
-export interface PresetOption {
-  id: string;
-  name?: string;
-  description?: string;
-  isDefault?: boolean;
-}
 export interface WorkspaceSummary { workspaceId: string; path: string; title: string }
-export interface ModelEffort { id: string; name: string; description?: string }
-export interface ModelOption {
-  id: string; name: string; description?: string;
-  reasoning?: { efforts: ModelEffort[]; defaultEffort?: string };
-}
-export interface ModelGroup { id: string; name: string; models: ModelOption[] }
-export interface ModelSelection { provider: string; model: string; reasoningEffort?: string }
-export interface ModelCatalog {
-  default: ModelSelection;
-  routableProviders: string[];
-  groups: ModelGroup[];
-  failures: { id: string; name: string; message: string }[];
-}
 export interface SessionStatus {
   sessionId: string;
   pending?: 'approval' | 'plan-review' | 'question';
@@ -43,7 +24,6 @@ export interface SessionStatus {
   missing?: boolean;
   title?: string;
   agentPreset?: string;
-  tokens?: number;
   runningSubagents?: number;
   updatedAt?: number;
 }
@@ -56,14 +36,8 @@ export interface SessionCapability {
   statuses?(): SessionStatusSource;
   title?(sessionId: string): string | undefined;
   open(sessionId: string): Promise<void>;
-  create(taskId: string, options: { workspaceId?: string; directory?: string; agentPreset?: string }): Promise<{ sessionId: string }>;
   bind(taskId: string, sessionId: string): Promise<void>;
   unbind(taskId: string, sessionId: string): Promise<void>;
-  currentDirectory?(signal?: AbortSignal): Promise<string | null>;
   subscribeTargets?(listener: () => void): () => void;
   workspaces(signal?: AbortSignal): Promise<WorkspaceSummary[]>;
-  presets?(signal?: AbortSignal): Promise<PresetOption[]>;
-  catalog?(signal?: AbortSignal): Promise<ModelCatalog>;
-  selectModel?(sessionId: string, selection: ModelSelection): Promise<void>;
-  send?(sessionId: string, text: string, requestId: string): Promise<void>;
 }
