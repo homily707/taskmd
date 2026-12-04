@@ -135,8 +135,21 @@ export async function handleBridgeRequest(
     return {
       tasks: state.tasks
         .filter(item => !item.task.archived)
-        .map(item => ({ id: item.task.id, title: item.task.title, status: item.task.status })),
+        .map(item => ({ id: item.task.id, title: item.task.title, status: item.task.status, path: item.path })),
       bindings: bindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })),
+    };
+  }
+  if (action === 'create') {
+    const title = typeof payload.title === 'string' ? payload.title.trim() : '';
+    const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+    if (!title) throw new Error('title is required');
+    const record = await files.create({ title });
+    if (sessionId) {
+      await files.bind(record.task.id, sessionId);
+    }
+    onMutated?.();
+    return {
+      task: { id: record.task.id, title: record.task.title, status: record.task.status, path: record.path },
     };
   }
   if (action === 'bind') {

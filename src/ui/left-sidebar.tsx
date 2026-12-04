@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import type { TaskRecord, TaskSessionBinding, TaskStatus } from '../types.js';
+import type { TaskRecord, TaskStatus } from '../types.js';
 import type { SessionCapability, SessionStatus, TaskPort } from './port.js';
-import { chipLabel, levelLabels, levelOf, relativeActivity } from './agent-status.js';
+import { chipLabel, levelOf, relativeActivity } from './agent-status.js';
 import { outlineRows } from './outline-model.js';
+import {
+  SessionPopover,
+  sessionBadge,
+  sessionContextKey,
+  sessionContextMenu,
+  useSessionPicker,
+  type SessionMenuOpener,
+} from './session-popover.js';
 import { HomeConfiguration } from './settings.js';
 import { failure, isTransientTransportError, sessionLabel, statusLabels, useAgentView, useTasks } from './shared.js';
 import { isString, isStringList, useStored } from './view-state.js';
@@ -11,33 +19,6 @@ import { styles } from './styles.js';
 
 const isStringOrUndefined = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
 const toggle = (list: string[], id: string) => list.includes(id) ? list.filter(value => value !== id) : [...list, id];
-
-/** One compact aggregate for a Task row: session count tinted by the worst Session state. */
-function sessionBadge(statuses: SessionStatus[], count: number): { text: string; level: string } {
-  const levels = statuses.map(levelOf);
-  if (levels.includes('attention')) return { text: `⚠ ${count}`, level: 'attention' };
-  if (levels.includes('running')) return { text: `● ${count}`, level: 'running' };
-  if (levels.includes('fresh')) return { text: `✓ ${count}`, level: 'fresh' };
-  return { text: String(count), level: 'idle' };
-}
-
-type SessionMenuOpener = (sessionId: string, title: string, point: { x: number; y: number }) => boolean;
-
-/** Reuse the DSH menu; leave browser context menus alone when the service is missing. */
-function sessionContextMenu(event: ReactMouseEvent<HTMLElement>, id: string, title: string, open?: SessionMenuOpener) {
-  if (open?.(id, title, { x: event.clientX, y: event.clientY })) event.preventDefault();
-}
-function sessionContextKey(event: ReactKeyboardEvent<HTMLElement>, id: string, title: string, open?: SessionMenuOpener) {
-  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-  const rect = event.currentTarget.getBoundingClientRect();
-  if (open?.(id, title, { x: rect.left + 16, y: rect.bottom })) event.preventDefault();
-}
-
-interface SessionPickerState {
-  taskId: string;
-  anchor: HTMLElement;
-  pinned: boolean;
-}
 
 /**
  * Task-first navigation column. Task rows stay a single compact line; their
@@ -64,9 +45,16 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
   const [creating, setCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState('');
-  const [picker, setPicker] = useState<SessionPickerState>();
-  const hoverOpen = useRef<number>();
-  const hoverClose = useRef<number>();
+  const {
+    picker,
+    setPicker,
+    clearHover,
+    closePicker,
+    scheduleClose,
+    cancelClose,
+    openPicker,
+    hoverPicker,
+  } = useSessionPicker();
   const ids = useId();
   const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
   const rows = useMemo(() => outlineRows(state?.tasks ?? [], collapsed, archived, query, status || undefined), [state, collapsed, archived, query, status]);
@@ -83,39 +71,6 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
     }
   }
   const highlighted = activeSessionId ? activeTaskId : selected;
-
-  const clearHover = useCallback(() => {
-    if (hoverOpen.current !== undefined) { window.clearTimeout(hoverOpen.current); hoverOpen.current = undefined; }
-    if (hoverClose.current !== undefined) { window.clearTimeout(hoverClose.current); hoverClose.current = undefined; }
-  }, []);
-  const closePicker = useCallback((restoreFocus = false) => {
-    clearHover();
-    setPicker(current => {
-      if (restoreFocus) current?.anchor.focus();
-      return undefined;
-    });
-  }, [clearHover]);
-  useEffect(() => clearHover, [clearHover]);
-  const scheduleClose = useCallback(() => {
-    if (hoverOpen.current !== undefined) { window.clearTimeout(hoverOpen.current); hoverOpen.current = undefined; }
-    if (hoverClose.current !== undefined) window.clearTimeout(hoverClose.current);
-    hoverClose.current = window.setTimeout(() => {
-      setPicker(current => current && !current.pinned ? undefined : current);
-      hoverClose.current = undefined;
-    }, 180);
-  }, []);
-  const openPicker = (taskId: string, anchor: HTMLElement, pinned: boolean) => {
-    clearHover();
-    setPicker(current => current?.taskId === taskId && current.pinned === pinned && pinned ? undefined : { taskId, anchor, pinned });
-  };
-  const hoverPicker = (taskId: string, anchor: HTMLElement, delay = 300) => {
-    if (hoverClose.current !== undefined) { window.clearTimeout(hoverClose.current); hoverClose.current = undefined; }
-    if (hoverOpen.current !== undefined) window.clearTimeout(hoverOpen.current);
-    hoverOpen.current = window.setTimeout(() => {
-      setPicker(current => current?.pinned ? current : { taskId, anchor, pinned: false });
-      hoverOpen.current = undefined;
-    }, delay);
-  };
 
   const openSession = async (taskId: string, sessionId: string) => {
     if (agent.statuses.get(sessionId)?.archived) throw new Error('该 Session 已归档，请先在 DSH 会话列表中恢复。');
@@ -259,7 +214,7 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
       bindings={agent.bindingsByTask.get(picker.taskId) ?? []} statuses={agent.statuses}
       sessionTitle={(sessionId, status) => sessionLabel(sessions, sessionId, status)}
       onOpen={sessionId => { setPicker(undefined); void activateSession(picker.taskId, sessionId); }}
-      onEnter={() => { if (hoverClose.current !== undefined) { window.clearTimeout(hoverClose.current); hoverClose.current = undefined; } }}
+      onEnter={cancelClose}
       onLeave={scheduleClose} onClose={closePicker} onSessionMenu={onSessionMenu} />, document.body)}
   </aside>;
 }
@@ -330,100 +285,4 @@ function ActiveSessions({ sessions, onSessionMenu }: { sessions: SessionCapabili
       })}
     </div>}
   </section>;
-}
-
-/** Place the floating list just outside the inner edge of the sidebar; flip to the left when needed. */
-function popoverPosition(anchor: HTMLElement) {
-  const rect = anchor.getBoundingClientRect();
-  const width = 272;
-  const height = Math.min(320, window.innerHeight - 16);
-  let left = rect.right + 8;
-  if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - 8);
-  let top = rect.top - 2;
-  if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - height);
-  return { left, top, width, maxHeight: height };
-}
-
-/** Portalled so the DSH sidebar's overflow cannot clip it. */
-function SessionPopover({ taskTitle, anchor, pinned, bindings, statuses, sessionTitle, onOpen, onClose, onEnter, onLeave, onSessionMenu }: {
-  taskTitle: string; anchor: HTMLElement; pinned: boolean; bindings: TaskSessionBinding[];
-  statuses: Map<string, SessionStatus>;
-  sessionTitle(sessionId: string, status?: SessionStatus): string;
-  onOpen(sessionId: string): void; onClose(restoreFocus?: boolean): void; onEnter(): void; onLeave(): void;
-  onSessionMenu?: SessionMenuOpener;
-}) {
-  const root = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState(() => popoverPosition(anchor));
-  useEffect(() => {
-    const update = () => setPosition(popoverPosition(anchor));
-    update();
-    window.addEventListener('resize', update);
-    window.addEventListener('scroll', update, true);
-    return () => { window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true); };
-  }, [anchor]);
-  useEffect(() => {
-    const element = root.current;
-    if (!element) return;
-    element.setAttribute('popover', 'auto');
-    const native = typeof element.showPopover === 'function';
-    if (native) { try { element.showPopover(); } catch { /* already open */ } }
-    const toggle = (event: Event) => {
-      if ((event as Event & { newState?: string }).newState === 'closed') onClose();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose(true);
-    };
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target || root.current?.contains(target) || anchor.contains(target)) return;
-      onClose(false);
-    };
-    element.addEventListener('toggle', toggle);
-    document.addEventListener('keydown', escape, true);
-    if (!native) document.addEventListener('pointerdown', outside, true);
-    return () => {
-      element.removeEventListener('toggle', toggle);
-      document.removeEventListener('keydown', escape, true);
-      if (!native) document.removeEventListener('pointerdown', outside, true);
-      if (native) { try { element.hidePopover(); } catch { /* already closed */ } }
-    };
-  }, [anchor, onClose]);
-  useEffect(() => {
-    if (!pinned) return;
-    const frame = requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('[data-session-item]:not(:disabled)')?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [pinned]);
-  const move = (direction: 1 | -1) => {
-    const items = [...(root.current?.querySelectorAll<HTMLButtonElement>('[data-session-item]:not(:disabled)') ?? [])];
-    if (!items.length) return;
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    items[(index + direction + items.length) % items.length]!.focus();
-  };
-  return <div ref={root} className="taskmd-session-popover" role="dialog" aria-label={`选择会话：${taskTitle}`}
-    style={{ left: position.left, top: position.top, width: position.width, maxHeight: position.maxHeight }}
-    onMouseEnter={onEnter} onMouseLeave={onLeave}
-    onKeyDown={event => {
-      if (event.key === 'ArrowDown') { event.preventDefault(); move(1); }
-      else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
-    }}>
-    {bindings.map(binding => {
-      const status = statuses.get(binding.sessionId);
-      const level = status ? levelOf(status) : 'idle';
-      const archived = !!status?.archived;
-      return <button type="button" key={binding.sessionId} data-session-item
-        className="taskmd-session-popover-item" aria-disabled={archived || undefined}
-        title={archived ? '该 Session 已归档，请先在 DSH 会话列表中恢复' : binding.sessionId}
-        onContextMenu={event => sessionContextMenu(event, binding.sessionId, sessionTitle(binding.sessionId, status), onSessionMenu)}
-        onKeyDown={event => sessionContextKey(event, binding.sessionId, sessionTitle(binding.sessionId, status), onSessionMenu)}
-        onClick={() => { if (!archived) onOpen(binding.sessionId); }}>
-        <span className={`taskmd-session-dot is-${level}`} aria-hidden="true" />
-        <span className="taskmd-session-popover-name">{sessionTitle(binding.sessionId, status)}</span>
-        <span className={`taskmd-session-popover-meta taskmd-status-text is-${level}`}>{archived ? '已归档' : status ? levelLabels[level] : '读取中…'}</span>
-      </button>;
-    })}
-    {!bindings.length && <p className="taskmd-session-popover-empty">该任务还没有关联会话。</p>}
-  </div>;
 }

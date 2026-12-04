@@ -9,9 +9,9 @@ export { initialPrompt } from '../core/prompt.js';
  */
 export function reviewPrompt(record: TaskRecord): string {
   return [
-    `任务：${record.task.title}`, `任务 ID：${record.task.id}`, `任务文件：${record.path}`,
+    `任务：${record.task.title}`, `任务目录：${record.path}`,
     '',
-    '请以独立审查者的视角，审查这个任务对应的代码实现。任务文件只用于定位相关仓库和改动，不要审查任务本身的记录或工作过程（进展、笔记、任务拆解、流程是否规范等）。',
+    '请以独立审查者的视角，审查这个任务对应的代码实现。任务目录仅用于按需定位相关脚本或材料，不要审查任务目录本身的记录或工作过程。',
     '',
     '审查代码时重点看：',
     '',

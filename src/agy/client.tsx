@@ -10,7 +10,8 @@ const agyThemeStyles = `
   display: flex;
   flex-direction: column;
 }
-.taskmd-agy-shell .taskmd-app {
+.taskmd-agy-shell .taskmd-app,
+.taskmd-session-popover {
   --tm-text: var(--foreground, CanvasText);
   --tm-muted: var(--muted-foreground, color-mix(in srgb, CanvasText 62%, transparent));
   --tm-faint: var(--muted-foreground, color-mix(in srgb, CanvasText 46%, transparent));
@@ -19,6 +20,8 @@ const agyThemeStyles = `
   --tm-accent: var(--primary, #557ee8);
   --tm-surface: var(--background, Canvas);
   --tm-surface-2: var(--card, var(--muted, color-mix(in srgb, Canvas 96%, CanvasText)));
+}
+.taskmd-agy-shell .taskmd-app {
   padding: 12px;
   overflow: auto;
 }

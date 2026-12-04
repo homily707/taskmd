@@ -153,14 +153,38 @@ export function buildComposerInjectionScript(): string {
 
     function drawList(filter) {
       list.innerHTML = '';
-      var q = (filter || '').trim().toLowerCase();
-      var tasks = (cachedState.tasks || []).filter(function (t) {
+      var raw = (filter || '').trim();
+      var q = raw.toLowerCase();
+      var allTasks = cachedState.tasks || [];
+      var tasks = allTasks.filter(function (t) {
         return !q || t.title.toLowerCase().indexOf(q) !== -1;
       });
-      if (!tasks.length) {
+      var hasExact = raw && allTasks.some(function (t) { return t.title.toLowerCase() === q; });
+      if (raw && !hasExact) {
+        var createBtn = document.createElement('button');
+        createBtn.type = 'button';
+        createBtn.className = 'taskmd-cp-item';
+        var createSpan = document.createElement('span');
+        createSpan.className = 'taskmd-cp-item-title';
+        createSpan.textContent = '+ 新建任务文件夹「' + raw + '」并关联';
+        createBtn.appendChild(createSpan);
+        createBtn.addEventListener('click', async function (e) {
+          e.stopPropagation();
+          closeMenu();
+          try {
+            var res = await callBridge('create', cid ? { title: raw, sessionId: cid } : { title: raw });
+            if (!cid && res && res.task && res.task.id) {
+              setPendingTaskId(res.task.id);
+            }
+            await refreshState();
+          } catch (_) {}
+        });
+        list.appendChild(createBtn);
+      }
+      if (!tasks.length && !raw) {
         var empty = document.createElement('div');
         empty.className = 'taskmd-cp-empty';
-        empty.textContent = (cachedState.tasks || []).length ? '无匹配任务' : '尚未配置 Home 或暂无任务';
+        empty.textContent = allTasks.length ? '无匹配任务' : '尚未配置 Home 或暂无任务';
         list.appendChild(empty);
         return;
       }
@@ -168,6 +192,7 @@ export function buildComposerInjectionScript(): string {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'taskmd-cp-item' + (active && active.id === task.id ? ' is-selected' : '');
+        if (task.path) btn.title = task.path;
         var span = document.createElement('span');
         span.className = 'taskmd-cp-item-title';
         span.textContent = task.title;
@@ -227,7 +252,8 @@ export function buildComposerInjectionScript(): string {
     if (active) {
       btn.classList.add('is-active');
       label.textContent = cid ? active.title : (active.title + ' (待绑定)');
-      btn.title = cid ? ('当前已关联任务：' + active.title) : ('发送消息后自动绑定到：' + active.title);
+      var pathSuffix = active.path ? ('\n目录：' + active.path) : '';
+      btn.title = (cid ? ('当前已关联任务：' + active.title) : ('发送消息后自动绑定到：' + active.title)) + pathSuffix;
     } else {
       btn.classList.remove('is-active');
       label.textContent = '关联任务';

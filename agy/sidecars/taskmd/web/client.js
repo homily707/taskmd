@@ -7920,10 +7920,11 @@
   __name(createAgyAdapters, "createAgyAdapters");
 
   // src/agy/outline-pane.tsx
-  var import_react4 = __toESM(require_react(), 1);
+  var import_react5 = __toESM(require_react(), 1);
 
   // src/ui/task-outline.tsx
-  var import_react2 = __toESM(require_react(), 1);
+  var import_react3 = __toESM(require_react(), 1);
+  var import_react_dom = __toESM(require_react_dom(), 1);
 
   // src/ui/agent-status.ts
   var levelRank = {
@@ -7934,6 +7935,15 @@
     blank: 4,
     archived: 5,
     missing: 6
+  };
+  var levelLabels = {
+    attention: "\u7B49\u4F60\u5904\u7406",
+    running: "\u8FD0\u884C\u4E2D",
+    fresh: "\u6709\u65B0\u7ED3\u679C",
+    idle: "\u7A7A\u95F2",
+    blank: "\u672A\u5F00\u59CB\u5BF9\u8BDD",
+    archived: "\u5DF2\u5F52\u6863",
+    missing: "\u4E0D\u5B58\u5728"
   };
   function levelOf(status) {
     if (status.pending) return "attention";
@@ -8095,6 +8105,10 @@
     return { items, error, refresh };
   }
   __name(useWorkspaces, "useWorkspaces");
+  function sessionLabel(sessions, id, status) {
+    return sessions.title?.(id) || status?.title || id;
+  }
+  __name(sessionLabel, "sessionLabel");
   function compareBindings(a, b) {
     const at = a.lastOpenedAt ?? a.createdAt, bt = b.lastOpenedAt ?? b.createdAt;
     return at !== bt ? at < bt ? 1 : -1 : a.sessionId.localeCompare(b.sessionId);
@@ -8186,34 +8200,322 @@
   }
   __name(outlineRows, "outlineRows");
 
-  // src/ui/task-outline.tsx
+  // src/ui/session-popover.tsx
+  var import_react2 = __toESM(require_react(), 1);
   var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
-  function TaskOutline({ state, port, selected, onSelect, onChanged, agent }) {
-    const [collapsed, setCollapsed] = (0, import_react2.useState)(/* @__PURE__ */ new Set());
-    const [query, setQuery] = (0, import_react2.useState)("");
-    const [archived, setArchived] = (0, import_react2.useState)(false);
-    const [title, setTitle] = (0, import_react2.useState)("");
-    const [parent, setParent] = (0, import_react2.useState)("");
-    const [busy, setBusy] = (0, import_react2.useState)(false);
-    const [error, setError] = (0, import_react2.useState)("");
-    const ids = (0, import_react2.useId)();
+  function sessionBadge(statuses, count) {
+    const levels = statuses.map(levelOf);
+    if (levels.includes("attention")) return { text: `\u26A0 ${count}`, level: "attention" };
+    if (levels.includes("running")) return { text: `\u25CF ${count}`, level: "running" };
+    if (levels.includes("fresh")) return { text: `\u2713 ${count}`, level: "fresh" };
+    return { text: String(count), level: "idle" };
+  }
+  __name(sessionBadge, "sessionBadge");
+  function sessionContextMenu(event, id, title, open) {
+    if (open?.(id, title, { x: event.clientX, y: event.clientY })) event.preventDefault();
+  }
+  __name(sessionContextMenu, "sessionContextMenu");
+  function sessionContextKey(event, id, title, open) {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (open?.(id, title, { x: rect.left + 16, y: rect.bottom })) event.preventDefault();
+  }
+  __name(sessionContextKey, "sessionContextKey");
+  function useSessionPicker() {
+    const [picker, setPicker] = (0, import_react2.useState)();
+    const hoverOpen = (0, import_react2.useRef)();
+    const hoverClose = (0, import_react2.useRef)();
+    const clearHover = (0, import_react2.useCallback)(() => {
+      if (hoverOpen.current !== void 0) {
+        window.clearTimeout(hoverOpen.current);
+        hoverOpen.current = void 0;
+      }
+      if (hoverClose.current !== void 0) {
+        window.clearTimeout(hoverClose.current);
+        hoverClose.current = void 0;
+      }
+    }, []);
+    const closePicker = (0, import_react2.useCallback)((restoreFocus = false) => {
+      clearHover();
+      setPicker((current) => {
+        if (restoreFocus) current?.anchor.focus();
+        return void 0;
+      });
+    }, [clearHover]);
+    (0, import_react2.useEffect)(() => clearHover, [clearHover]);
+    const scheduleClose = (0, import_react2.useCallback)(() => {
+      if (hoverOpen.current !== void 0) {
+        window.clearTimeout(hoverOpen.current);
+        hoverOpen.current = void 0;
+      }
+      if (hoverClose.current !== void 0) window.clearTimeout(hoverClose.current);
+      hoverClose.current = window.setTimeout(() => {
+        setPicker((current) => current && !current.pinned ? void 0 : current);
+        hoverClose.current = void 0;
+      }, 180);
+    }, []);
+    const cancelClose = (0, import_react2.useCallback)(() => {
+      if (hoverClose.current !== void 0) {
+        window.clearTimeout(hoverClose.current);
+        hoverClose.current = void 0;
+      }
+    }, []);
+    const openPicker = (0, import_react2.useCallback)((taskId, anchor, pinned) => {
+      clearHover();
+      setPicker(
+        (current) => current?.taskId === taskId && current.pinned === pinned && pinned ? void 0 : { taskId, anchor, pinned }
+      );
+    }, [clearHover]);
+    const hoverPicker = (0, import_react2.useCallback)((taskId, anchor, delay = 300) => {
+      cancelClose();
+      if (hoverOpen.current !== void 0) window.clearTimeout(hoverOpen.current);
+      hoverOpen.current = window.setTimeout(() => {
+        setPicker((current) => current?.pinned ? current : { taskId, anchor, pinned: false });
+        hoverOpen.current = void 0;
+      }, delay);
+    }, [cancelClose]);
+    return {
+      picker,
+      setPicker,
+      clearHover,
+      closePicker,
+      scheduleClose,
+      cancelClose,
+      openPicker,
+      hoverPicker
+    };
+  }
+  __name(useSessionPicker, "useSessionPicker");
+  function popoverPosition(anchor, placement) {
+    const rect = anchor.getBoundingClientRect();
+    const maxHeight = Math.min(320, Math.max(120, window.innerHeight - 16));
+    if (placement === "below") {
+      const width2 = Math.min(300, Math.max(180, window.innerWidth - 16));
+      const left2 = Math.max(8, Math.min(rect.left, window.innerWidth - width2 - 8));
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      if (spaceBelow < 160 && spaceAbove > spaceBelow) {
+        const clampedHeight = Math.min(maxHeight, spaceAbove);
+        return {
+          left: left2,
+          top: Math.max(8, rect.top - clampedHeight - 4),
+          width: width2,
+          maxHeight: clampedHeight
+        };
+      }
+      return {
+        left: left2,
+        top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 128)),
+        width: width2,
+        maxHeight: Math.min(maxHeight, Math.max(120, spaceBelow))
+      };
+    }
+    const width = 272;
+    let left = rect.right + 8;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - 8);
+    let top = rect.top - 2;
+    if (top + maxHeight > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - maxHeight);
+    return { left, top, width, maxHeight };
+  }
+  __name(popoverPosition, "popoverPosition");
+  function SessionPopover({
+    taskTitle,
+    anchor,
+    pinned,
+    bindings,
+    statuses,
+    sessionTitle,
+    onOpen,
+    onClose,
+    onEnter,
+    onLeave,
+    onSessionMenu,
+    placement = "side"
+  }) {
+    const root = (0, import_react2.useRef)(null);
+    const [position, setPosition] = (0, import_react2.useState)(() => popoverPosition(anchor, placement));
+    (0, import_react2.useEffect)(() => {
+      const update = /* @__PURE__ */ __name(() => setPosition(popoverPosition(anchor, placement)), "update");
+      update();
+      window.addEventListener("resize", update);
+      window.addEventListener("scroll", update, true);
+      return () => {
+        window.removeEventListener("resize", update);
+        window.removeEventListener("scroll", update, true);
+      };
+    }, [anchor, placement]);
+    (0, import_react2.useEffect)(() => {
+      const element = root.current;
+      if (!element) return;
+      element.setAttribute("popover", "auto");
+      const native = typeof element.showPopover === "function";
+      if (native) {
+        try {
+          element.showPopover();
+        } catch {
+        }
+      }
+      const toggle = /* @__PURE__ */ __name((event) => {
+        if (event.newState === "closed") onClose();
+      }, "toggle");
+      const escape = /* @__PURE__ */ __name((event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose(true);
+      }, "escape");
+      const outside = /* @__PURE__ */ __name((event) => {
+        const target = event.target;
+        if (!target || root.current?.contains(target) || anchor.contains(target)) return;
+        onClose(false);
+      }, "outside");
+      element.addEventListener("toggle", toggle);
+      document.addEventListener("keydown", escape, true);
+      if (!native) document.addEventListener("pointerdown", outside, true);
+      return () => {
+        element.removeEventListener("toggle", toggle);
+        document.removeEventListener("keydown", escape, true);
+        if (!native) document.removeEventListener("pointerdown", outside, true);
+        if (native) {
+          try {
+            element.hidePopover();
+          } catch {
+          }
+        }
+      };
+    }, [anchor, onClose]);
+    (0, import_react2.useEffect)(() => {
+      if (!pinned) return;
+      const frame = requestAnimationFrame(
+        () => root.current?.querySelector("[data-session-item]:not(:disabled)")?.focus()
+      );
+      return () => cancelAnimationFrame(frame);
+    }, [pinned]);
+    const move = /* @__PURE__ */ __name((direction) => {
+      const items = [
+        ...root.current?.querySelectorAll("[data-session-item]:not(:disabled)") ?? []
+      ];
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement);
+      items[(index + direction + items.length) % items.length].focus();
+    }, "move");
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      "div",
+      {
+        ref: root,
+        className: "taskmd-session-popover",
+        role: "dialog",
+        "aria-label": `\u9009\u62E9\u4F1A\u8BDD\uFF1A${taskTitle}`,
+        style: {
+          left: position.left,
+          top: position.top,
+          width: position.width,
+          maxHeight: position.maxHeight
+        },
+        onMouseEnter: onEnter,
+        onMouseLeave: onLeave,
+        onKeyDown: (event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            move(1);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            move(-1);
+          }
+        },
+        children: [
+          bindings.map((binding) => {
+            const status = statuses.get(binding.sessionId);
+            const level = status ? levelOf(status) : "idle";
+            const archived = !!status?.archived;
+            return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+              "button",
+              {
+                type: "button",
+                "data-session-item": true,
+                className: "taskmd-session-popover-item",
+                "aria-disabled": archived || void 0,
+                title: archived ? "\u8BE5 Session \u5DF2\u5F52\u6863\uFF0C\u8BF7\u5148\u5728\u4F1A\u8BDD\u5217\u8868\u4E2D\u6062\u590D" : binding.sessionId,
+                onContextMenu: (event) => sessionContextMenu(
+                  event,
+                  binding.sessionId,
+                  sessionTitle(binding.sessionId, status),
+                  onSessionMenu
+                ),
+                onKeyDown: (event) => sessionContextKey(
+                  event,
+                  binding.sessionId,
+                  sessionTitle(binding.sessionId, status),
+                  onSessionMenu
+                ),
+                onClick: () => {
+                  if (!archived) onOpen(binding.sessionId);
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-session-popover-name", children: sessionTitle(binding.sessionId, status) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `taskmd-session-popover-meta taskmd-status-text is-${level}`, children: archived ? "\u5DF2\u5F52\u6863" : status ? levelLabels[level] : "\u8BFB\u53D6\u4E2D\u2026" })
+                ]
+              },
+              binding.sessionId
+            );
+          }),
+          !bindings.length && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "taskmd-session-popover-empty", children: "\u8BE5\u4EFB\u52A1\u8FD8\u6CA1\u6709\u5173\u8054\u4F1A\u8BDD\u3002" })
+        ]
+      }
+    );
+  }
+  __name(SessionPopover, "SessionPopover");
+
+  // src/ui/task-outline.tsx
+  var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
+  function TaskOutline({
+    state,
+    port,
+    selected,
+    onSelect,
+    onChanged,
+    agent,
+    sessions,
+    onOpenSession,
+    popoverPlacement = "below"
+  }) {
+    const [collapsed, setCollapsed] = (0, import_react3.useState)(/* @__PURE__ */ new Set());
+    const [query, setQuery] = (0, import_react3.useState)("");
+    const [archived, setArchived] = (0, import_react3.useState)(false);
+    const [title, setTitle] = (0, import_react3.useState)("");
+    const [parent, setParent] = (0, import_react3.useState)("");
+    const [busy, setBusy] = (0, import_react3.useState)(false);
+    const [error, setError] = (0, import_react3.useState)("");
+    const ids = (0, import_react3.useId)();
+    const {
+      picker,
+      setPicker,
+      clearHover,
+      closePicker,
+      scheduleClose,
+      cancelClose,
+      openPicker,
+      hoverPicker
+    } = useSessionPicker();
     const rows = outlineRows(state.tasks, collapsed, archived, query);
-    const subtree = (0, import_react2.useMemo)(() => subtreeViews(state.tasks.map((record) => record.task), agent.views), [state, agent.views]);
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", { "aria-label": "\u4EFB\u52A1\u5927\u7EB2", className: "taskmd-outline", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "taskmd-filters", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { className: "taskmd-check", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
+    const subtree = (0, import_react3.useMemo)(() => subtreeViews(state.tasks.map((record) => record.task), agent.views), [state, agent.views]);
+    const pickerTask = picker ? state.tasks.find((record) => record.task.id === picker.taskId) : void 0;
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("nav", { "aria-label": "\u4EFB\u52A1\u5927\u7EB2", className: "taskmd-outline", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "taskmd-filters", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: "taskmd-check", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
           "\u542B\u5F52\u6863"
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { className: "taskmd-create", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("summary", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { "aria-hidden": "true", children: "\uFF0B" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("details", { className: "taskmd-create", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("summary", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { "aria-hidden": "true", children: "\uFF0B" }),
           " \u65B0\u5EFA\u4EFB\u52A1"
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", { onSubmit: (event) => {
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("form", { onSubmit: (event) => {
           event.preventDefault();
           if (busy || !title.trim()) return;
           setBusy(true);
@@ -8224,57 +8526,112 @@
             onSelect(record.task.id);
           }).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
-            state.tasks.filter((record) => !record.task.archived).map(({ task }) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: task.id, children: task.title }, task.id))
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
+            state.tasks.filter((record) => !record.task.archived).map(({ task }) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: task.id, children: task.title }, task.id))
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { disabled: busy || !title.trim() || !state.settings.homeDirectory, children: "\u521B\u5EFA\u4EFB\u52A1" })
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { disabled: busy || !title.trim() || !state.settings.homeDirectory, children: "\u521B\u5EFA\u4EFB\u52A1" })
         ] })
       ] }),
-      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, depth, hasChildren }) => {
+      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, depth, hasChildren }) => {
+        const bindings = agent.bindingsByTask.get(task.id) ?? [];
+        const boundStatuses = bindings.map((binding) => agent.statuses.get(binding.sessionId)).filter((status) => !!status);
+        const badge = onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : void 0;
         const view = subtree.get(task.id);
         const chip = view ? chipLabel(view, view.statuses.length) : void 0;
-        return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { style: { "--task-depth": depth }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `taskmd-outline-row${selected === task.id ? " is-selected" : ""}${task.archived ? " is-archived" : ""}`, children: [
-          hasChildren ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "taskmd-fold", "aria-label": `${collapsed.has(task.id) ? "\u5C55\u5F00" : "\u6536\u8D77"} ${task.title}`, "aria-expanded": !collapsed.has(task.id), onClick: () => setCollapsed((previous) => {
-            const next = new Set(previous);
-            if (next.has(task.id)) next.delete(task.id);
-            else next.add(task.id);
-            return next;
-          }), children: collapsed.has(task.id) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `taskmd-status-dot is-${task.status}`, role: "img", "aria-label": `\u4EFB\u52A1\u72B6\u6001\uFF1A${statusLabels[task.status]}` }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", { type: "button", className: "taskmd-outline-label", "aria-current": selected === task.id ? "page" : void 0, onClick: () => onSelect(task.id), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: task.title }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("small", { children: [
-              statusLabels[task.status],
-              task.archived ? " \xB7 \u5DF2\u5F52\u6863" : ""
-            ] })
-          ] }),
-          chip && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `taskmd-agent-chip is-${view.level}`, title: chip, children: chip })
-        ] }) }, task.id);
+        return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("li", { style: { "--task-depth": depth }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+          "div",
+          {
+            className: `taskmd-outline-row${selected === task.id ? " is-selected" : ""}${task.archived ? " is-archived" : ""}`,
+            onMouseEnter: (event) => {
+              if (onOpenSession && bindings.length) hoverPicker(task.id, event.currentTarget);
+            },
+            onMouseLeave: () => {
+              if (onOpenSession) scheduleClose();
+            },
+            children: [
+              hasChildren ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "taskmd-fold", "aria-label": `${collapsed.has(task.id) ? "\u5C55\u5F00" : "\u6536\u8D77"} ${task.title}`, "aria-expanded": !collapsed.has(task.id), onClick: () => setCollapsed((previous) => {
+                const next = new Set(previous);
+                if (next.has(task.id)) next.delete(task.id);
+                else next.add(task.id);
+                return next;
+              }), children: collapsed.has(task.id) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-status-dot is-${task.status}`, role: "img", "aria-label": `\u4EFB\u52A1\u72B6\u6001\uFF1A${statusLabels[task.status]}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "taskmd-outline-label", "aria-current": selected === task.id ? "page" : void 0, onClick: () => {
+                clearHover();
+                setPicker(void 0);
+                onSelect(task.id);
+              }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("strong", { children: task.title }),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("small", { children: [
+                  statusLabels[task.status],
+                  task.archived ? " \xB7 \u5DF2\u5F52\u6863" : ""
+                ] })
+              ] }),
+              badge ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: `taskmd-session-badge is-${badge.level}`,
+                  "aria-label": `${task.title} \u7684 ${bindings.length} \u4E2A\u4F1A\u8BDD${chip ? `\uFF0C${chip}` : ""}`,
+                  title: chip ? `${chip} \xB7 ${bindings.length} \u4E2A\u4F1A\u8BDD` : `${bindings.length} \u4E2A\u4F1A\u8BDD`,
+                  "aria-expanded": picker?.taskId === task.id,
+                  onClick: (event) => {
+                    event.stopPropagation();
+                    openPicker(task.id, event.currentTarget, true);
+                  },
+                  children: badge.text
+                }
+              ) : chip && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-agent-chip is-${view.level}`, title: chip, children: chip })
+            ]
+          }
+        ) }, task.id);
       }) }),
-      !rows.length && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "taskmd-empty-inline", children: query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1\u3002" : "\u4ECE\u65B0\u5EFA\u4EFB\u52A1\u5F00\u59CB\uFF0C\u6B63\u6587\u4FDD\u5B58\u5728 Home\u3002" })
+      !rows.length && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "taskmd-empty-inline", children: query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1\u3002" : "\u4ECE\u65B0\u5EFA\u4EFB\u52A1\u5F00\u59CB\uFF0C\u6B63\u6587\u4FDD\u5B58\u5728 Home\u3002" }),
+      onOpenSession && picker && pickerTask && typeof document !== "undefined" && (0, import_react_dom.createPortal)(
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          SessionPopover,
+          {
+            taskTitle: pickerTask.task.title,
+            anchor: picker.anchor,
+            pinned: picker.pinned,
+            bindings: agent.bindingsByTask.get(picker.taskId) ?? [],
+            statuses: agent.statuses,
+            sessionTitle: (sessionId, status) => sessions ? sessionLabel(sessions, sessionId, status) : status?.title || sessionId,
+            onOpen: (sessionId) => {
+              setPicker(void 0);
+              onOpenSession(picker.taskId, sessionId);
+            },
+            onEnter: cancelClose,
+            onLeave: scheduleClose,
+            onClose: closePicker,
+            placement: popoverPlacement
+          }
+        ),
+        document.body
+      )
     ] });
   }
   __name(TaskOutline, "TaskOutline");
 
   // src/ui/settings.tsx
-  var import_react3 = __toESM(require_react(), 1);
-  var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
+  var import_react4 = __toESM(require_react(), 1);
+  var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
   function HomeConfiguration({ settings, port, sessions, onChanged }) {
-    const [workspaceId, setWorkspaceId] = (0, import_react3.useState)(settings.homeWorkspaceId ?? "");
-    const [directory, setDirectory] = (0, import_react3.useState)(settings.tasksDirectory);
-    const [busy, setBusy] = (0, import_react3.useState)(false);
-    const [error, setError] = (0, import_react3.useState)("");
+    const [workspaceId, setWorkspaceId] = (0, import_react4.useState)(settings.homeWorkspaceId ?? "");
+    const [directory, setDirectory] = (0, import_react4.useState)(settings.tasksDirectory);
+    const [busy, setBusy] = (0, import_react4.useState)(false);
+    const [error, setError] = (0, import_react4.useState)("");
     const workspaces = useWorkspaces(sessions);
-    const id = (0, import_react3.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("details", { open: !settings.homeDirectory, className: "taskmd-settings", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("summary", { children: "Home \u8BBE\u7F6E" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "taskmd-muted", children: "\u4EFB\u52A1\u7EDF\u4E00\u4FDD\u5B58\u5728\u56FA\u5B9A\u7684 Home\uFF1B\u5207\u6362 Session \u4E0D\u4F1A\u5207\u6362 Home\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("form", { onSubmit: (event) => {
+    const id = (0, import_react4.useId)();
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { open: !settings.homeDirectory, className: "taskmd-settings", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("summary", { children: "Home \u8BBE\u7F6E" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-muted", children: "\u4EFB\u52A1\u7EDF\u4E00\u4FDD\u5B58\u5728\u56FA\u5B9A\u7684 Home\uFF1B\u5207\u6362 Session \u4E0D\u4F1A\u5207\u6362 Home\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("form", { onSubmit: (event) => {
         event.preventDefault();
         if (busy) return;
         const workspace = workspaces.items.find((item) => item.workspaceId === workspaceId);
@@ -8286,29 +8643,29 @@
         setError("");
         void port.configure({ homeDirectory: workspace.path, homeWorkspaceId: workspace.workspaceId, tasksDirectory: directory.trim() || "tasks" }).then(onChanged).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
       }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${id}-home`, children: "Home \u5DE5\u4F5C\u533A" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("select", { id: `${id}-home`, required: true, value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", children: "\u9009\u62E9 DSH \u5DE5\u4F5C\u533A" }),
-          workspaces.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("option", { value: item.workspaceId, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${id}-home`, children: "Home \u5DE5\u4F5C\u533A" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("select", { id: `${id}-home`, required: true, value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: "", children: "\u9009\u62E9 DSH \u5DE5\u4F5C\u533A" }),
+          workspaces.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("option", { value: item.workspaceId, children: [
             item.title,
             " \xB7 ",
             item.path
           ] }, item.workspaceId))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("p", { className: "taskmd-muted", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: "taskmd-muted", children: [
         "\u5C06 JSON \u4F1A\u8BDD\u8BF7\u6C42\u653E\u5165 ",
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("code", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("code", { children: [
           directory.trim() || "tasks",
           "/inbox/"
         ] }),
         "\uFF0C\u4F1A\u81EA\u52A8\u521B\u5EFA\u4E00\u4E2A Session\uFF08\u53EF\u6307\u5B9A\u4ED3\u5E93\u3001Agent preset\u3001\u6A21\u578B\u3001\u521D\u59CB Prompt \u548C\u53EF\u9009\u4EFB\u52A1\u7ED1\u5B9A\uFF09\u3002"
       ] }),
-      (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
-      workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
+      (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
+      workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
     ] });
   }
   __name(HomeConfiguration, "HomeConfiguration");
@@ -8828,7 +9185,7 @@
 `;
 
   // src/agy/outline-pane.tsx
-  var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
   function pickPreferredSessionId(taskId, bindingsByTask, statuses) {
     const bindings = bindingsByTask.get(taskId) ?? [];
     if (!bindings.length) return void 0;
@@ -8844,9 +9201,9 @@
   function AgyOutlinePane({ port, sessions, sessionId }) {
     const { state, error, refresh } = useTasks(port);
     const agent = useAgentView(sessions, port);
-    const [selected, setSelected] = (0, import_react4.useState)();
-    const [hint, setHint] = (0, import_react4.useState)("");
-    const activeTaskId = (0, import_react4.useMemo)(() => {
+    const [selected, setSelected] = (0, import_react5.useState)();
+    const [hint, setHint] = (0, import_react5.useState)("");
+    const activeTaskId = (0, import_react5.useMemo)(() => {
       if (!sessionId) return void 0;
       for (const [taskId, list] of agent.bindingsByTask) {
         if (list.some((item) => item.sessionId === sessionId)) return taskId;
@@ -8854,58 +9211,60 @@
       return void 0;
     }, [agent.bindingsByTask, sessionId]);
     const highlighted = selected ?? activeTaskId;
+    const handleOpenSession = /* @__PURE__ */ __name((taskId, targetSessionId) => {
+      setSelected(taskId);
+      setHint("");
+      void sessions.open(targetSessionId).catch((cause) => setHint(failure(cause)));
+    }, "handleOpenSession");
     const handleSelect = /* @__PURE__ */ __name((taskId) => {
       setSelected(taskId);
       setHint("");
       const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
-      if (!targetSessionId) {
-        setHint("\u8BE5\u4EFB\u52A1\u5C1A\u672A\u5173\u8054\u4F1A\u8BDD\uFF0C\u53EF\u5728\u8F93\u5165\u6846\u65C1\u9009\u62E9\u4EFB\u52A1\u540E\u53D1\u9001\u6D88\u606F\u81EA\u52A8\u7ED1\u5B9A\u3002");
-        return;
-      }
+      if (!targetSessionId) return;
       void sessions.open(targetSessionId).catch((cause) => setHint(failure(cause)));
     }, "handleSelect");
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "taskmd-app taskmd-full", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("style", { children: styles }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("header", { className: "taskmd-header", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "taskmd-heading", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("h2", { children: "\u4EFB\u52A1" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-count", children: state?.tasks.length ?? "\u2026" })
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-app taskmd-full", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("style", { children: styles }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("header", { className: "taskmd-header", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-heading", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("h2", { children: "\u4EFB\u52A1" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-count", children: state?.tasks.length ?? "\u2026" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
           "div",
           {
             className: "taskmd-agent-summary",
             role: "group",
             "aria-label": `Agent \u72B6\u6001\uFF1A${agent.totals.attention} \u4E2A\u7B49\u4F60\u5904\u7406\uFF0C${agent.totals.running} \u4E2A\u8FD0\u884C\u4E2D\uFF0C${agent.totals.fresh} \u4E2A\u6709\u65B0\u7ED3\u679C`,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-agent-summary-label", children: "Agent" }),
-              agent.totals.attention > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "taskmd-agent-pill is-attention", title: "\u7B49\u5F85\u4F60\u5904\u7406\u7684 Session", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-agent-summary-label", children: "Agent" }),
+              agent.totals.attention > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-agent-pill is-attention", title: "\u7B49\u5F85\u4F60\u5904\u7406\u7684 Session", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
                 " ",
                 agent.totals.attention
               ] }),
-              agent.totals.running > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "taskmd-agent-pill is-running", title: "\u8FD0\u884C\u4E2D\u7684 Session", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
+              agent.totals.running > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-agent-pill is-running", title: "\u8FD0\u884C\u4E2D\u7684 Session", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
                 " ",
                 agent.totals.running
               ] }),
-              agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
+              agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
                 " ",
                 agent.totals.fresh
               ] }),
-              agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-agent-idle", children: "\u7A7A\u95F2" })
+              agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-agent-idle", children: "\u7A7A\u95F2" })
             ]
           }
         )
       ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
+      error && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
         error,
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
       ] }),
-      hint && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-muted", role: "status", children: hint }),
-      !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      hint && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-muted", role: "status", children: hint }),
+      !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
         HomeConfiguration,
         {
           settings: { homeDirectory: "", homeWorkspaceId: null, tasksDirectory: "tasks" },
@@ -8913,8 +9272,8 @@
           sessions,
           onChanged: refresh
         }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "taskmd-outline-only", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      ) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-outline-only", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
           TaskOutline,
           {
             state,
@@ -8922,10 +9281,13 @@
             selected: highlighted,
             onSelect: handleSelect,
             onChanged: refresh,
-            agent
+            agent,
+            sessions,
+            onOpenSession: handleOpenSession,
+            popoverPlacement: "below"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
           HomeConfiguration,
           {
             settings: state.settings,
@@ -8935,12 +9297,12 @@
           },
           `${state.settings.homeDirectory}:${state.settings.tasksDirectory}`
         ),
-        !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { children: [
+        !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("summary", { children: [
             "\u6587\u4EF6\u63D0\u793A \xB7 ",
             state.diagnostics.length
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ul", { children: state.diagnostics.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("li", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ul", { children: state.diagnostics.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("li", { children: [
             item.path,
             "\uFF1A",
             item.message
@@ -8952,7 +9314,7 @@
   __name(AgyOutlinePane, "AgyOutlinePane");
 
   // src/agy/client.tsx
-  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
   var agyThemeStyles = `
 .taskmd-agy-shell {
   width: 100%;
@@ -8961,7 +9323,8 @@
   display: flex;
   flex-direction: column;
 }
-.taskmd-agy-shell .taskmd-app {
+.taskmd-agy-shell .taskmd-app,
+.taskmd-session-popover {
   --tm-text: var(--foreground, CanvasText);
   --tm-muted: var(--muted-foreground, color-mix(in srgb, CanvasText 62%, transparent));
   --tm-faint: var(--muted-foreground, color-mix(in srgb, CanvasText 46%, transparent));
@@ -8970,6 +9333,8 @@
   --tm-accent: var(--primary, #557ee8);
   --tm-surface: var(--background, Canvas);
   --tm-surface-2: var(--card, var(--muted, color-mix(in srgb, Canvas 96%, CanvasText)));
+}
+.taskmd-agy-shell .taskmd-app {
   padding: 12px;
   overflow: auto;
 }
@@ -8981,9 +9346,9 @@
     const adapters = createAgyAdapters();
     const root = (0, import_client.createRoot)(rootElement);
     root.render(
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-agy-shell", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("style", { children: agyThemeStyles }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-agy-shell", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("style", { children: agyThemeStyles }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
           AgyOutlinePane,
           {
             port: adapters.port,

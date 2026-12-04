@@ -12,20 +12,20 @@ import type { TaskmdRemote } from './remote.js';
 export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
   return defineTool({
     name: 'taskmd',
-    description: 'Organize Home tasks and their DSH conversation links. Create tasks with this tool, then read and edit the returned Markdown file directly with file tools; do not read or update task content through this tool. It handles create, delete, configure, attachment and Session binding operations. Task status is manual and independent of Agent activity.',
+    description: 'Organize Home task folders and their DSH conversation links. Each task is a folder under tasksDirectory (with optional scripts, data, or README.md inside). Use this tool for create, delete, configure, attachment and Session binding operations.',
     parameters: {
       action: { type: 'string', required: true, enum: ['create', 'delete', 'configure', 'bindings', 'bind', 'unbind', 'attachment'] },
       taskId: { type: 'string', description: 'Task ID for delete, bind, unbind or attachment.' },
-      title: { type: 'string', description: 'Title of a new task.' },
-      summary: { type: 'string', description: 'One-line digest of a new task, usually written by the Agent when work starts.' },
-      body: { type: 'string', description: 'Markdown body of a new task.' },
+      title: { type: 'string', description: 'Folder name / title of a new task.' },
+      summary: { type: 'string', description: 'Optional one-line digest of a new task.' },
+      body: { type: 'string', description: 'Optional README.md body inside the new task folder.' },
       parent: { type: 'string', description: 'Optional parent ID when creating a task.' },
-      expectedVersion: { type: 'string', description: 'Optional for delete: the version you last read. If omitted, the tool uses the current file content hash.' },
+      expectedVersion: { type: 'string', description: 'Optional for delete: the version you last read. If omitted, the tool uses the current task version.' },
       sessionId: { type: 'string', description: 'DSH Session ID to bind or unbind. Does not create or send a message.' },
       homeDirectory: { type: 'string', description: 'Existing absolute Home path for configure.' },
       homeWorkspaceId: { type: 'string', description: 'DSH Workspace ID of Home for configure.' },
       tasksDirectory: { type: 'string', description: 'Relative tasks directory within Home; defaults to tasks.' },
-      href: { type: 'string', description: 'Attachment link relative to a task Markdown file.' },
+      href: { type: 'string', description: 'Attachment link relative to the task folder.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
     async execute(args, exec) {

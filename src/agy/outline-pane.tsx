@@ -43,14 +43,17 @@ export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProp
 
   const highlighted = selected ?? activeTaskId;
 
+  const handleOpenSession = (taskId: string, targetSessionId: string) => {
+    setSelected(taskId);
+    setHint('');
+    void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
+  };
+
   const handleSelect = (taskId: string) => {
     setSelected(taskId);
     setHint('');
     const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
-    if (!targetSessionId) {
-      setHint('该任务尚未关联会话，可在输入框旁选择任务后发送消息自动绑定。');
-      return;
-    }
+    if (!targetSessionId) return;
     void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
   };
 
@@ -114,6 +117,9 @@ export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProp
             onSelect={handleSelect}
             onChanged={refresh}
             agent={agent}
+            sessions={sessions}
+            onOpenSession={handleOpenSession}
+            popoverPlacement="below"
           />
           <HomeConfiguration
             key={`${state.settings.homeDirectory}:${state.settings.tasksDirectory}`}

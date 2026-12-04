@@ -1,31 +1,31 @@
 import { constants } from 'node:fs';
-import { link, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { TaskError, type Attachment, type CreateTaskInput, type Diagnostic, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding, type SessionInboxEntry } from '../types.js';
-import { createDocument, hash, isManaged, MAX_DOCUMENT, parseTask, updateDocument, UUID, validateChanges, validateId, validateTask } from './document.js';
+import { TaskError, type Attachment, type CreateTaskInput, type Diagnostic, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding, type SessionInboxEntry, type TaskStatus } from '../types.js';
+import { hash, MAX_DOCUMENT, UUID, validateChanges, validateId, validateTask } from './document.js';
 import { scanSessionInbox } from './session-inbox.js';
 
 const defaults: HomeSettings = { homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' };
 /** Only files placed in this directory below the task directory trigger import and Session launch. */
 export const INBOX_DIRECTORY = 'inbox';
-/** Default headings for new tasks created through the UI or Agent tool. */
-const DEFAULT_TASK_BODY = [
-  '## 目标',
-  '',
-  '## 工作内容',
-  '',
-  '## 进展',
-  '',
-  '## 工作笔记',
-  '',
-  '## 工作材料',
-  '',
-].join('\n');
+export const TASK_META_FILE = '.task.json';
+export const TASK_README_FILE = 'README.md';
 const MAX_LOCAL = 4 * 1024 * 1024;
 const MAX_ATTACHMENT = 8 * 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 type BindingData = Record<string, TaskSessionBinding[]>;
+
+interface TaskMeta {
+  taskmd: 1;
+  id: string;
+  status: TaskStatus;
+  parent: string | null;
+  order: number;
+  archived: boolean;
+  summary?: string;
+}
+
 // All instances share the small local mutation queue, including JSON read/modify/write.
 // External editors are checked immediately before committing, but cannot join this queue.
 let pending: Promise<unknown> = Promise.resolve();
@@ -50,17 +50,26 @@ function clipBytes(value: string, maxBytes: number): string {
   }
   return result;
 }
-/** Stable, human-readable filename; the frontmatter UUID remains the task identity. */
-export function taskFilename(title: string, id: string, idLength = 8): string {
+function cleanFolderBase(title: string): string {
   const cleaned = title
     .replace(/[\u0000-\u001f\u007f/\\<>:"|?*]/g, '-')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/g, '');
   const clipped = clipBytes(cleaned, MAX_TITLE_BYTES).replace(/[. ]+$/g, '');
-  const base = clipped && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clipped) ? clipped : `_${clipped || 'task'}`;
-  return `${base}--${id.slice(0, idLength)}.md`;
+  const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clipped)
+    || clipped === INBOX_DIRECTORY
+    || clipped.startsWith('.');
+  return clipped && !reserved ? clipped : `_${clipped || 'task'}`;
 }
+/** Human-readable folder name for a task; `.task.json` UUID remains the stable identity. */
+export function taskFolderName(title: string, id?: string, idLength = 8): string {
+  const base = cleanFolderBase(title);
+  return id ? `${base}--${id.slice(0, idLength)}` : base;
+}
+/** @deprecated Alias kept for compatibility; tasks are now folders. */
+export const taskFilename = taskFolderName;
+
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -127,6 +136,26 @@ async function writeJson(path: string, data: unknown): Promise<void> {
   if (Buffer.byteLength(content) > MAX_LOCAL) throw new TaskError('file_too_large', 'Local settings or bindings exceed 4 MiB.');
   await atomicWrite(path, content);
 }
+function serializeMeta(meta: TaskMeta): string {
+  return `${JSON.stringify(meta, null, 2)}\n`;
+}
+function parseMeta(raw: string, title: string): TaskMeta {
+  let data: unknown;
+  try { data = JSON.parse(raw); }
+  catch { throw new TaskError('invalid_document', 'Invalid .task.json metadata.'); }
+  if (!object(data)) throw new TaskError('invalid_document', '.task.json must be a JSON object.');
+  const meta: TaskMeta = {
+    taskmd: 1,
+    id: data.id as string,
+    status: (data.status ?? 'todo') as TaskStatus,
+    parent: (data.parent ?? null) as string | null,
+    order: (data.order ?? 0) as number,
+    archived: (data.archived ?? false) as boolean,
+    ...(data.summary !== undefined ? { summary: data.summary as string } : {}),
+  };
+  validateTask({ ...meta, title, body: '' });
+  return meta;
+}
 function parentError(task: Task, tasks: Task[]): string | undefined {
   const byId = new Map(tasks.map(item => [item.id, item]));
   const seen = new Set([task.id]);
@@ -144,6 +173,9 @@ function assertSessionId(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !value.trim() || value.length > 500 || value.includes('\0')) {
     throw new TaskError('invalid_session', 'Session ID must be a nonempty string of at most 500 characters.');
   }
+}
+function isTaskDirectoryName(name: string): boolean {
+  return Boolean(name) && !name.startsWith('.') && name !== INBOX_DIRECTORY;
 }
 
 export class TaskFiles {
@@ -238,27 +270,102 @@ export class TaskFiles {
     const paths = await this.paths(this.settings);
     if (paths.home !== this.home || paths.directory !== this.directory || paths.inbox !== this.inbox) throw new TaskError('path_changed', 'Home or tasks directory changed during the operation.');
   }
+  /** List direct non-hidden subdirectories under tasksDirectory (excluding inbox). */
+  private async listTaskFolders(): Promise<string[]> {
+    const entries = (await readdir(this.directory)).sort();
+    const folders: string[] = [];
+    for (const name of entries) {
+      if (!isTaskDirectoryName(name)) continue;
+      const full = join(this.directory, name);
+      try {
+        const info = await lstat(full);
+        if (info.isDirectory() && !info.isSymbolicLink()) folders.push(name);
+      } catch {
+        // Ignore entries that disappeared mid-scan.
+      }
+    }
+    return folders;
+  }
+  /** Ensure a task folder has a minimal `.task.json` so manually created folders work out of the box. */
+  private async ensureMeta(dirPath: string, title: string): Promise<{ meta: TaskMeta; raw: string }> {
+    const metaPath = join(dirPath, TASK_META_FILE);
+    try {
+      const raw = await text(metaPath, MAX_LOCAL);
+      return { meta: parseMeta(raw, title), raw };
+    } catch (error) {
+      if (code(error) !== 'ENOENT') throw error;
+    }
+    const initial: TaskMeta = { taskmd: 1, id: randomUUID(), status: 'todo', parent: null, order: 0, archived: false };
+    const raw = serializeMeta(initial);
+    try {
+      const file = await open(metaPath, 'wx', 0o600);
+      try { await file.writeFile(raw, 'utf8'); await file.sync(); }
+      finally { await file.close(); }
+      return { meta: initial, raw };
+    } catch (error) {
+      if (code(error) === 'EEXIST') {
+        const existing = await text(metaPath, MAX_LOCAL);
+        return { meta: parseMeta(existing, title), raw: existing };
+      }
+      throw error;
+    }
+  }
+  private async readOptionalReadme(dirPath: string): Promise<string> {
+    try {
+      return await text(join(dirPath, TASK_README_FILE), MAX_DOCUMENT);
+    } catch (error) {
+      if (code(error) === 'ENOENT') return '';
+      throw error;
+    }
+  }
+  private async readFolderRecord(dirPath: string, autoInitMeta: boolean): Promise<TaskRecord> {
+    const title = basename(dirPath);
+    let meta: TaskMeta;
+    let rawMeta: string;
+    if (autoInitMeta) {
+      const ensured = await this.ensureMeta(dirPath, title);
+      meta = ensured.meta;
+      rawMeta = ensured.raw;
+    } else {
+      rawMeta = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
+      meta = parseMeta(rawMeta, title);
+    }
+    const body = await this.readOptionalReadme(dirPath);
+    const task: Task = {
+      id: meta.id,
+      title,
+      ...(meta.summary !== undefined ? { summary: meta.summary } : {}),
+      status: meta.status,
+      parent: meta.parent,
+      order: meta.order,
+      archived: meta.archived,
+      body,
+    };
+    return {
+      task,
+      content: body,
+      version: hash(`${rawMeta}\0${body}`),
+      path: dirPath,
+    };
+  }
   private async scan(): Promise<State> {
     const state: State = { settings: { ...this.settings }, tasks: [], diagnostics: [], inbox: { directory: INBOX_DIRECTORY, pending: 0, diagnostics: [] } };
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = new Map<string, string>();
-    for (const name of (await readdir(this.directory)).sort()) {
-      if (!name.endsWith('.md')) continue;
-      const path = join(this.directory, name);
+    for (const name of await this.listTaskFolders()) {
+      const dirPath = join(this.directory, name);
       try {
-        const content = await text(path, MAX_DOCUMENT);
-        if (!isManaged(content)) continue;
-        const task = parseTask(content);
-        const previous = seen.get(task.id);
-        if (previous) throw new TaskError('duplicate_id', `Task ID ${task.id} is also used by ${previous}.`);
-        seen.set(task.id, name);
-        state.tasks.push({ task, content, version: hash(content), path });
+        const record = await this.readFolderRecord(dirPath, true);
+        const previous = seen.get(record.task.id);
+        if (previous) throw new TaskError('duplicate_id', `Task ID ${record.task.id} is also used by ${previous}.`);
+        seen.set(record.task.id, name);
+        state.tasks.push(record);
       } catch (error) {
-        state.diagnostics.push({ path, message: (error as Error).message });
+        state.diagnostics.push({ path: dirPath, message: (error as Error).message });
       }
     }
-    state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.id.localeCompare(b.task.id));
+    state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
     const tasks = state.tasks.map(record => record.task);
     for (const record of state.tasks) {
       const message = parentError(record.task, tasks);
@@ -301,46 +408,36 @@ export class TaskFiles {
     });
   }
   private async prepareLocal(): Promise<void> { await mkdir(this.localDirectory, { recursive: true, mode: 0o700 }); }
-  /** Filenames are display labels; the frontmatter UUID is the lookup key. */
+  /** Folder names are display labels; `.task.json` UUID is the lookup key. */
   private async findPath(id: string): Promise<string> {
-    const names = (await readdir(this.directory)).sort();
-    const exact = `${id}.md`;
+    const names = await this.listTaskFolders();
     const short = id.slice(0, 8);
-    const candidates = names.filter(name => name.endsWith('.md') && (name === exact || name.includes(short)));
-    const inspect = async (name: string): Promise<string | undefined> => {
-      const path = join(this.directory, name);
+    const prioritized = [
+      ...names.filter(name => name.includes(short)),
+      ...names.filter(name => !name.includes(short)),
+    ];
+    for (const name of prioritized) {
+      const dirPath = join(this.directory, name);
       try {
-        const content = await text(path, MAX_DOCUMENT);
-        if (isManaged(content) && parseTask(content).id === id) return path;
-        if (name === exact || candidates.length === 1) return path;
-      } catch { if (name === exact || candidates.length === 1) return path; }
-      return undefined;
-    };
-    for (const name of candidates) {
-      const path = await inspect(name);
-      if (path) return path;
-    }
-    for (const name of names) {
-      if (!name.endsWith('.md') || candidates.includes(name)) continue;
-      const path = await inspect(name);
-      if (path) return path;
+        const raw = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
+        if (parseMeta(raw, name).id === id) return dirPath;
+      } catch {
+        // Skip folders without valid matching metadata.
+      }
     }
     throw new TaskError('not_found', 'Task does not exist.');
   }
   private async readCurrent(id: string, expected?: { version: string }): Promise<TaskRecord> {
     this.configured(); validateId(id); await this.assertDirectory();
-    const path = await this.findPath(id);
-    let content: string;
-    try { content = await text(path, MAX_DOCUMENT); }
+    const dirPath = await this.findPath(id);
+    let record: TaskRecord;
+    try { record = await this.readFolderRecord(dirPath, false); }
     catch (error) { if (code(error) === 'ENOENT') throw new TaskError('not_found', 'Task does not exist.'); throw error; }
-    const version = hash(content);
-    if (expected && expected.version !== version) {
-      throw new TaskError('version_conflict', 'Task changed. Reload and merge your draft before saving.', { latestVersion: version });
+    if (expected && expected.version !== record.version) {
+      throw new TaskError('version_conflict', 'Task changed. Reload and merge your draft before saving.', { latestVersion: record.version });
     }
-    if (!isManaged(content)) throw new TaskError('not_found', 'File is not a taskmd task.');
-    const task = parseTask(content);
-    if (task.id !== id) throw new TaskError('invalid_document', 'Task ID does not match its filename.');
-    return { task, content, version, path };
+    if (record.task.id !== id) throw new TaskError('invalid_document', 'Task ID does not match its metadata.');
+    return record;
   }
   read(id: string): Promise<TaskRecord> { return serialized(async () => { await this.prepare(); return this.readCurrent(id); }); }
   hasTask(id: string): Promise<boolean> {
@@ -359,28 +456,58 @@ export class TaskFiles {
       const parent = input.parent ?? null;
       const siblings = state.tasks.filter(record => record.task.parent === parent);
       const order = Math.max(-1, ...siblings.map(record => record.task.order)) + 1;
-      const task: Task = { id: randomUUID(), title: input.title, ...(input.summary !== undefined ? { summary: input.summary } : {}),
-        parent, status: 'todo', order, archived: false, body: input.body === undefined || input.body === '' ? DEFAULT_TASK_BODY : input.body };
-      const content = createDocument(task);
+      const id = randomUUID();
+      const body = input.body ?? '';
+      const task: Task = {
+        id,
+        title: input.title,
+        ...(input.summary !== undefined ? { summary: input.summary } : {}),
+        parent,
+        status: 'todo',
+        order,
+        archived: false,
+        body,
+      };
+      validateTask(task);
       this.validateParent(task, state);
       await this.assertDirectory();
-      const path = await this.createFile(content, task.title, task.id);
+      const dirPath = await this.createFolder(task.title, task.id);
+      const meta: TaskMeta = {
+        taskmd: 1,
+        id: task.id,
+        status: task.status,
+        parent: task.parent,
+        order: task.order,
+        archived: task.archived,
+        ...(task.summary !== undefined ? { summary: task.summary } : {}),
+      };
+      const rawMeta = serializeMeta(meta);
+      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
+      if (body.length > 0) {
+        await atomicWrite(join(dirPath, TASK_README_FILE), body);
+      }
+      const created: TaskRecord = {
+        task: { ...task, title: basename(dirPath) },
+        content: body,
+        version: hash(`${rawMeta}\0${body}`),
+        path: dirPath,
+      };
       this.notify();
-      return { task, content, version: hash(content), path };
+      return created;
     });
   }
-  private async createFile(content: string, title: string, id: string): Promise<string> {
-    for (const length of ID_LENGTHS) {
-      const path = join(this.directory, taskFilename(title, id, length));
+  private async createFolder(title: string, id: string): Promise<string> {
+    const candidates = [taskFolderName(title), ...ID_LENGTHS.map(length => taskFolderName(title, id, length))];
+    for (const folder of candidates) {
+      const dirPath = join(this.directory, folder);
       try {
-        const file = await open(path, 'wx', 0o600);
-        try { await file.writeFile(content, 'utf8'); await file.sync(); } finally { await file.close(); }
-        return path;
+        await mkdir(dirPath, { mode: 0o755 });
+        return dirPath;
       } catch (error) {
         if (code(error) !== 'EEXIST') throw error;
       }
     }
-    throw new TaskError('filename_conflict', 'Could not find a unique task filename.');
+    throw new TaskError('filename_conflict', 'Could not find a unique task folder name.');
   }
   private validateParent(task: Task, state: State): void {
     const message = parentError(task, [...state.tasks.filter(record => record.task.id !== task.id).map(record => record.task), task]);
@@ -389,42 +516,68 @@ export class TaskFiles {
   private async checkVersion(id: string, expectedVersion: string): Promise<TaskRecord> {
     return this.readCurrent(id, { version: expectedVersion });
   }
-  private async writeMoved(currentPath: string, content: string, title: string, id: string, expectedVersion: string): Promise<string> {
-    const directory = dirname(currentPath);
-    const temp = join(directory, `.taskmd-${randomUUID()}.tmp`);
-    try {
-      const file = await open(temp, 'wx', 0o600);
-      try { await file.writeFile(content, 'utf8'); await file.sync(); } finally { await file.close(); }
-      await this.checkVersion(id, expectedVersion);
-      for (const length of ID_LENGTHS) {
-        const target = join(directory, taskFilename(title, id, length));
-        if (target === currentPath) {
-          await atomicWrite(currentPath, content, async () => { await this.checkVersion(id, expectedVersion); });
-          return currentPath;
-        }
-        try { await link(temp, target); }
-        catch (error) { if (code(error) === 'EEXIST') continue; throw error; }
-        try { await unlink(currentPath); }
-        catch (error) { await unlink(target).catch(() => {}); throw error; }
-        return target;
+  private async renameFolder(currentPath: string, title: string, id: string): Promise<string> {
+    const candidates = [taskFolderName(title), ...ID_LENGTHS.map(length => taskFolderName(title, id, length))];
+    for (const folder of candidates) {
+      const target = join(this.directory, folder);
+      if (target === currentPath) return currentPath;
+      try {
+        await lstat(target);
+        continue;
+      } catch (error) {
+        if (code(error) !== 'ENOENT') throw error;
       }
-      throw new TaskError('filename_conflict', 'Could not find a unique task filename.');
-    } finally { await unlink(temp).catch(error => { if (code(error) !== 'ENOENT') throw error; }); }
+      await rename(currentPath, target);
+      return target;
+    }
+    throw new TaskError('filename_conflict', 'Could not find a unique task folder name.');
   }
   update(id: string, changes: TaskChanges, expectedVersion: string): Promise<TaskRecord> {
     return serialized(async () => {
       await this.prepare(); validateChanges(changes);
       const current = await this.checkVersion(id, expectedVersion);
-      const content = updateDocument(current.content, changes);
-      const task = parseTask(content);
-      this.validateParent(task, await this.scan());
-      const path = task.title !== current.task.title
-        ? await this.writeMoved(current.path, content, task.title, task.id, expectedVersion)
-        : await atomicWrite(current.path, content, async () => { await this.checkVersion(id, expectedVersion); }).then(() => current.path);
-      this.notify(); return { task, content, version: hash(content), path };
+      const nextTask: Task = { ...current.task, ...changes };
+      validateTask(nextTask);
+      this.validateParent(nextTask, await this.scan());
+
+      let dirPath = current.path;
+      if (changes.title !== undefined && changes.title !== current.task.title) {
+        dirPath = await this.renameFolder(current.path, nextTask.title, nextTask.id);
+      }
+
+      const meta: TaskMeta = {
+        taskmd: 1,
+        id: nextTask.id,
+        status: nextTask.status,
+        parent: nextTask.parent,
+        order: nextTask.order,
+        archived: nextTask.archived,
+        ...(nextTask.summary !== undefined ? { summary: nextTask.summary } : {}),
+      };
+      const rawMeta = serializeMeta(meta);
+      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
+
+      const body = nextTask.body;
+      if (changes.body !== undefined) {
+        const readmePath = join(dirPath, TASK_README_FILE);
+        if (body.length === 0) {
+          await unlink(readmePath).catch(error => { if (code(error) !== 'ENOENT') throw error; });
+        } else {
+          await atomicWrite(readmePath, body);
+        }
+      }
+
+      const updated: TaskRecord = {
+        task: { ...nextTask, title: basename(dirPath) },
+        content: body,
+        version: hash(`${rawMeta}\0${body}`),
+        path: dirPath,
+      };
+      this.notify();
+      return updated;
     });
   }
-  /** Deleting a task removes its whole subtree, deepest tasks first. */
+  /** Deleting a task removes its folder and whole subtree, deepest tasks first. */
   remove(id: string, expectedVersion: string): Promise<string[]> {
     return serialized(async () => {
       await this.prepare();
@@ -458,8 +611,8 @@ export class TaskFiles {
       const key = this.bindingKey();
       data[key] = (data[key] ?? []).filter(binding => !doomed.has(binding.taskId));
       await this.checkVersion(id, expectedVersion);
-      for (const record of ordered) await unlink(record.path);
-      await unlink(current.path);
+      for (const record of ordered) await rm(record.path, { recursive: true, force: true });
+      await rm(current.path, { recursive: true, force: true });
       await writeJson(join(this.localDirectory, 'bindings.json'), data);
       this.notify();
       return [...doomed];
@@ -534,7 +687,7 @@ export class TaskFiles {
       if (!pathname || isAbsolute(pathname) || /^[a-z][a-z0-9+.-]*:/i.test(pathname) || /[\\\0]/.test(pathname)) {
         throw new TaskError('invalid_attachment', 'Attachment must be a relative path.');
       }
-      const candidate = resolve(dirname(task.path), pathname);
+      const candidate = resolve(task.path, pathname);
       if (!within(this.home, candidate)) throw new TaskError('path_outside_home', 'Attachment must stay within Home.');
       const path = await realpath(candidate);
       if (!within(this.home, path)) throw new TaskError('path_outside_home', 'Attachment symlink escapes Home.');

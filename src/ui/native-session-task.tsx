@@ -45,7 +45,7 @@ export async function bindNativeSessionTask(
     throw new Error('当前 Session 已关联其他任务。请先在 taskmd 侧栏解除关联，再选择新任务。');
   }
   const record = await port.readTask(taskId);
-  const alreadyPresent = draft.includes(`任务 ID：${record.task.id}`);
+  const alreadyPresent = draft.includes(record.path);
   await sessions.bind(record.task.id, sessionId);
   if (alreadyPresent) return 'already-present';
   // A selected range would be replaced by insertText. Never discard it.
@@ -204,7 +204,7 @@ export function NativeSessionTaskOption({ sessionId, useInput, inputActions, por
       </> : <>
         <label htmlFor={`${id}-title`}>任务标题</label>
         <input id={`${id}-title`} value={title} maxLength={180} placeholder="例如：优化登录流程" onChange={event => setTitle(event.target.value)} />
-        <p className="tm-native-muted">任务 Markdown 创建在 taskmd Home；会使用该版本的默认正文模板。</p>
+        <p className="tm-native-muted">将在 taskmd Home 下创建对应任务文件夹。</p>
         {created && <p className="tm-native-muted">已创建：{created.task.title}。可以继续关联，无需重复创建。</p>}
         <button className="tm-native-confirm" type="button" disabled={busy || phase !== 'plain' || (!created && (!title.trim() || !state)) || (!!boundId && boundId !== created?.task.id)}
           onClick={() => void attach(created)}>{busy ? '处理中…' : created ? '继续关联已创建的任务' : '创建任务并关联'}</button>
