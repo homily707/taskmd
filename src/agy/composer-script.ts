@@ -11,13 +11,31 @@ export function buildComposerInjectionScript(): string {
   window.__taskmdComposerMounted = true;
 
   var PENDING_KEY = 'taskmd:pendingTaskId';
+  var PENDING_ARMED_KEY = 'taskmd:pendingArmedAt';
+  var TRIGGER_SELECTOR = '[data-testid="model-selector-trigger"], button[aria-label^="Select model"]';
   var seq = 0;
   var pendingCalls = new Map();
   var cachedState = { tasks: [], bindings: [] };
   var openMenu = null;
   var bindingInFlight = false;
 
-  function currentConversationId() {
+  function visibleEl(el) {
+    return Boolean(
+      el &&
+      el.isConnected &&
+      !el.closest('[hidden],[inert]') &&
+      el.getClientRects().length > 0 &&
+      getComputedStyle(el).visibility !== 'hidden'
+    );
+  }
+
+  function currentConversationId(anchor) {
+    if (anchor && anchor.isConnected) {
+      for (var el = anchor, hops = 0; el && el !== document.body && hops < 32; el = el.parentElement, hops++) {
+        var cid = el.getAttribute && el.getAttribute('data-cascade-id');
+        if (cid && cid.trim()) return cid.trim();
+      }
+    }
     var m = location.pathname.match(/^\\/c\\/([a-zA-Z0-9_-]+)/);
     return m ? m[1] : '';
   }
@@ -56,10 +74,22 @@ export function buildComposerInjectionScript(): string {
   function getPendingTaskId() {
     try { return sessionStorage.getItem(PENDING_KEY) || ''; } catch (_) { return ''; }
   }
+  function getPendingArmedAt() {
+    try {
+      var raw = sessionStorage.getItem(PENDING_ARMED_KEY);
+      var n = raw ? Number(raw) : NaN;
+      return Number.isFinite(n) ? n : undefined;
+    } catch (_) { return undefined; }
+  }
   function setPendingTaskId(taskId) {
     try {
-      if (taskId) sessionStorage.setItem(PENDING_KEY, taskId);
-      else sessionStorage.removeItem(PENDING_KEY);
+      if (taskId) {
+        sessionStorage.setItem(PENDING_KEY, taskId);
+        sessionStorage.setItem(PENDING_ARMED_KEY, String(Date.now()));
+      } else {
+        sessionStorage.removeItem(PENDING_KEY);
+        sessionStorage.removeItem(PENDING_ARMED_KEY);
+      }
     } catch (_) {}
   }
 
@@ -80,8 +110,11 @@ export function buildComposerInjectionScript(): string {
     if (!cid || !pendingId || bindingInFlight) return;
     bindingInFlight = true;
     try {
-      await callBridge('bind', { taskId: pendingId, sessionId: cid });
-      setPendingTaskId('');
+      var armedAt = getPendingArmedAt();
+      var res = await callBridge('autoBind', armedAt !== undefined ? { taskId: pendingId, sessionId: cid, armedAt: armedAt } : { taskId: pendingId, sessionId: cid });
+      if (res && (res.bound || res.skipped)) {
+        setPendingTaskId('');
+      }
       await refreshState();
     } catch (_) {
     } finally {
@@ -99,6 +132,9 @@ export function buildComposerInjectionScript(): string {
     } catch (_) {}
   }
 
+  window.__taskmdRefresh = function () {
+    void refreshState();
+  };
   window.__taskmdNotify = function () {
     void refreshState();
   };
@@ -131,9 +167,108 @@ export function buildComposerInjectionScript(): string {
     openMenu = null;
   }
 
+  function findComposerInput(anchor) {
+    var card = anchor && anchor.closest ? anchor.closest('[data-testid="agent-input-box"], .surface-composer-card') : null;
+    var root = card || document;
+    var candidates = root.querySelectorAll('[contenteditable="true"], [contenteditable=""], [role="textbox"][contenteditable], textarea');
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.closest && el.closest('.taskmd-cp-menu')) continue;
+      if (!visibleEl(el)) continue;
+      if (el.disabled || el.readOnly) continue;
+      return el;
+    }
+    return null;
+  }
+
+  function readComposerText(el) {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el.value || '';
+    return el.innerText || el.textContent || '';
+  }
+
+  function placeCaretAtEnd(el) {
+    el.focus();
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      var len = (el.value || '').length;
+      if (typeof el.setSelectionRange === 'function') el.setSelectionRange(len, len);
+      return;
+    }
+    var sel = window.getSelection && window.getSelection();
+    if (!sel) return;
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  async function insertTextIntoComposer(el, text, marker) {
+    if (!el || !text) return false;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      var setter = desc && desc.set;
+      var nextVal = (el.value || '') + text;
+      if (setter) setter.call(el, nextVal);
+      else el.value = nextVal;
+      placeCaretAtEnd(el);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+
+    var before = readComposerText(el).trim();
+    var didInsert = function () {
+      var after = readComposerText(el).trim();
+      if (marker && after.indexOf(marker) !== -1) return true;
+      return after.length > before.length;
+    };
+
+    try {
+      placeCaretAtEnd(el);
+      if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+        var dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        var pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+        el.dispatchEvent(pasteEv);
+        if (didInsert()) return true;
+      }
+    } catch (_) {}
+
+    try {
+      placeCaretAtEnd(el);
+      if (typeof document.execCommand === 'function') {
+        document.execCommand('insertText', false, text);
+        if (didInsert()) return true;
+      }
+    } catch (_) {}
+
+    try {
+      placeCaretAtEnd(el);
+      await callBridge('insertText', { text: text });
+      return didInsert();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function autoFillPrompt(anchor, taskId) {
+    try {
+      var res = await callBridge('getPrompt', { taskId: taskId });
+      if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
+      if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
+      var input = findComposerInput(anchor);
+      if (!input) return;
+      var current = readComposerText(input);
+      if (res.marker && current.indexOf(res.marker) !== -1) return;
+      var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
+      await insertTextIntoComposer(input, toInsert, res.marker);
+    } catch (_) {}
+  }
+
   function renderMenu(anchor) {
     closeMenu();
-    var cid = currentConversationId();
+    var cid = currentConversationId(anchor);
     var active = activeTaskForCurrentView(cid);
     var rect = anchor.getBoundingClientRect();
     var menu = document.createElement('div');
@@ -175,6 +310,8 @@ export function buildComposerInjectionScript(): string {
             var res = await callBridge('create', cid ? { title: raw, sessionId: cid } : { title: raw });
             if (!cid && res && res.task && res.task.id) {
               setPendingTaskId(res.task.id);
+              updateAllPills();
+              void autoFillPrompt(anchor, res.task.id);
             }
             await refreshState();
           } catch (_) {}
@@ -191,8 +328,14 @@ export function buildComposerInjectionScript(): string {
       tasks.forEach(function (task) {
         var btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'taskmd-cp-item' + (active && active.id === task.id ? ' is-selected' : '');
-        if (task.path) btn.title = task.path;
+        var selected = Boolean(active && active.id === task.id);
+        btn.className = 'taskmd-cp-item' + (selected ? ' is-selected' : '');
+        if (!raw && typeof task.depth === 'number' && task.depth > 0) {
+          btn.style.paddingLeft = (8 + Math.min(task.depth, 4) * 12) + 'px';
+        }
+        if (task.path) {
+          btn.title = (cid && active && !selected) ? ('点击改绑到此任务\\n' + task.path) : task.path;
+        }
         var span = document.createElement('span');
         span.className = 'taskmd-cp-item-title';
         span.textContent = task.title;
@@ -206,6 +349,7 @@ export function buildComposerInjectionScript(): string {
           } else {
             setPendingTaskId(task.id);
             updateAllPills();
+            void autoFillPrompt(anchor, task.id);
           }
         });
         list.appendChild(btn);
@@ -247,7 +391,7 @@ export function buildComposerInjectionScript(): string {
     var btn = wrap.querySelector('.taskmd-cp-btn');
     var label = wrap.querySelector('.taskmd-cp-label');
     if (!btn || !label) return;
-    var cid = currentConversationId();
+    var cid = currentConversationId(wrap);
     var active = activeTaskForCurrentView(cid);
     if (active) {
       btn.classList.add('is-active');
@@ -267,16 +411,21 @@ export function buildComposerInjectionScript(): string {
 
   function mountPills() {
     ensureStyles();
-    var triggers = document.querySelectorAll('[data-testid="model-selector-trigger"]');
+    var triggers = document.querySelectorAll(TRIGGER_SELECTOR);
     triggers.forEach(function (model) {
-      var card = model.closest('.surface-composer-card');
-      if (!card) return;
+      if (!visibleEl(model) || (model.closest && model.closest('.taskmd-cp-menu'))) return;
+      var card = model.closest('[data-testid="agent-input-box"], .surface-composer-card');
       var anchor = model;
-      while (anchor.parentElement && getComputedStyle(anchor.parentElement).display !== 'flex') {
+      while (
+        anchor.parentElement &&
+        anchor.parentElement !== card &&
+        anchor.parentElement !== document.body &&
+        getComputedStyle(anchor.parentElement).display !== 'flex'
+      ) {
         anchor = anchor.parentElement;
       }
       var parent = anchor.parentElement;
-      if (!parent) return;
+      if (!parent || parent === document.body) return;
       if (parent.querySelector('[data-taskmd-composer-mount="1"]')) return;
 
       var wrap = document.createElement('span');

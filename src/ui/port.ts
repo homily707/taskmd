@@ -25,6 +25,7 @@ export interface SessionStatus {
   title?: string;
   agentPreset?: string;
   runningSubagents?: number;
+  createdAt?: number;
   updatedAt?: number;
 }
 export interface SessionStatusSource {

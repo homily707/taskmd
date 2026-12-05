@@ -21,6 +21,7 @@ export function TaskOutline({
   agent,
   sessions,
   onOpenSession,
+  onOpenTask,
   popoverPlacement = 'below',
 }: {
   state: State;
@@ -31,6 +32,7 @@ export function TaskOutline({
   agent: ReturnType<typeof useAgentView>;
   sessions?: SessionCapability;
   onOpenSession?(taskId: string, sessionId: string): void;
+  onOpenTask?(taskId: string): void;
   popoverPlacement?: SessionPopoverPlacement;
 }) {
   const [collapsed, setCollapsed] = useState(new Set<string>());
@@ -138,6 +140,10 @@ export function TaskOutline({
           setPicker(undefined);
           onOpenSession(picker.taskId, sessionId);
         }}
+        onOpenTask={onOpenTask ? () => {
+          setPicker(undefined);
+          onOpenTask(picker.taskId);
+        } : undefined}
         onEnter={cancelClose}
         onLeave={scheduleClose}
         onClose={closePicker}

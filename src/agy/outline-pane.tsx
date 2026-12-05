@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SessionCapability, TaskPort } from '../ui/port.js';
 import { TaskOutline } from '../ui/task-outline.js';
+import { TaskDetail } from '../ui/taskmd-app.js';
 import { HomeConfiguration } from '../ui/settings.js';
 import { failure, useAgentView, useTasks } from '../ui/shared.js';
 import { styles } from '../ui/styles.js';
@@ -31,6 +32,7 @@ export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProp
   const { state, error, refresh } = useTasks(port);
   const agent = useAgentView(sessions, port);
   const [selected, setSelected] = useState<string>();
+  const [detailTaskId, setDetailTaskId] = useState<string>();
   const [hint, setHint] = useState('');
 
   const activeTaskId = useMemo(() => {
@@ -42,6 +44,21 @@ export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProp
   }, [agent.bindingsByTask, sessionId]);
 
   const highlighted = selected ?? activeTaskId;
+  const detailRecord = detailTaskId ? state?.tasks.find(item => item.task.id === detailTaskId) : undefined;
+  const activeTaskCount = state?.tasks.filter(item => !item.task.archived).length;
+  const highlightedRecord = highlighted ? state?.tasks.find(item => item.task.id === highlighted) : undefined;
+
+  useEffect(() => {
+    if (detailTaskId && state && !detailRecord) {
+      setDetailTaskId(undefined);
+    }
+  }, [detailTaskId, detailRecord, state]);
+
+  const handleOpenTaskDetail = (taskId: string) => {
+    setSelected(taskId);
+    setDetailTaskId(taskId);
+    setHint('');
+  };
 
   const handleOpenSession = (taskId: string, targetSessionId: string) => {
     setSelected(taskId);
@@ -53,92 +70,131 @@ export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProp
     setSelected(taskId);
     setHint('');
     const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
-    if (!targetSessionId) return;
+    if (!targetSessionId) {
+      setDetailTaskId(taskId);
+      return;
+    }
     void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
   };
 
   return (
     <div className="taskmd-app taskmd-full">
       <style>{styles}</style>
-      <header className="taskmd-header">
-        <div className="taskmd-heading">
-          <h2>任务</h2>
-          <span className="taskmd-count">{state?.tasks.length ?? '…'}</span>
-        </div>
-        <div
-          className="taskmd-agent-summary"
-          role="group"
-          aria-label={`Agent 状态：${agent.totals.attention} 个等你处理，${agent.totals.running} 个运行中，${agent.totals.fresh} 个有新结果`}
-        >
-          <span className="taskmd-agent-summary-label">Agent</span>
-          {agent.totals.attention > 0 && (
-            <span className="taskmd-agent-pill is-attention" title="等待你处理的 Session">
-              <span aria-hidden="true">⚠</span> {agent.totals.attention}
-            </span>
-          )}
-          {agent.totals.running > 0 && (
-            <span className="taskmd-agent-pill is-running" title="运行中的 Session">
-              <span aria-hidden="true">●</span> {agent.totals.running}
-            </span>
-          )}
-          {agent.totals.fresh > 0 && (
-            <span className="taskmd-agent-pill is-fresh" title="有新结果的 Session">
-              <span aria-hidden="true">✓</span> {agent.totals.fresh}
-            </span>
-          )}
-          {agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && (
-            <span className="taskmd-agent-idle">空闲</span>
-          )}
-        </div>
-      </header>
-      {error && (
-        <p role="alert" className="taskmd-error">
-          {error} <button onClick={() => void refresh()}>重试</button>
-        </p>
-      )}
-      {hint && <p className="taskmd-muted" role="status">{hint}</p>}
-      {!state ? (
-        error ? (
-          <HomeConfiguration
-            settings={{ homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' }}
-            port={port}
-            sessions={sessions}
-            onChanged={refresh}
-          />
-        ) : (
-          <p>正在读取任务…</p>
-        )
-      ) : (
-        <div className="taskmd-outline-only">
-          <TaskOutline
+      {detailRecord && state ? (
+        <div className="taskmd-detail-panel">
+          <div className="taskmd-agy-back-bar">
+            <button type="button" onClick={() => setDetailTaskId(undefined)}>
+              ← 返回任务大纲
+            </button>
+          </div>
+          <TaskDetail
+            key={detailRecord.task.id}
+            record={detailRecord}
             state={state}
             port={port}
-            selected={highlighted}
-            onSelect={handleSelect}
-            onChanged={refresh}
-            agent={agent}
             sessions={sessions}
-            onOpenSession={handleOpenSession}
-            popoverPlacement="below"
-          />
-          <HomeConfiguration
-            key={`${state.settings.homeDirectory}:${state.settings.tasksDirectory}`}
-            settings={state.settings}
-            port={port}
-            sessions={sessions}
+            sessionId={sessionId}
             onChanged={refresh}
           />
-          {!!state.diagnostics.length && (
-            <details>
-              <summary>文件提示 · {state.diagnostics.length}</summary>
-              <ul>
-                {state.diagnostics.map((item, index) => (
-                  <li key={index}>{item.path}：{item.message}</li>
-                ))}
-              </ul>
-            </details>
-          )}
         </div>
+      ) : (
+        <>
+          <header className="taskmd-header">
+            <div className="taskmd-heading">
+              <h2>任务</h2>
+              <span className="taskmd-count">{activeTaskCount ?? '…'}</span>
+            </div>
+            <div
+              className="taskmd-agent-summary"
+              role="group"
+              aria-label={`Agent 状态：${agent.totals.attention} 个等你处理，${agent.totals.running} 个运行中，${agent.totals.fresh} 个有新结果`}
+            >
+              <span className="taskmd-agent-summary-label">Agent</span>
+              {agent.totals.attention > 0 && (
+                <span className="taskmd-agent-pill is-attention" title="等待你处理的 Session">
+                  <span aria-hidden="true">⚠</span> {agent.totals.attention}
+                </span>
+              )}
+              {agent.totals.running > 0 && (
+                <span className="taskmd-agent-pill is-running" title="运行中的 Session">
+                  <span aria-hidden="true">●</span> {agent.totals.running}
+                </span>
+              )}
+              {agent.totals.fresh > 0 && (
+                <span className="taskmd-agent-pill is-fresh" title="有新结果的 Session">
+                  <span aria-hidden="true">✓</span> {agent.totals.fresh}
+                </span>
+              )}
+              {agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && (
+                <span className="taskmd-agent-idle">空闲</span>
+              )}
+            </div>
+            {highlightedRecord && (
+              <button
+                type="button"
+                className="taskmd-agy-detail-btn"
+                title={`打开「${highlightedRecord.task.title}」正文与设置`}
+                onClick={() => handleOpenTaskDetail(highlightedRecord.task.id)}
+              >
+                正文与设置
+              </button>
+            )}
+          </header>
+          {error && (
+            <p role="alert" className="taskmd-error">
+              {error} <button onClick={() => void refresh()}>重试</button>
+            </p>
+          )}
+          {hint && <p className="taskmd-muted" role="status">{hint}</p>}
+          {!state ? (
+            error ? (
+              <HomeConfiguration
+                settings={{ homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' }}
+                port={port}
+                sessions={sessions}
+                onChanged={refresh}
+                workspaceLabel="工作区"
+                showInboxHint={false}
+              />
+            ) : (
+              <p>正在读取任务…</p>
+            )
+          ) : (
+            <div className="taskmd-outline-only">
+              <TaskOutline
+                state={state}
+                port={port}
+                selected={highlighted}
+                onSelect={handleSelect}
+                onChanged={refresh}
+                agent={agent}
+                sessions={sessions}
+                onOpenSession={handleOpenSession}
+                onOpenTask={handleOpenTaskDetail}
+                popoverPlacement="below"
+              />
+              <HomeConfiguration
+                key={`${state.settings.homeDirectory}:${state.settings.tasksDirectory}`}
+                settings={state.settings}
+                port={port}
+                sessions={sessions}
+                onChanged={refresh}
+                workspaceLabel="工作区"
+                showInboxHint={false}
+              />
+              {!!state.diagnostics.length && (
+                <details>
+                  <summary>文件提示 · {state.diagnostics.length}</summary>
+                  <ul>
+                    {state.diagnostics.map((item, index) => (
+                      <li key={index}>{item.path}：{item.message}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

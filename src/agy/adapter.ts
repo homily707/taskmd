@@ -127,6 +127,15 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
   let revisionTimer: ReturnType<typeof setInterval> | undefined;
   let statusTimer: ReturnType<typeof setInterval> | undefined;
 
+  const onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (taskListeners.size > 0) void pollRevision();
+    if (statusListeners.size > 0) void refreshStatuses();
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+
   const ensureRevisionTimer = () => {
     if (revisionTimer || taskListeners.size === 0) return;
     void pollRevision();
@@ -209,10 +218,14 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     statuses: () => statusSource,
     title: sessionId => statusMap.get(sessionId)?.title,
     open: async sessionId => {
+      if (statusMap.get(sessionId)?.archived) {
+        throw new Error('该 Session 已归档，请先在会话列表中恢复。');
+      }
       if (!sidecar?.ui?.toggleConversation) {
         throw new Error('当前环境不支持跳转到会话（缺少 window.sidecar.ui.toggleConversation）。');
       }
       sidecar.ui.toggleConversation(sessionId);
+      void requestJson(fetcher, '/api/touch', { body: { sessionId } }).then(() => notifyTasks()).catch(() => {});
     },
     bind: async (taskId, sessionId) => {
       await requestJson(fetcher, '/api/bind', { body: { taskId, sessionId } });
@@ -244,6 +257,9 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     dispose() {
       if (revisionTimer) clearInterval(revisionTimer);
       if (statusTimer) clearInterval(statusTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       taskListeners.clear();
       statusListeners.clear();
     },

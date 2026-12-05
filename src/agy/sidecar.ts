@@ -92,6 +92,7 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
   let revision = 1;
   const bumpRevision = () => { revision += 1; };
   const unsubscribe = files.subscribe(bumpRevision);
+  const missedLookups = new Map<string, number>();
 
   const wrap = (handler: (data: Record<string, unknown>) => Promise<unknown>) => async (data: Record<string, unknown>) => {
     try {
@@ -185,8 +186,33 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
     return { unbound: true };
   }));
 
+  app.api('/api/touch', wrap(async data => {
+    const sessionId = asString(data.sessionId, 'sessionId');
+    const touched = await files.touch(sessionId);
+    if (touched) bumpRevision();
+    return { touched };
+  }));
+
   app.api('/api/sessions/statuses', wrap(async () => {
-    const statuses = await ls.listConversations({ includeArchived: true, pageSize: 100 });
+    const statuses = [...await ls.listConversations({ includeArchived: true, pageSize: 100 })];
+    const seen = new Set(statuses.map(item => item.sessionId));
+    const bindings = await files.bindings().catch(() => []);
+    const now = Date.now();
+    const missingIds = [...new Set(bindings.map(item => item.sessionId))]
+      .filter(id => !seen.has(id) && (now - (missedLookups.get(id) ?? 0)) >= 30_000);
+    if (missingIds.length) {
+      const resolved = await Promise.all(
+        missingIds.map(async id => ({ id, status: await ls.getConversation(id).catch(() => undefined) })),
+      );
+      for (const { id, status } of resolved) {
+        if (status) {
+          missedLookups.delete(id);
+          statuses.push(status);
+        } else {
+          missedLookups.set(id, now);
+        }
+      }
+    }
     return { statuses };
   }), 'GET');
 
@@ -228,6 +254,7 @@ export async function startTaskmdSidecar(): Promise<void> {
   await app.run();
   const stopCdp = startCdpComposerBridge({
     files,
+    ls,
     onMutated: () => registration.bumpRevision(),
   });
 

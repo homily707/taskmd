@@ -85,7 +85,7 @@ function TaskSessions({ record, port, sessions, sessionId }: { record: TaskRecor
   </section>;
 }
 
-function TaskDetail({ record, state, port, sessions, sessionId, onChanged }: { record: TaskRecord; state: State; port: TaskPort; sessions?: SessionCapability; sessionId?: string; onChanged(): Promise<void> }) {
+export function TaskDetail({ record, state, port, sessions, sessionId, onChanged }: { record: TaskRecord; state: State; port: TaskPort; sessions?: SessionCapability; sessionId?: string; onChanged(): Promise<void> }) {
   const editor = useBodyDraft(record, port, onChanged);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

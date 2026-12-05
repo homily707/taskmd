@@ -7774,6 +7774,14 @@
     }, "refreshStatuses");
     let revisionTimer;
     let statusTimer;
+    const onVisibilityChange = /* @__PURE__ */ __name(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (taskListeners.size > 0) void pollRevision();
+      if (statusListeners.size > 0) void refreshStatuses();
+    }, "onVisibilityChange");
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
     const ensureRevisionTimer = /* @__PURE__ */ __name(() => {
       if (revisionTimer || taskListeners.size === 0) return;
       void pollRevision();
@@ -7855,10 +7863,15 @@
       statuses: /* @__PURE__ */ __name(() => statusSource, "statuses"),
       title: /* @__PURE__ */ __name((sessionId) => statusMap.get(sessionId)?.title, "title"),
       open: /* @__PURE__ */ __name(async (sessionId) => {
+        if (statusMap.get(sessionId)?.archived) {
+          throw new Error("\u8BE5 Session \u5DF2\u5F52\u6863\uFF0C\u8BF7\u5148\u5728\u4F1A\u8BDD\u5217\u8868\u4E2D\u6062\u590D\u3002");
+        }
         if (!sidecar?.ui?.toggleConversation) {
           throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u8DF3\u8F6C\u5230\u4F1A\u8BDD\uFF08\u7F3A\u5C11 window.sidecar.ui.toggleConversation\uFF09\u3002");
         }
         sidecar.ui.toggleConversation(sessionId);
+        void requestJson(fetcher, "/api/touch", { body: { sessionId } }).then(() => notifyTasks()).catch(() => {
+        });
       }, "open"),
       bind: /* @__PURE__ */ __name(async (taskId, sessionId) => {
         await requestJson(fetcher, "/api/bind", { body: { taskId, sessionId } });
@@ -7890,6 +7903,9 @@
       dispose() {
         if (revisionTimer) clearInterval(revisionTimer);
         if (statusTimer) clearInterval(statusTimer);
+        if (typeof document !== "undefined") {
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+        }
         taskListeners.clear();
         statusListeners.clear();
       }
@@ -7898,7 +7914,7 @@
   __name(createAgyAdapters, "createAgyAdapters");
 
   // src/agy/outline-pane.tsx
-  var import_react5 = __toESM(require_react(), 1);
+  var import_react9 = __toESM(require_react(), 1);
 
   // src/ui/task-outline.tsx
   var import_react3 = __toESM(require_react(), 1);
@@ -8086,6 +8102,10 @@
     return sessions.title?.(id) || status?.title || id;
   }
   __name(sessionLabel, "sessionLabel");
+  function agentLabel(status) {
+    return status?.missing ? "\u4F1A\u8BDD\u4E0D\u5B58\u5728" : status?.pending ? "\u7B49\u5F85\u56DE\u5E94" : status?.running ? "\u8FD0\u884C\u4E2D" : status?.fresh ? "\u6709\u65B0\u6D88\u606F" : "\u7A7A\u95F2";
+  }
+  __name(agentLabel, "agentLabel");
   function compareBindings(a, b) {
     const at = a.lastOpenedAt ?? a.createdAt, bt = b.lastOpenedAt ?? b.createdAt;
     return at !== bt ? at < bt ? 1 : -1 : a.sessionId.localeCompare(b.sessionId);
@@ -8176,6 +8196,21 @@
     return rows;
   }
   __name(outlineRows, "outlineRows");
+  function movedOrder(tasks, id, direction) {
+    const current = tasks.find((task) => task.id === id);
+    if (!current) return;
+    const siblings = tasks.filter((task) => task.parent === current.parent).sort(compareTasks);
+    const index = siblings.findIndex((task) => task.id === id);
+    const target = index + direction;
+    if (target < 0 || target >= siblings.length) return;
+    const adjacent = siblings[target];
+    const outer = siblings[target + direction];
+    if (!outer) return adjacent.order + direction;
+    const value = adjacent.order + (outer.order - adjacent.order) / 2;
+    if (value === adjacent.order || value === outer.order) throw new Error("\u76F8\u90BB\u4EFB\u52A1\u6392\u5E8F\u503C\u91CD\u5408\uFF0C\u8BF7\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u8C03\u6574\u6392\u5E8F\u503C\u3002");
+    return value;
+  }
+  __name(movedOrder, "movedOrder");
 
   // src/ui/session-popover.tsx
   var import_react2 = __toESM(require_react(), 1);
@@ -8303,6 +8338,7 @@
     statuses,
     sessionTitle,
     onOpen,
+    onOpenTask,
     onClose,
     onEnter,
     onLeave,
@@ -8437,7 +8473,20 @@
               binding.sessionId
             );
           }),
-          !bindings.length && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "taskmd-session-popover-empty", children: "\u8BE5\u4EFB\u52A1\u8FD8\u6CA1\u6709\u5173\u8054\u4F1A\u8BDD\u3002" })
+          !bindings.length && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "taskmd-session-popover-empty", children: "\u8BE5\u4EFB\u52A1\u8FD8\u6CA1\u6709\u5173\u8054\u4F1A\u8BDD\u3002" }),
+          onOpenTask && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "taskmd-session-popover-actions", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "button",
+            {
+              type: "button",
+              "data-session-item": true,
+              className: "taskmd-session-popover-item",
+              onClick: onOpenTask,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-session-popover-name", children: "\u67E5\u770B\u4EFB\u52A1\u6B63\u6587\u4E0E\u8BBE\u7F6E" }),
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-session-popover-meta", children: "\u2197" })
+              ]
+            }
+          ) })
         ]
       }
     );
@@ -8455,6 +8504,7 @@
     agent,
     sessions,
     onOpenSession,
+    onOpenTask,
     popoverPlacement = "below"
   }) {
     const [collapsed, setCollapsed] = (0, import_react3.useState)(/* @__PURE__ */ new Set());
@@ -8579,6 +8629,10 @@
               setPicker(void 0);
               onOpenSession(picker.taskId, sessionId);
             },
+            onOpenTask: onOpenTask ? () => {
+              setPicker(void 0);
+              onOpenTask(picker.taskId);
+            } : void 0,
             onEnter: cancelClose,
             onLeave: scheduleClose,
             onClose: closePicker,
@@ -8591,54 +8645,451 @@
   }
   __name(TaskOutline, "TaskOutline");
 
-  // src/ui/settings.tsx
+  // src/ui/taskmd-app.tsx
+  var import_react8 = __toESM(require_react(), 1);
+
+  // src/ui/task-editor.tsx
+  var import_react5 = __toESM(require_react(), 1);
+
+  // src/ui/markdown-preview.tsx
   var import_react4 = __toESM(require_react(), 1);
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
-  function HomeConfiguration({ settings, port, sessions, onChanged }) {
-    const [workspaceId, setWorkspaceId] = (0, import_react4.useState)(settings.homeWorkspaceId ?? "");
-    const [directory, setDirectory] = (0, import_react4.useState)(settings.tasksDirectory);
-    const [busy, setBusy] = (0, import_react4.useState)(false);
+  function AttachmentView({ href, label, image, taskId, port }) {
+    const [attachment, setAttachment] = (0, import_react4.useState)();
     const [error, setError] = (0, import_react4.useState)("");
+    const [opened, setOpened] = (0, import_react4.useState)(image);
+    (0, import_react4.useEffect)(() => {
+      if (!opened) return;
+      let active = true;
+      void port.readAttachment(taskId, href).then((value) => {
+        if (active) setAttachment(value);
+      }, (cause) => {
+        if (active) setError(failure(cause));
+      });
+      return () => {
+        active = false;
+      };
+    }, [port, taskId, href, opened]);
+    const content = attachment?.dataUrl ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("img", { src: attachment.dataUrl, alt: label, loading: "lazy" }) : attachment?.content !== void 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { className: "taskmd-attachment-text", tabIndex: 0, role: "region", "aria-label": label, children: attachment.content }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: error || "\u6B63\u5728\u8BFB\u53D6\u9644\u4EF6\u2026" });
+    return image ? content : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "taskmd-attachment", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: () => setOpened((value) => !value), "aria-expanded": opened, children: label }),
+      opened && content
+    ] });
+  }
+  __name(AttachmentView, "AttachmentView");
+  function MarkdownPreview({ text, taskId, port }) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let index = 0;
+    let key = 0;
+    const inline = /* @__PURE__ */ __name((value) => {
+      const result = [];
+      const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\([^)]+\))/g;
+      let cursor = 0;
+      for (const match of value.matchAll(pattern)) {
+        if (match.index > cursor) result.push(value.slice(cursor, match.index));
+        const token = match[0];
+        if (token.startsWith("`")) result.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { children: token.slice(1, -1) }, `c${key++}`));
+        else if (token.startsWith("**")) result.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: token.slice(2, -2) }, `b${key++}`));
+        else {
+          const link = /^(!?)\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
+          const href = link?.[3]?.trim() ?? "";
+          const image = link?.[1] === "!";
+          const label = link?.[2] ?? token;
+          const relative = !!href && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href);
+          if (/^https?:\/\//i.test(href)) result.push(image ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("img", { src: href, alt: label, loading: "lazy" }, `i${key++}`) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("a", { href, target: "_blank", rel: "noreferrer", children: label }, `l${key++}`));
+          else if (relative && taskId && port) result.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(AttachmentView, { href, label, image, taskId, port }, `${taskId}:${href}:${key++}`));
+          else result.push(label);
+        }
+        cursor = match.index + token.length;
+      }
+      if (cursor < value.length) result.push(value.slice(cursor));
+      return result;
+    }, "inline");
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        index += 1;
+        continue;
+      }
+      const fence = /^```/.exec(line);
+      if (fence) {
+        const body = [];
+        index += 1;
+        while (index < lines.length && !/^```/.test(lines[index])) body.push(lines[index++]);
+        index += 1;
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("pre", { tabIndex: 0, role: "region", "aria-label": "\u4EE3\u7801\u5757", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { children: body.join("\n") }) }, `f${key++}`));
+        continue;
+      }
+      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        const level = Math.min(heading[1].length, 4);
+        const Tag = `h${level}`;
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: inline(heading[2]) }, `h${key++}`));
+        index += 1;
+        continue;
+      }
+      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) {
+        const items = [];
+        while (index < lines.length) {
+          const next = /^\s*[-*+]\s+(.*)$/.exec(lines[index]);
+          if (!next) break;
+          items.push(next[1]);
+          index += 1;
+        }
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ul", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { children: inline(item) }, itemIndex)) }, `u${key++}`));
+        continue;
+      }
+      const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+      if (ordered) {
+        const items = [];
+        while (index < lines.length) {
+          const next = /^\s*\d+[.)]\s+(.*)$/.exec(lines[index]);
+          if (!next) break;
+          items.push(next[1]);
+          index += 1;
+        }
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ol", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { children: inline(item) }, itemIndex)) }, `o${key++}`));
+        continue;
+      }
+      const paragraph = [line];
+      index += 1;
+      while (index < lines.length) {
+        const next = lines[index];
+        if (!next.trim() || /^(#{1,6})\s+|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^```/.test(next)) break;
+        paragraph.push(next);
+        index += 1;
+      }
+      blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: inline(paragraph.join(" ")) }, `p${key++}`));
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "taskmd-md", children: blocks.length ? blocks : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-muted", children: "\u65E0\u6B63\u6587" }) });
+  }
+  __name(MarkdownPreview, "MarkdownPreview");
+
+  // src/ui/task-editing.ts
+  var memory = /* @__PURE__ */ new Map();
+  var listeners = /* @__PURE__ */ new Map();
+  function subscribeLocal(key, listener) {
+    const bucket = listeners.get(key) ?? /* @__PURE__ */ new Set();
+    bucket.add(listener);
+    listeners.set(key, bucket);
+    return () => {
+      bucket.delete(listener);
+      if (!bucket.size) listeners.delete(key);
+    };
+  }
+  __name(subscribeLocal, "subscribeLocal");
+  var draftKey = /* @__PURE__ */ __name((record) => `taskmd:0.3:draft:${record.task.id}`, "draftKey");
+  function loadLocal(key) {
+    if (memory.has(key)) return memory.get(key);
+    try {
+      const raw = globalThis.sessionStorage?.getItem(key);
+      return raw ? JSON.parse(raw) : void 0;
+    } catch {
+      return;
+    }
+  }
+  __name(loadLocal, "loadLocal");
+  function storeLocal(key, value) {
+    memory.set(key, value);
+    const notify = /* @__PURE__ */ __name(() => {
+      for (const listener of listeners.get(key) ?? []) listener();
+    }, "notify");
+    try {
+      if (typeof sessionStorage === "undefined") return false;
+      if (value === void 0) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    } finally {
+      notify();
+    }
+  }
+  __name(storeLocal, "storeLocal");
+  function readDraft(record) {
+    const value = loadLocal(draftKey(record));
+    return value && typeof value.body === "string" && typeof value.baseBody === "string" && typeof value.version === "string" ? value : void 0;
+  }
+  __name(readDraft, "readDraft");
+  var isVersionConflict = /* @__PURE__ */ __name((cause) => !!cause && typeof cause === "object" && "code" in cause && cause.code === "version_conflict", "isVersionConflict");
+
+  // src/ui/task-editor.tsx
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+  function useBodyDraft(record, port, onChanged) {
+    const [draft, setDraft] = (0, import_react5.useState)(() => readDraft(record));
+    const current = (0, import_react5.useRef)(draft);
+    const [latest, setLatest] = (0, import_react5.useState)(record);
+    const latestRef = (0, import_react5.useRef)(record);
+    const [busy, setBusy] = (0, import_react5.useState)(false);
+    const locked = (0, import_react5.useRef)(false);
+    const [error, setError] = (0, import_react5.useState)("");
+    const [storageWarning, setStorageWarning] = (0, import_react5.useState)(false);
+    (0, import_react5.useEffect)(() => {
+      setLatest(record);
+      latestRef.current = record;
+    }, [record]);
+    (0, import_react5.useEffect)(() => subscribeLocal(draftKey(record), () => {
+      const next = readDraft(record);
+      current.current = next;
+      setDraft(next);
+    }), [record.task.id]);
+    const persist = /* @__PURE__ */ __name((value) => {
+      current.current = value;
+      setDraft(value);
+      setStorageWarning(!storeLocal(draftKey(record), value));
+    }, "persist");
+    const dirty = !!draft;
+    const conflict = !!draft && latest.task.body !== draft.baseBody && latest.version !== draft.version;
+    (0, import_react5.useEffect)(() => {
+      if (!dirty || typeof window === "undefined") return;
+      const prevent = /* @__PURE__ */ __name((event) => {
+        event.preventDefault();
+        event.returnValue = "";
+      }, "prevent");
+      window.addEventListener("beforeunload", prevent);
+      return () => window.removeEventListener("beforeunload", prevent);
+    }, [dirty]);
+    const change = /* @__PURE__ */ __name((body) => {
+      const base = current.current ?? { body: latestRef.current.task.body, baseBody: latestRef.current.task.body, version: latestRef.current.version };
+      const changedBase = latestRef.current.task.body !== base.baseBody;
+      persist(!locked.current && !changedBase && body === base.baseBody ? void 0 : { ...base, body });
+    }, "change");
+    const save = /* @__PURE__ */ __name(async () => {
+      if (locked.current) throw new Error("\u6B63\u6587\u6B63\u5728\u4FDD\u5B58\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+      const snapshot = current.current;
+      if (!snapshot) return latestRef.current;
+      const base = latestRef.current;
+      if (base.task.body !== snapshot.baseBody && base.version !== snapshot.version) throw new Error("\u6B63\u6587\u5DF2\u88AB\u5916\u90E8\u4FEE\u6539\uFF0C\u8BF7\u5148\u6838\u5BF9\u51B2\u7A81\uFF1B\u8349\u7A3F\u5DF2\u4FDD\u7559\u3002");
+      locked.current = true;
+      setBusy(true);
+      setError("");
+      try {
+        const saved = await port.updateTask(record.task.id, { body: snapshot.body }, base.version);
+        latestRef.current = saved;
+        setLatest(saved);
+        const pending = readDraft(record);
+        if (pending?.body === snapshot.body) persist(void 0);
+        else if (pending) persist({ ...pending, baseBody: saved.task.body, version: saved.version });
+        await onChanged();
+        return saved;
+      } catch (cause) {
+        setError(failure(cause));
+        if (isVersionConflict(cause)) {
+          try {
+            const next = await port.readTask(record.task.id);
+            latestRef.current = next;
+            setLatest(next);
+          } catch {
+          }
+        }
+        throw cause;
+      } finally {
+        locked.current = false;
+        setBusy(false);
+      }
+    }, "save");
+    return {
+      body: draft?.body ?? latest.task.body,
+      dirty,
+      conflict,
+      busy,
+      error,
+      storageWarning,
+      latest,
+      change,
+      save,
+      rebase: /* @__PURE__ */ __name(() => {
+        if (current.current) persist({ ...current.current, baseBody: latest.task.body, version: latest.version });
+        setError("");
+      }, "rebase"),
+      discard: /* @__PURE__ */ __name(() => {
+        persist(void 0);
+        setError("");
+      }, "discard")
+    };
+  }
+  __name(useBodyDraft, "useBodyDraft");
+  function TaskEditor({ editor, port, record }) {
+    const [editing, setEditing] = (0, import_react5.useState)(editor.dirty);
+    const id = (0, import_react5.useId)();
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("section", { className: "taskmd-body", "aria-label": "\u4EFB\u52A1\u6B63\u6587", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-toolbar taskmd-editor-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-editor-tabs", role: "group", "aria-label": "\u6B63\u6587\u89C6\u56FE", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", "aria-pressed": !editing, onClick: () => setEditing(false), children: "\u9605\u8BFB" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", "aria-pressed": editing, onClick: () => setEditing(true), children: "\u7F16\u8F91\u6B63\u6587" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: `taskmd-save-indicator${editor.dirty ? " is-dirty" : ""}`, role: "status", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-save-dot", "aria-hidden": "true" }),
+          editor.busy ? "\u6B63\u5728\u4FDD\u5B58\u2026" : editor.dirty ? "\u8349\u7A3F\u672A\u4FDD\u5B58" : "\u5DF2\u4FDD\u5B58"
+        ] }),
+        editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", className: "taskmd-save-button", disabled: editor.busy || editor.conflict, onClick: () => void editor.save().catch(() => {
+        }), children: "\u4FDD\u5B58\u6B63\u6587" })
+      ] }),
+      editor.storageWarning && editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-muted", children: "\u8349\u7A3F\u6682\u5B58\u5728\u5F53\u524D\u9875\u9762\u5185\u5B58\u4E2D\uFF1B\u5173\u95ED\u9875\u9762\u524D\u8BF7\u4FDD\u5B58\u3002" }),
+      editor.error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { role: "alert", className: "taskmd-error", children: editor.error }),
+      editor.conflict && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-conflict", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: "\u6587\u4EF6\u6B63\u6587\u5DF2\u53D8\u5316\u3002\u4F60\u7684\u8349\u7A3F\u4FDD\u7559\u5728\u4E0B\u65B9\uFF0C\u8BF7\u6838\u5BF9\u6700\u65B0\u6B63\u6587\u5E76\u5408\u5E76\u540E\u4FDD\u5B58\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("summary", { children: "\u67E5\u770B\u78C1\u76D8\u4E0A\u7684\u6700\u65B0\u6B63\u6587" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("pre", { tabIndex: 0, "aria-label": "\u6700\u65B0\u6B63\u6587", children: editor.latest.task.body })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { onClick: editor.rebase, children: "\u5DF2\u6838\u5BF9\uFF0C\u4EE5\u6700\u65B0\u7248\u672C\u4E3A\u57FA\u7840\u4FDD\u7559\u8349\u7A3F" })
+      ] }),
+      editing ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { htmlFor: id, children: "Markdown \u6B63\u6587" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("textarea", { id, "aria-label": "Markdown \u6B63\u6587", value: editor.body, onChange: (event) => editor.change(event.target.value), spellCheck: false })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(MarkdownPreview, { text: editor.body, taskId: record.task.id, port }),
+      editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("summary", { children: "\u8349\u7A3F\u64CD\u4F5C" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { disabled: editor.busy, onClick: editor.discard, children: "\u4E22\u5F03\u8349\u7A3F\uFF0C\u4F7F\u7528\u5DF2\u4FDD\u5B58\u6B63\u6587" })
+      ] })
+    ] });
+  }
+  __name(TaskEditor, "TaskEditor");
+
+  // src/ui/task-properties.tsx
+  var import_react6 = __toESM(require_react(), 1);
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
+  function TaskProperties({ record, state, port, onChanged }) {
+    const task = record.task;
+    const [title, setTitle] = (0, import_react6.useState)(task.title);
+    const [parent, setParent] = (0, import_react6.useState)(task.parent ?? "");
+    const [order, setOrder] = (0, import_react6.useState)(String(task.order));
+    const previous = (0, import_react6.useRef)(task);
+    (0, import_react6.useEffect)(() => {
+      const before = previous.current;
+      setTitle((value) => value === before.title ? task.title : value);
+      setParent((value) => value === (before.parent ?? "") ? task.parent ?? "" : value);
+      setOrder((value) => value === String(before.order) ? String(task.order) : value);
+      previous.current = task;
+    }, [task]);
+    const [busy, setBusy] = (0, import_react6.useState)(false);
+    const [error, setError] = (0, import_react6.useState)("");
+    const id = (0, import_react6.useId)();
+    const tasks = state.tasks.map((item) => item.task);
+    const excluded = descendants(tasks, task.id);
+    const update = /* @__PURE__ */ __name(async (changes) => {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        await port.updateTask(task.id, changes, record.version);
+        await onChanged();
+      } catch (cause) {
+        setError(failure(cause));
+        await onChanged();
+      } finally {
+        setBusy(false);
+      }
+    }, "update");
+    const move = /* @__PURE__ */ __name((direction) => {
+      try {
+        const next = movedOrder(tasks, task.id, direction);
+        if (next !== void 0) void update({ order: next });
+      } catch (cause) {
+        setError(failure(cause));
+      }
+    }, "move");
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { className: "taskmd-properties", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("summary", { children: "\u4EFB\u52A1\u8BBE\u7F6E" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("form", { onSubmit: (event) => {
+        event.preventDefault();
+        if (!title.trim() || !Number.isFinite(Number(order))) return;
+        const changes = {};
+        if (title !== task.title) changes.title = title.trim();
+        if ((parent || null) !== task.parent) changes.parent = parent || null;
+        if (Number(order) !== task.order) changes.order = Number(order);
+        if (Object.keys(changes).length) void update(changes);
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
+          tasks.filter((item) => !excluded.has(item.id)).map((item) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: item.id, children: item.title }, item.id))
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-order`, children: "\u540C\u7EA7\u6392\u5E8F\u503C" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-order`, type: "number", step: "any", required: true, value: order, onChange: (event) => setOrder(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: busy || !title.trim(), children: "\u4FDD\u5B58\u4EFB\u52A1\u8BBE\u7F6E" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: busy, onClick: () => move(-1), children: "\u4E0A\u79FB" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: busy, onClick: () => move(1), children: "\u4E0B\u79FB" })
+      ] }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { role: "alert", className: "taskmd-error", children: error })
+    ] });
+  }
+  __name(TaskProperties, "TaskProperties");
+
+  // src/ui/settings.tsx
+  var import_react7 = __toESM(require_react(), 1);
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
+  function HomeConfiguration({
+    settings,
+    port,
+    sessions,
+    onChanged,
+    workspaceLabel = "DSH \u5DE5\u4F5C\u533A",
+    showInboxHint = true
+  }) {
+    const [workspaceId, setWorkspaceId] = (0, import_react7.useState)(settings.homeWorkspaceId ?? (settings.homeDirectory || ""));
+    const [directory, setDirectory] = (0, import_react7.useState)(settings.tasksDirectory);
+    const [busy, setBusy] = (0, import_react7.useState)(false);
+    const [error, setError] = (0, import_react7.useState)("");
     const workspaces = useWorkspaces(sessions);
-    const id = (0, import_react4.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { open: !settings.homeDirectory, className: "taskmd-settings", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("summary", { children: "Home \u8BBE\u7F6E" }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-muted", children: "\u4EFB\u52A1\u7EDF\u4E00\u4FDD\u5B58\u5728\u56FA\u5B9A\u7684 Home\uFF1B\u5207\u6362 Session \u4E0D\u4F1A\u5207\u6362 Home\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("form", { onSubmit: (event) => {
+    const id = (0, import_react7.useId)();
+    const configuredWorkspaceId = settings.homeWorkspaceId ?? (settings.homeDirectory || "");
+    const hasConfiguredOption = !settings.homeDirectory || !configuredWorkspaceId || workspaces.items.some(
+      (item) => item.workspaceId === configuredWorkspaceId
+    );
+    const options = hasConfiguredOption ? workspaces.items : [{
+      workspaceId: configuredWorkspaceId,
+      path: settings.homeDirectory,
+      title: settings.homeDirectory.split(/[\\/]/).filter(Boolean).pop() || settings.homeDirectory
+    }, ...workspaces.items];
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("details", { open: !settings.homeDirectory, className: "taskmd-settings", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("summary", { children: "Home \u8BBE\u7F6E" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "taskmd-muted", children: "\u4EFB\u52A1\u7EDF\u4E00\u4FDD\u5B58\u5728\u56FA\u5B9A\u7684 Home\uFF1B\u5207\u6362 Session \u4E0D\u4F1A\u5207\u6362 Home\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { onSubmit: (event) => {
         event.preventDefault();
         if (busy) return;
-        const workspace = workspaces.items.find((item) => item.workspaceId === workspaceId);
+        const workspace = options.find((item) => item.workspaceId === workspaceId);
         if (!workspace) {
-          setError("\u8BF7\u9009\u62E9 DSH \u5DE5\u4F5C\u533A\u4F5C\u4E3A Home\u3002");
+          setError(`\u8BF7\u9009\u62E9${workspaceLabel}\u4F5C\u4E3A Home\u3002`);
           return;
         }
         setBusy(true);
         setError("");
         void port.configure({ homeDirectory: workspace.path, homeWorkspaceId: workspace.workspaceId, tasksDirectory: directory.trim() || "tasks" }).then(onChanged).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
       }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${id}-home`, children: "Home \u5DE5\u4F5C\u533A" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("select", { id: `${id}-home`, required: true, value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: "", children: "\u9009\u62E9 DSH \u5DE5\u4F5C\u533A" }),
-          workspaces.items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("option", { value: item.workspaceId, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-home`, children: "Home \u5DE5\u4F5C\u533A" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("select", { id: `${id}-home`, required: true, value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("option", { value: "", children: [
+            "\u9009\u62E9",
+            workspaceLabel
+          ] }),
+          options.map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("option", { value: item.workspaceId, children: [
             item.title,
             " \xB7 ",
             item.path
           ] }, item.workspaceId))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: "taskmd-muted", children: [
+      showInboxHint && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("p", { className: "taskmd-muted", children: [
         "\u5C06 JSON \u4F1A\u8BDD\u8BF7\u6C42\u653E\u5165 ",
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("code", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("code", { children: [
           directory.trim() || "tasks",
           "/inbox/"
         ] }),
         "\uFF0C\u4F1A\u81EA\u52A8\u521B\u5EFA\u4E00\u4E2A Session\uFF08\u53EF\u6307\u5B9A\u4ED3\u5E93\u3001Agent preset\u3001\u6A21\u578B\u3001\u521D\u59CB Prompt \u548C\u53EF\u9009\u4EFB\u52A1\u7ED1\u5B9A\uFF09\u3002"
       ] }),
-      (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
-      workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
+      (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
+      workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
     ] });
   }
   __name(HomeConfiguration, "HomeConfiguration");
@@ -8813,6 +9264,7 @@
 .taskmd-session-popover-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .taskmd-session-popover-meta{flex:none;font-size:10px;color:var(--tm-muted)}
 .taskmd-session-popover-empty{margin:6px;font-size:11px;color:var(--tm-muted)}
+.taskmd-session-popover-actions{border-top:1px solid var(--tm-border);margin-top:4px;padding-top:4px}
 
 /* Main workspace. */
 .taskmd-full{padding:18px 22px 32px;overflow:auto}
@@ -9113,8 +9565,130 @@
 }
 `;
 
+  // src/ui/taskmd-app.tsx
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
+  var bindingStatus = /* @__PURE__ */ __name((status) => status ? levelOf(status) : "idle", "bindingStatus");
+  function TaskSessions({ record, port, sessions, sessionId }) {
+    const agent = useSessions(sessions, port);
+    const [existing, setExisting] = (0, import_react8.useState)("");
+    const [error, setError] = (0, import_react8.useState)("");
+    const [busy, setBusy] = (0, import_react8.useState)(false);
+    const ids = (0, import_react8.useId)();
+    const bindings = agent.bindings.filter((item) => item.taskId === record.task.id);
+    const action = /* @__PURE__ */ __name(async (run) => {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        await run();
+        agent.refresh();
+      } catch (cause) {
+        setError(failure(cause));
+      } finally {
+        setBusy(false);
+      }
+    }, "action");
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "taskmd-sessions", "aria-label": "\u5173\u8054\u7684 Session", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-section-heading", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h3", { children: "\u5173\u8054\u4F1A\u8BDD" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-count", children: bindings.length })
+      ] }),
+      bindings.length ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("ul", { className: "taskmd-session-list", children: bindings.map((binding) => {
+        const status = agent.statuses.get(binding.sessionId);
+        return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("li", { className: "taskmd-session-row", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: `taskmd-session-dot is-${bindingStatus(status)}`, "aria-hidden": "true" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "taskmd-session-link", title: "\u6253\u5F00\u4F1A\u8BDD", onClick: () => void action(() => sessions.open(binding.sessionId)), children: sessionLabel(sessions, binding.sessionId, status) }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: `taskmd-session-state taskmd-status-text is-${bindingStatus(status)}`, children: agentLabel(status) }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { className: "taskmd-session-more", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { "aria-label": "\u4F1A\u8BDD\u5173\u8054\u64CD\u4F5C", title: "\u4F1A\u8BDD\u5173\u8054\u64CD\u4F5C", children: "\xB7\xB7\xB7" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => void action(() => sessions.unbind(record.task.id, binding.sessionId)), children: "\u89E3\u9664\u5173\u8054" })
+          ] })
+        ] }, binding.sessionId);
+      }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "taskmd-muted taskmd-sessions-empty", children: "\u5C1A\u672A\u5173\u8054 Session\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { className: "taskmd-session-connect", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { children: "\u5173\u8054\u5DF2\u6709 Session" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("form", { onSubmit: (event) => {
+          event.preventDefault();
+          if (existing.trim()) void action(() => sessions.bind(record.task.id, existing.trim()));
+        }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${ids}-existing`, children: "Session ID" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("input", { id: `${ids}-existing`, required: true, value: existing, onChange: (event) => setExisting(event.target.value) }),
+          !!agent.statuses.size && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${ids}-known`, children: "\u9009\u62E9\u4F1A\u8BDD" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("select", { id: `${ids}-known`, value: existing, onChange: (event) => setExisting(event.target.value), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "", children: "\u9009\u62E9\u5DF2\u6709 Session" }),
+              [...agent.statuses.values()].filter((item) => !item.missing && !item.archived).map((item) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: item.sessionId, children: sessionLabel(sessions, item.sessionId, item) }, item.sessionId))
+            ] })
+          ] }),
+          agent.bindings.some((item) => item.sessionId === existing.trim() && item.taskId !== record.task.id) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: "\u6B64 Session \u5DF2\u5173\u8054\u5176\u4ED6\u4EFB\u52A1\uFF0C\u7EE7\u7EED\u4F1A\u6539\u7ED1\u5230\u5F53\u524D\u4EFB\u52A1\u3002" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { disabled: busy || !existing.trim(), children: "\u5173\u8054 Session" }),
+          sessionId && !bindings.some((item) => item.sessionId === sessionId) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => void action(() => sessions.bind(record.task.id, sessionId)), children: "\u5173\u8054\u5F53\u524D Session" })
+        ] })
+      ] }),
+      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error })
+    ] });
+  }
+  __name(TaskSessions, "TaskSessions");
+  function TaskDetail({ record, state, port, sessions, sessionId, onChanged }) {
+    const editor = useBodyDraft(record, port, onChanged);
+    const [error, setError] = (0, import_react8.useState)("");
+    const [busy, setBusy] = (0, import_react8.useState)(false);
+    const [confirming, setConfirming] = (0, import_react8.useState)(false);
+    const heading = (0, import_react8.useRef)(null);
+    (0, import_react8.useEffect)(() => {
+      heading.current?.focus();
+    }, []);
+    (0, import_react8.useEffect)(() => {
+      setConfirming(false);
+    }, [record.task.id]);
+    const subtree = descendants(state.tasks.map((item) => item.task), record.task.id).size;
+    const run = /* @__PURE__ */ __name((action) => {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      void action().then(onChanged).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
+    }, "run");
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: "taskmd-detail", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { className: "taskmd-detail-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-heading", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-eyebrow", children: record.task.archived ? "ARCHIVED TASK" : "TASK DETAIL" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { className: "taskmd-detail-title", ref: heading, tabIndex: -1, children: record.task.title })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-actions", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => run(() => port.updateTask(record.task.id, { archived: !record.task.archived }, record.version)), children: record.task.archived ? "\u6062\u590D\u4EFB\u52A1" : "\u5F52\u6863\u4EFB\u52A1" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => setConfirming(true), children: [
+            "\u5220\u9664",
+            subtree > 1 ? `\uFF08\u542B ${subtree - 1} \u4E2A\u5B50\u4EFB\u52A1\uFF09` : ""
+          ] }),
+          confirming && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-delete-confirm", role: "group", "aria-label": "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { children: [
+              "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1",
+              subtree > 1 ? `\u53CA ${subtree - 1} \u4E2A\u5B50\u4EFB\u52A1` : "",
+              "\uFF1F\u4F1A\u79FB\u5230\u4EFB\u52A1\u76EE\u5F55\u4E0B\u7684 deleted/\uFF0C\u53EF\u624B\u52A8\u6062\u590D\u3002"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => run(() => port.deleteTask(record.task.id, record.version)), children: "\u786E\u8BA4\u5220\u9664" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => setConfirming(false), children: "\u53D6\u6D88" })
+          ] })
+        ] })
+      ] }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", className: "taskmd-error", children: error }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TaskEditor, { record, port, editor }),
+      sessions && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TaskSessions, { record, port, sessions, sessionId }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TaskProperties, { record, state, port, onChanged }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { children: "Markdown \u6587\u4EF6" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "taskmd-path", children: record.path }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("p", { className: "taskmd-muted", children: [
+          "\u4EFB\u52A1 ID\uFF1A",
+          record.task.id
+        ] })
+      ] })
+    ] });
+  }
+  __name(TaskDetail, "TaskDetail");
+
   // src/agy/outline-pane.tsx
-  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
   function pickPreferredSessionId(taskId, bindingsByTask, statuses) {
     const bindings = bindingsByTask.get(taskId) ?? [];
     if (!bindings.length) return void 0;
@@ -9130,9 +9704,10 @@
   function AgyOutlinePane({ port, sessions, sessionId }) {
     const { state, error, refresh } = useTasks(port);
     const agent = useAgentView(sessions, port);
-    const [selected, setSelected] = (0, import_react5.useState)();
-    const [hint, setHint] = (0, import_react5.useState)("");
-    const activeTaskId = (0, import_react5.useMemo)(() => {
+    const [selected, setSelected] = (0, import_react9.useState)();
+    const [detailTaskId, setDetailTaskId] = (0, import_react9.useState)();
+    const [hint, setHint] = (0, import_react9.useState)("");
+    const activeTaskId = (0, import_react9.useMemo)(() => {
       if (!sessionId) return void 0;
       for (const [taskId, list] of agent.bindingsByTask) {
         if (list.some((item) => item.sessionId === sessionId)) return taskId;
@@ -9140,6 +9715,19 @@
       return void 0;
     }, [agent.bindingsByTask, sessionId]);
     const highlighted = selected ?? activeTaskId;
+    const detailRecord = detailTaskId ? state?.tasks.find((item) => item.task.id === detailTaskId) : void 0;
+    const activeTaskCount = state?.tasks.filter((item) => !item.task.archived).length;
+    const highlightedRecord = highlighted ? state?.tasks.find((item) => item.task.id === highlighted) : void 0;
+    (0, import_react9.useEffect)(() => {
+      if (detailTaskId && state && !detailRecord) {
+        setDetailTaskId(void 0);
+      }
+    }, [detailTaskId, detailRecord, state]);
+    const handleOpenTaskDetail = /* @__PURE__ */ __name((taskId) => {
+      setSelected(taskId);
+      setDetailTaskId(taskId);
+      setHint("");
+    }, "handleOpenTaskDetail");
     const handleOpenSession = /* @__PURE__ */ __name((taskId, targetSessionId) => {
       setSelected(taskId);
       setHint("");
@@ -9149,93 +9737,127 @@
       setSelected(taskId);
       setHint("");
       const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
-      if (!targetSessionId) return;
+      if (!targetSessionId) {
+        setDetailTaskId(taskId);
+        return;
+      }
       void sessions.open(targetSessionId).catch((cause) => setHint(failure(cause)));
     }, "handleSelect");
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-app taskmd-full", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("style", { children: styles }),
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("header", { className: "taskmd-header", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-heading", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("h2", { children: "\u4EFB\u52A1" }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-count", children: state?.tasks.length ?? "\u2026" })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
-          "div",
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-app taskmd-full", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("style", { children: styles }),
+      detailRecord && state ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-detail-panel", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-agy-back-bar", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", onClick: () => setDetailTaskId(void 0), children: "\u2190 \u8FD4\u56DE\u4EFB\u52A1\u5927\u7EB2" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          TaskDetail,
           {
-            className: "taskmd-agent-summary",
-            role: "group",
-            "aria-label": `Agent \u72B6\u6001\uFF1A${agent.totals.attention} \u4E2A\u7B49\u4F60\u5904\u7406\uFF0C${agent.totals.running} \u4E2A\u8FD0\u884C\u4E2D\uFF0C${agent.totals.fresh} \u4E2A\u6709\u65B0\u7ED3\u679C`,
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-agent-summary-label", children: "Agent" }),
-              agent.totals.attention > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-agent-pill is-attention", title: "\u7B49\u5F85\u4F60\u5904\u7406\u7684 Session", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
-                " ",
-                agent.totals.attention
-              ] }),
-              agent.totals.running > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-agent-pill is-running", title: "\u8FD0\u884C\u4E2D\u7684 Session", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
-                " ",
-                agent.totals.running
-              ] }),
-              agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
-                " ",
-                agent.totals.fresh
-              ] }),
-              agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-agent-idle", children: "\u7A7A\u95F2" })
-            ]
-          }
-        )
-      ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
-        error,
-        " ",
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
-      ] }),
-      hint && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-muted", role: "status", children: hint }),
-      !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-        HomeConfiguration,
-        {
-          settings: { homeDirectory: "", homeWorkspaceId: null, tasksDirectory: "tasks" },
-          port,
-          sessions,
-          onChanged: refresh
-        }
-      ) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-outline-only", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-          TaskOutline,
-          {
+            record: detailRecord,
             state,
             port,
-            selected: highlighted,
-            onSelect: handleSelect,
-            onChanged: refresh,
-            agent,
             sessions,
-            onOpenSession: handleOpenSession,
-            popoverPlacement: "below"
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-          HomeConfiguration,
-          {
-            settings: state.settings,
-            port,
-            sessions,
+            sessionId,
             onChanged: refresh
           },
-          `${state.settings.homeDirectory}:${state.settings.tasksDirectory}`
-        ),
-        !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("summary", { children: [
-            "\u6587\u4EF6\u63D0\u793A \xB7 ",
-            state.diagnostics.length
+          detailRecord.task.id
+        )
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "taskmd-header", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-heading", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { children: "\u4EFB\u52A1" }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-count", children: activeTaskCount ?? "\u2026" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ul", { children: state.diagnostics.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("li", { children: [
-            item.path,
-            "\uFF1A",
-            item.message
-          ] }, index)) })
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+            "div",
+            {
+              className: "taskmd-agent-summary",
+              role: "group",
+              "aria-label": `Agent \u72B6\u6001\uFF1A${agent.totals.attention} \u4E2A\u7B49\u4F60\u5904\u7406\uFF0C${agent.totals.running} \u4E2A\u8FD0\u884C\u4E2D\uFF0C${agent.totals.fresh} \u4E2A\u6709\u65B0\u7ED3\u679C`,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agent-summary-label", children: "Agent" }),
+                agent.totals.attention > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-attention", title: "\u7B49\u5F85\u4F60\u5904\u7406\u7684 Session", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
+                  " ",
+                  agent.totals.attention
+                ] }),
+                agent.totals.running > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-running", title: "\u8FD0\u884C\u4E2D\u7684 Session", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
+                  " ",
+                  agent.totals.running
+                ] }),
+                agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
+                  " ",
+                  agent.totals.fresh
+                ] }),
+                agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agent-idle", children: "\u7A7A\u95F2" })
+              ]
+            }
+          ),
+          highlightedRecord && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "taskmd-agy-detail-btn",
+              title: `\u6253\u5F00\u300C${highlightedRecord.task.title}\u300D\u6B63\u6587\u4E0E\u8BBE\u7F6E`,
+              onClick: () => handleOpenTaskDetail(highlightedRecord.task.id),
+              children: "\u6B63\u6587\u4E0E\u8BBE\u7F6E"
+            }
+          )
+        ] }),
+        error && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
+          error,
+          " ",
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
+        ] }),
+        hint && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", role: "status", children: hint }),
+        !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          HomeConfiguration,
+          {
+            settings: { homeDirectory: "", homeWorkspaceId: null, tasksDirectory: "tasks" },
+            port,
+            sessions,
+            onChanged: refresh,
+            workspaceLabel: "\u5DE5\u4F5C\u533A",
+            showInboxHint: false
+          }
+        ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-outline-only", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            TaskOutline,
+            {
+              state,
+              port,
+              selected: highlighted,
+              onSelect: handleSelect,
+              onChanged: refresh,
+              agent,
+              sessions,
+              onOpenSession: handleOpenSession,
+              onOpenTask: handleOpenTaskDetail,
+              popoverPlacement: "below"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            HomeConfiguration,
+            {
+              settings: state.settings,
+              port,
+              sessions,
+              onChanged: refresh,
+              workspaceLabel: "\u5DE5\u4F5C\u533A",
+              showInboxHint: false
+            },
+            `${state.settings.homeDirectory}:${state.settings.tasksDirectory}`
+          ),
+          !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("summary", { children: [
+              "\u6587\u4EF6\u63D0\u793A \xB7 ",
+              state.diagnostics.length
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ul", { children: state.diagnostics.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("li", { children: [
+              item.path,
+              "\uFF1A",
+              item.message
+            ] }, index)) })
+          ] })
         ] })
       ] })
     ] });
@@ -9243,7 +9865,7 @@
   __name(AgyOutlinePane, "AgyOutlinePane");
 
   // src/agy/client.tsx
-  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
   var agyThemeStyles = `
 .taskmd-agy-shell {
   width: 100%;
@@ -9253,19 +9875,33 @@
   flex-direction: column;
 }
 .taskmd-agy-shell .taskmd-app,
-.taskmd-session-popover {
+body .taskmd-session-popover {
   --tm-text: var(--foreground, CanvasText);
   --tm-muted: var(--muted-foreground, color-mix(in srgb, CanvasText 62%, transparent));
   --tm-faint: var(--muted-foreground, color-mix(in srgb, CanvasText 46%, transparent));
   --tm-border: var(--border, color-mix(in srgb, CanvasText 15%, transparent));
   --tm-border-strong: var(--border, color-mix(in srgb, CanvasText 28%, transparent));
   --tm-accent: var(--primary, #557ee8);
-  --tm-surface: var(--background, Canvas);
+  --tm-surface: var(--popover, var(--background, Canvas));
   --tm-surface-2: var(--card, var(--muted, color-mix(in srgb, Canvas 96%, CanvasText)));
+  --tm-hover: color-mix(in srgb, var(--tm-text) 8%, transparent);
 }
 .taskmd-agy-shell .taskmd-app {
   padding: 12px;
   overflow: auto;
+}
+.taskmd-agy-back-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.taskmd-agy-detail-btn {
+  margin-inline-start: auto;
+  min-height: 24px !important;
+  padding: 2px 8px !important;
+  font-size: 11px !important;
 }
 `;
   function mount() {
@@ -9275,9 +9911,9 @@
     const adapters = createAgyAdapters();
     const root = (0, import_client.createRoot)(rootElement);
     root.render(
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-agy-shell", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("style", { children: agyThemeStyles }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-agy-shell", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("style", { children: agyThemeStyles }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           AgyOutlinePane,
           {
             port: adapters.port,

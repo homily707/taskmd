@@ -167,6 +167,7 @@ export const styles = `
 .taskmd-session-popover-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .taskmd-session-popover-meta{flex:none;font-size:10px;color:var(--tm-muted)}
 .taskmd-session-popover-empty{margin:6px;font-size:11px;color:var(--tm-muted)}
+.taskmd-session-popover-actions{border-top:1px solid var(--tm-border);margin-top:4px;padding-top:4px}
 
 /* Main workspace. */
 .taskmd-full{padding:18px 22px 32px;overflow:auto}

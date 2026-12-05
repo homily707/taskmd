@@ -177,6 +177,7 @@ export function SessionPopover({
   statuses,
   sessionTitle,
   onOpen,
+  onOpenTask,
   onClose,
   onEnter,
   onLeave,
@@ -190,6 +191,7 @@ export function SessionPopover({
   statuses: Map<string, SessionStatus>;
   sessionTitle(sessionId: string, status?: SessionStatus): string;
   onOpen(sessionId: string): void;
+  onOpenTask?(): void;
   onClose(restoreFocus?: boolean): void;
   onEnter(): void;
   onLeave(): void;
@@ -339,6 +341,19 @@ export function SessionPopover({
       })}
       {!bindings.length && (
         <p className="taskmd-session-popover-empty">该任务还没有关联会话。</p>
+      )}
+      {onOpenTask && (
+        <div className="taskmd-session-popover-actions">
+          <button
+            type="button"
+            data-session-item
+            className="taskmd-session-popover-item"
+            onClick={onOpenTask}
+          >
+            <span className="taskmd-session-popover-name">查看任务正文与设置</span>
+            <span className="taskmd-session-popover-meta">↗</span>
+          </button>
+        </div>
       )}
     </div>
   );

@@ -2,7 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { TaskFiles } from '../core/files.js';
+import { initialPrompt } from '../core/prompt.js';
+import { outlineRows } from '../ui/outline-model.js';
 import { buildComposerInjectionScript } from './composer-script.js';
+import type { ConversationServiceClient } from './ls.js';
 
 interface CdpTarget {
   id: string;
@@ -129,15 +132,38 @@ export async function handleBridgeRequest(
   action: string,
   payload: Record<string, unknown>,
   onMutated?: () => void,
+  insertText?: (text: string) => Promise<void>,
+  ls?: ConversationServiceClient,
 ): Promise<unknown> {
   if (action === 'getState') {
     const [state, bindings] = await Promise.all([files.state(), files.bindings()]);
+    const byId = new Map(state.tasks.map(item => [item.task.id, item]));
     return {
-      tasks: state.tasks
-        .filter(item => !item.task.archived)
-        .map(item => ({ id: item.task.id, title: item.task.title, path: item.path })),
+      tasks: outlineRows(state.tasks).map(row => ({
+        id: row.task.id,
+        title: row.task.title,
+        depth: row.depth,
+        path: byId.get(row.task.id)?.path ?? '',
+      })),
       bindings: bindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })),
     };
+  }
+  if (action === 'getPrompt') {
+    const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
+    if (!taskId) throw new Error('taskId is required');
+    const record = await files.read(taskId);
+    return {
+      taskId: record.task.id,
+      prompt: initialPrompt(record),
+      marker: record.path,
+    };
+  }
+  if (action === 'insertText') {
+    const text = typeof payload.text === 'string' ? payload.text : '';
+    if (!text) return { inserted: false };
+    if (!insertText) throw new Error('insertText unavailable');
+    await insertText(text);
+    return { inserted: true };
   }
   if (action === 'create') {
     const title = typeof payload.title === 'string' ? payload.title.trim() : '';
@@ -151,6 +177,25 @@ export async function handleBridgeRequest(
     return {
       task: { id: record.task.id, title: record.task.title, path: record.path },
     };
+  }
+  if (action === 'autoBind') {
+    const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
+    const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+    const armedAt = typeof payload.armedAt === 'number' && Number.isFinite(payload.armedAt) ? payload.armedAt : undefined;
+    if (!taskId || !sessionId) throw new Error('taskId and sessionId are required');
+    const existing = await files.taskForSession(sessionId);
+    if (existing) {
+      return { bound: existing === taskId, skipped: existing !== taskId ? 'already_bound' : undefined };
+    }
+    if (ls && armedAt !== undefined) {
+      const conv = await ls.getConversation(sessionId).catch(() => undefined);
+      if (conv?.createdAt !== undefined && conv.createdAt < armedAt - 10_000) {
+        return { bound: false, skipped: 'existing_session' };
+      }
+    }
+    await files.bind(taskId, sessionId);
+    onMutated?.();
+    return { bound: true };
   }
   if (action === 'bind') {
     const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
@@ -173,10 +218,11 @@ export async function handleBridgeRequest(
 
 export function startCdpComposerBridge(options: {
   files: TaskFiles;
+  ls?: ConversationServiceClient;
   onMutated?: () => void;
   portFile?: string;
 }): () => void {
-  const { files, onMutated, portFile } = options;
+  const { files, ls, onMutated, portFile } = options;
   const connected = new Map<string, CdpClient>();
   let stopped = false;
   let scanning = false;
@@ -207,7 +253,14 @@ export function startCdpComposerBridge(options: {
         return;
       }
       if (typeof parsed.id !== 'number' || typeof parsed.action !== 'string') return;
-      void handleBridgeRequest(files, parsed.action, parsed.payload ?? {}, onMutated)
+      void handleBridgeRequest(
+        files,
+        parsed.action,
+        parsed.payload ?? {},
+        onMutated,
+        async text => { await client.send('Input.insertText', { text }); },
+        ls,
+      )
         .then(result => client.send('Runtime.evaluate', {
           expression: `window.__taskmdResolve?.(${parsed.id}, true, ${JSON.stringify(result)})`,
         }))
