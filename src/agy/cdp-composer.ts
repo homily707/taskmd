@@ -244,6 +244,10 @@ export function startCdpComposerBridge(options: {
     client.onClose(() => connected.delete(target.id));
 
     client.onEvent(msg => {
+      if (msg.method === 'Page.frameNavigated' && !(msg.params?.frame as { parentId?: string } | undefined)?.parentId) {
+        void client.send('Runtime.evaluate', { expression: script }).catch(() => {});
+        return;
+      }
       if (msg.method !== 'Runtime.bindingCalled' || msg.params?.name !== '__taskmdBridge') return;
       const raw = typeof msg.params.payload === 'string' ? msg.params.payload : '';
       let parsed: { id?: number; action?: string; payload?: Record<string, unknown> };
@@ -271,8 +275,10 @@ export function startCdpComposerBridge(options: {
     });
 
     try {
+      await client.send('Page.enable');
       await client.send('Runtime.enable');
       await client.send('Runtime.addBinding', { name: '__taskmdBridge' });
+      await client.send('Page.addScriptToEvaluateOnNewDocument', { source: script });
       await client.send('Runtime.evaluate', { expression: script });
     } catch {
       client.close();
@@ -294,9 +300,6 @@ export function startCdpComposerBridge(options: {
           await attachTarget(target);
         }
       }
-      for (const client of connected.values()) {
-        void client.send('Runtime.evaluate', { expression: script }).catch(() => {});
-      }
     } catch {
       // Silently ignore when debug port is absent or restarting.
     } finally {
@@ -311,7 +314,7 @@ export function startCdpComposerBridge(options: {
   });
 
   void scan();
-  const timer = setInterval(() => { void scan(); }, 3000);
+  const timer = setInterval(() => { void scan(); }, 15000);
 
   return () => {
     stopped = true;

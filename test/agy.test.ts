@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { createAgyAdapters, uriToWorkspacePath, type WindowSidecar } from '../src/agy/adapter.js';
@@ -422,4 +423,280 @@ test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, 
   const archiveBtn = view.root.findAllByType('button').find(node => textOf(node) === '归档任务')!;
   await act(async () => { archiveBtn.props.onClick(); });
   assert.equal(state.tasks[0]?.task.archived, true);
+});
+
+test('composer injection script inserts prompt once even when editor commits asynchronously', async t => {
+  type Listener = (event: Record<string, unknown>) => void | Promise<void>;
+  class FakeEl {
+    tagName: string;
+    className = '';
+    type = '';
+    placeholder = '';
+    title = '';
+    value = '';
+    textContent = '';
+    disabled = false;
+    readOnly = false;
+    style: Record<string, string> = {};
+    attrs = new Map<string, string>();
+    children: FakeEl[] = [];
+    parentNode: FakeEl | null = null;
+    listeners = new Map<string, Listener[]>();
+    id = '';
+    classList = {
+      set: new Set<string>(),
+      add: (c: string) => { this.classList.set.add(c); },
+      remove: (c: string) => { this.classList.set.delete(c); },
+    };
+
+    constructor(tagName: string) {
+      this.tagName = tagName.toUpperCase();
+    }
+
+    get parentElement(): FakeEl | null { return this.parentNode; }
+    get isConnected() { return true; }
+    get innerText() { return this.textContent; }
+    set innerText(v: string) { this.textContent = v; }
+    set innerHTML(_: string) { this.children = []; }
+    setAttribute(k: string, v: string) {
+      this.attrs.set(k, v);
+      if (k === 'id') this.id = v;
+    }
+    getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+    appendChild(child: FakeEl) {
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child: FakeEl) {
+      this.children = this.children.filter(c => c !== child);
+      child.parentNode = null;
+      return child;
+    }
+    insertBefore(child: FakeEl, ref: FakeEl | null) {
+      child.parentNode = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, child);
+      else this.children.push(child);
+      return child;
+    }
+    get nextSibling(): FakeEl | null {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.children.indexOf(this);
+      return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+    }
+    addEventListener(type: string, fn: Listener) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type)!.push(fn);
+    }
+    removeEventListener(type: string, fn: Listener) {
+      this.listeners.set(type, (this.listeners.get(type) ?? []).filter(item => item !== fn));
+    }
+    dispatchEvent(event: Record<string, unknown>) {
+      for (const fn of this.listeners.get(String(event.type)) ?? []) {
+        void fn(event);
+      }
+      return !event.defaultPrevented;
+    }
+    focus() {}
+    getClientRects() { return [{ left: 10, top: 10, width: 80, height: 24 }]; }
+    getBoundingClientRect() { return { left: 10, top: 10, width: 80, height: 24 }; }
+    closest(selector: string): FakeEl | null {
+      const selectors = selector.split(',').map(s => s.trim());
+      for (let cur: FakeEl | null = this; cur; cur = cur.parentNode) {
+        if (selectors.some(sel => cur!.matches(sel))) return cur;
+      }
+      return null;
+    }
+    matches(sel: string): boolean {
+      if (sel.startsWith('.')) return this.className.split(/\s+/).includes(sel.slice(1)) || this.classList.set.has(sel.slice(1));
+      const attrMatch = sel.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+      if (attrMatch) {
+        const val = this.attrs.get(attrMatch[1]);
+        return attrMatch[2] !== undefined ? val === attrMatch[2] : val !== undefined;
+      }
+      if (sel === 'textarea') return this.tagName === 'TEXTAREA';
+      return false;
+    }
+    querySelectorAll(selector: string): FakeEl[] {
+      const selectors = selector.split(',').map(s => s.trim());
+      const hits: FakeEl[] = [];
+      const walk = (node: FakeEl) => {
+        for (const child of node.children) {
+          if (selectors.some(sel => child.matches(sel))) hits.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return hits;
+    }
+    querySelector(selector: string): FakeEl | null {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+  }
+
+  const runScenario = async (mode: 'async-paste' | 'async-exec' | 'cdp-fallback' | 'double-click-paste') => {
+    const body = new FakeEl('body');
+    const head = new FakeEl('head');
+    const card = new FakeEl('div');
+    card.setAttribute('data-testid', 'agent-input-box');
+    const row = new FakeEl('div');
+    const modelTrigger = new FakeEl('button');
+    modelTrigger.setAttribute('data-testid', 'model-selector-trigger');
+    const editor = new FakeEl('div');
+    editor.setAttribute('contenteditable', 'true');
+
+    let execCount = 0;
+    let bridgeInsertCount = 0;
+    const promptText = '任务：Demo\n任务目录：/home/tasks/Demo\n请先阅读该目录下的 README.md 与其中的材料。';
+
+    editor.addEventListener('paste', event => {
+      if (mode !== 'async-paste' && mode !== 'double-click-paste') return;
+      event.defaultPrevented = true;
+      const dt = event.clipboardData as { getData: (t: string) => string };
+      const pasted = dt.getData('text/plain');
+      setTimeout(() => { editor.textContent += pasted; }, 15);
+    });
+
+    row.appendChild(modelTrigger);
+    card.appendChild(editor);
+    card.appendChild(row);
+    body.appendChild(card);
+
+    const store = new Map<string, string>();
+    const docListeners = new Map<string, Listener[]>();
+    const doc = {
+      head,
+      body,
+      createElement: (tag: string) => new FakeEl(tag),
+      getElementById: (id: string) => (head.children.find(c => c.id === id) ?? null),
+      querySelectorAll: (sel: string) => body.querySelectorAll(sel),
+      querySelector: (sel: string) => body.querySelector(sel),
+      addEventListener: (type: string, fn: Listener) => {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type)!.push(fn);
+      },
+      removeEventListener: (type: string, fn: Listener) => {
+        docListeners.set(type, (docListeners.get(type) ?? []).filter(item => item !== fn));
+      },
+      createRange: () => ({ selectNodeContents() {}, collapse() {} }),
+      execCommand: (_cmd: string, _ui: boolean, val: string) => {
+        execCount += 1;
+        if (mode === 'async-exec') {
+          setTimeout(() => { editor.textContent += val; }, 15);
+          return true;
+        }
+        return false;
+      },
+    };
+
+    const windowObj: Record<string, unknown> = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+      getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
+    };
+
+    const context: Record<string, unknown> = {
+      window: windowObj,
+      document: doc,
+      location: { pathname: '/' },
+      sessionStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+      MutationObserver: class { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ display: 'flex', visibility: 'visible' }),
+      DataTransfer: class {
+        data = new Map<string, string>();
+        setData(k: string, v: string) { this.data.set(k, v); }
+        getData(k: string) { return this.data.get(k) ?? ''; }
+      },
+      ClipboardEvent: class {
+        type: string;
+        clipboardData: unknown;
+        defaultPrevented = false;
+        constructor(type: string, init: { clipboardData?: unknown }) {
+          this.type = type;
+          this.clipboardData = init.clipboardData;
+        }
+      },
+      Event: class {
+        type: string;
+        constructor(type: string) { this.type = type; }
+      },
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+    };
+    windowObj.window = windowObj;
+    windowObj.__taskmdBridge = (raw: string) => {
+      const msg = JSON.parse(raw) as { id: number; action: string; payload: { text?: string } };
+      const resolve = windowObj.__taskmdResolve as (id: number, ok: boolean, res: unknown) => void;
+      queueMicrotask(() => {
+        if (msg.action === 'getState') {
+          resolve(msg.id, true, { tasks: [{ id: 'task-1', title: 'Demo', path: '/home/tasks/Demo' }], bindings: [] });
+        } else if (msg.action === 'getPrompt') {
+          resolve(msg.id, true, { taskId: 'task-1', prompt: promptText, marker: '/home/tasks/Demo' });
+        } else if (msg.action === 'insertText') {
+          bridgeInsertCount += 1;
+          editor.textContent += msg.payload.text ?? '';
+          resolve(msg.id, true, { inserted: true });
+        } else {
+          resolve(msg.id, true, {});
+        }
+      });
+    };
+
+    const script = buildComposerInjectionScript();
+    vm.runInNewContext(script, context);
+    await new Promise(r => setTimeout(r, 20));
+
+    const pillBtn = row.querySelector('.taskmd-cp-btn')!;
+    const selectDemo = async () => {
+      pillBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+      await new Promise(r => setTimeout(r, 10));
+      const menu = body.querySelector('.taskmd-cp-menu')!;
+      const itemBtn = menu.querySelectorAll('.taskmd-cp-item')[0]!;
+      itemBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+    };
+
+    await selectDemo();
+    if (mode === 'double-click-paste') {
+      await selectDemo();
+    }
+    await new Promise(r => setTimeout(r, 260));
+
+    // Re-injecting with a changed version replaces old pill cleanly via __taskmdCleanup
+    windowObj.__taskmdComposerVersion = 'stale-version';
+    vm.runInNewContext(script, context);
+    assert.equal(row.querySelectorAll('[data-taskmd-composer-mount="1"]').length, 1);
+
+    (windowObj.__taskmdCleanup as (() => void) | undefined)?.();
+    return { text: editor.textContent, execCount, bridgeInsertCount, promptText };
+  };
+
+  const pasteRes = await runScenario('async-paste');
+  assert.equal(pasteRes.text, pasteRes.promptText);
+  assert.equal(pasteRes.execCount, 0);
+  assert.equal(pasteRes.bridgeInsertCount, 0);
+
+  const execRes = await runScenario('async-exec');
+  assert.equal(execRes.text, execRes.promptText);
+  assert.equal(execRes.execCount, 1);
+  assert.equal(execRes.bridgeInsertCount, 0);
+
+  const cdpRes = await runScenario('cdp-fallback');
+  assert.equal(cdpRes.text, cdpRes.promptText);
+  assert.equal(cdpRes.execCount, 1);
+  assert.equal(cdpRes.bridgeInsertCount, 1);
+
+  const dblRes = await runScenario('double-click-paste');
+  assert.equal(dblRes.text, dblRes.promptText);
+  assert.equal(dblRes.execCount, 0);
+  assert.equal(dblRes.bridgeInsertCount, 0);
+  t.diagnostic('verified async paste, async execCommand, CDP fallback, and double-click dedupe');
 });

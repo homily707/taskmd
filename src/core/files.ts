@@ -184,6 +184,7 @@ function isTaskDirectoryName(name: string): boolean {
 
 export class TaskFiles {
   private readonly localDirectory: string;
+  private readonly pollIntervalMs: number;
   private settings: HomeSettings = { ...defaults };
   private home = '';
   private directory = '';
@@ -194,9 +195,10 @@ export class TaskFiles {
   private polling = false;
   private closed = false;
 
-  constructor(options: { localDirectory: string }) {
+  constructor(options: { localDirectory: string; pollIntervalMs?: number }) {
     if (!options.localDirectory || !isAbsolute(options.localDirectory)) throw new TaskError('invalid_settings', 'Local directory must be absolute.');
     this.localDirectory = resolve(options.localDirectory);
+    this.pollIntervalMs = Math.max(250, Math.round(options.pollIntervalMs ?? 2000));
   }
   async init(): Promise<void> {
     await serialized(async () => {
@@ -218,7 +220,7 @@ export class TaskFiles {
         catch (error) { next = `error:${(error as Error).message}`; }
         if (next !== this.fingerprint) { this.fingerprint = next; this.notify(); }
       }).finally(() => { this.polling = false; });
-    }, 500);
+    }, this.pollIntervalMs);
     this.timer.unref();
   }
   close(): void { this.closed = true; clearInterval(this.timer); this.timer = undefined; this.listeners.clear(); }

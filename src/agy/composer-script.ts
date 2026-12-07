@@ -1,13 +1,33 @@
+function scriptDigest(source: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < source.length; i += 1) {
+    hash ^= source.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 /**
  * Self-contained browser script injected into Antigravity's main page via CDP.
  * Mounts a compact "Task" selector pill next to the composer model selector.
  */
 export function buildComposerInjectionScript(): string {
-  return `(function () {
-  if (window.__taskmdComposerMounted) {
+  const body = `(function () {
+  var SCRIPT_VERSION = '__TASKMD_SCRIPT_VERSION__';
+  if (window.__taskmdComposerVersion === SCRIPT_VERSION && window.__taskmdComposerMounted) {
     if (typeof window.__taskmdRefresh === 'function') window.__taskmdRefresh();
     return;
   }
+  if (typeof window.__taskmdCleanup === 'function') {
+    try { window.__taskmdCleanup(); } catch (_) {}
+  } else if (window.__taskmdComposerMounted) {
+    try {
+      document.querySelectorAll('[data-taskmd-composer-mount="1"], .taskmd-cp-menu').forEach(function (n) {
+        if (n.parentNode) n.parentNode.removeChild(n);
+      });
+    } catch (_) {}
+  }
+  window.__taskmdComposerVersion = SCRIPT_VERSION;
   window.__taskmdComposerMounted = true;
 
   var PENDING_KEY = 'taskmd:pendingTaskId';
@@ -18,6 +38,9 @@ export function buildComposerInjectionScript(): string {
   var cachedState = { tasks: [], bindings: [] };
   var openMenu = null;
   var bindingInFlight = false;
+  var disposed = false;
+  var fillQueue = Promise.resolve();
+  var latestFillSeq = 0;
 
   function visibleEl(el) {
     return Boolean(
@@ -203,6 +226,12 @@ export function buildComposerInjectionScript(): string {
     sel.addRange(range);
   }
 
+  function waitForDomSettle(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms || 50);
+    });
+  }
+
   async function insertTextIntoComposer(el, text, marker) {
     if (!el || !text) return false;
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
@@ -221,7 +250,7 @@ export function buildComposerInjectionScript(): string {
     var didInsert = function () {
       var after = readComposerText(el).trim();
       if (marker && after.indexOf(marker) !== -1) return true;
-      return after.length > before.length;
+      return after !== before && after.length > before.length;
     };
 
     try {
@@ -232,38 +261,58 @@ export function buildComposerInjectionScript(): string {
         var pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
         el.dispatchEvent(pasteEv);
         if (didInsert()) return true;
+        await waitForDomSettle(50);
+        if (disposed || didInsert()) return !disposed;
+        if (pasteEv.defaultPrevented) {
+          await waitForDomSettle(60);
+          if (disposed || didInsert()) return !disposed;
+        }
       }
     } catch (_) {}
+
+    if (disposed || didInsert()) return !disposed;
 
     try {
       placeCaretAtEnd(el);
       if (typeof document.execCommand === 'function') {
         document.execCommand('insertText', false, text);
         if (didInsert()) return true;
+        await waitForDomSettle(50);
+        if (disposed || didInsert()) return !disposed;
       }
     } catch (_) {}
+
+    if (disposed || didInsert()) return !disposed;
 
     try {
       placeCaretAtEnd(el);
       await callBridge('insertText', { text: text });
+      if (didInsert()) return true;
+      await waitForDomSettle(50);
       return didInsert();
     } catch (_) {
       return false;
     }
   }
 
-  async function autoFillPrompt(anchor, taskId) {
-    try {
-      var res = await callBridge('getPrompt', { taskId: taskId });
-      if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
-      if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
-      var input = findComposerInput(anchor);
-      if (!input) return;
-      var current = readComposerText(input);
-      if (res.marker && current.indexOf(res.marker) !== -1) return;
-      var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
-      await insertTextIntoComposer(input, toInsert, res.marker);
-    } catch (_) {}
+  function autoFillPrompt(anchor, taskId) {
+    var mySeq = ++latestFillSeq;
+    fillQueue = fillQueue.then(async function () {
+      try {
+        if (disposed || mySeq !== latestFillSeq) return;
+        var res = await callBridge('getPrompt', { taskId: taskId });
+        if (disposed || mySeq !== latestFillSeq) return;
+        if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
+        if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
+        var input = findComposerInput(anchor);
+        if (!input) return;
+        var current = readComposerText(input);
+        if (res.marker && current.indexOf(res.marker) !== -1) return;
+        var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
+        await insertTextIntoComposer(input, toInsert, res.marker);
+      } catch (_) {}
+    });
+    return fillQueue;
   }
 
   function renderMenu(anchor) {
@@ -455,10 +504,20 @@ export function buildComposerInjectionScript(): string {
     });
   }
 
-  document.addEventListener('click', function () { closeMenu(); });
+  var onDocClick = function () { closeMenu(); };
+  document.addEventListener('click', onDocClick);
 
   var lastPath = location.pathname;
+  var mountTimer = null;
+  function scheduleMountPills(delay) {
+    if (disposed || document.hidden || mountTimer !== null) return;
+    mountTimer = setTimeout(function () {
+      mountTimer = null;
+      if (!disposed && !document.hidden) mountPills();
+    }, delay == null ? 300 : delay);
+  }
   function tickRoute() {
+    if (disposed || document.hidden) return;
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       closeMenu();
@@ -467,14 +526,42 @@ export function buildComposerInjectionScript(): string {
     }
     mountPills();
   }
+  function onVisibilityChange() {
+    if (!disposed && !document.hidden) tickRoute();
+  }
 
-  var observer = new MutationObserver(function () { mountPills(); });
+  var observer = new MutationObserver(function () { scheduleMountPills(300); });
   observer.observe(document.body, { childList: true, subtree: true });
-  setInterval(tickRoute, 500);
+  var timerId = setInterval(tickRoute, 3000);
   window.addEventListener('popstate', tickRoute);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  window.__taskmdCleanup = function () {
+    disposed = true;
+    closeMenu();
+    observer.disconnect();
+    clearInterval(timerId);
+    if (mountTimer !== null) {
+      clearTimeout(mountTimer);
+      mountTimer = null;
+    }
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('popstate', tickRoute);
+    pendingCalls.forEach(function (entry) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('Taskmd script replaced'));
+    });
+    pendingCalls.clear();
+    document.querySelectorAll('[data-taskmd-composer-mount="1"]').forEach(function (n) {
+      if (n.parentNode) n.parentNode.removeChild(n);
+    });
+    window.__taskmdComposerMounted = false;
+  };
 
   mountPills();
   void maybeAutoBindDraft();
   void refreshState();
 })();`;
+  return body.replace('__TASKMD_SCRIPT_VERSION__', scriptDigest(body));
 }

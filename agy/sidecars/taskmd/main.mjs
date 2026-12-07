@@ -2633,6 +2633,7 @@ var TaskFiles = class {
     __name(this, "TaskFiles");
   }
   localDirectory;
+  pollIntervalMs;
   settings = { ...defaults };
   home = "";
   directory = "";
@@ -2645,6 +2646,7 @@ var TaskFiles = class {
   constructor(options) {
     if (!options.localDirectory || !isAbsolute2(options.localDirectory)) throw new TaskError("invalid_settings", "Local directory must be absolute.");
     this.localDirectory = resolve(options.localDirectory);
+    this.pollIntervalMs = Math.max(250, Math.round(options.pollIntervalMs ?? 2e3));
   }
   async init() {
     await serialized(async () => {
@@ -2676,7 +2678,7 @@ var TaskFiles = class {
       }).finally(() => {
         this.polling = false;
       });
-    }, 500);
+    }, this.pollIntervalMs);
     this.timer.unref();
   }
   close() {
@@ -3335,12 +3337,32 @@ function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchive
 __name(outlineRows, "outlineRows");
 
 // src/agy/composer-script.ts
+function scriptDigest(source) {
+  let hash2 = 2166136261;
+  for (let i = 0; i < source.length; i += 1) {
+    hash2 ^= source.charCodeAt(i);
+    hash2 = Math.imul(hash2, 16777619);
+  }
+  return (hash2 >>> 0).toString(36);
+}
+__name(scriptDigest, "scriptDigest");
 function buildComposerInjectionScript() {
-  return `(function () {
-  if (window.__taskmdComposerMounted) {
+  const body = `(function () {
+  var SCRIPT_VERSION = '__TASKMD_SCRIPT_VERSION__';
+  if (window.__taskmdComposerVersion === SCRIPT_VERSION && window.__taskmdComposerMounted) {
     if (typeof window.__taskmdRefresh === 'function') window.__taskmdRefresh();
     return;
   }
+  if (typeof window.__taskmdCleanup === 'function') {
+    try { window.__taskmdCleanup(); } catch (_) {}
+  } else if (window.__taskmdComposerMounted) {
+    try {
+      document.querySelectorAll('[data-taskmd-composer-mount="1"], .taskmd-cp-menu').forEach(function (n) {
+        if (n.parentNode) n.parentNode.removeChild(n);
+      });
+    } catch (_) {}
+  }
+  window.__taskmdComposerVersion = SCRIPT_VERSION;
   window.__taskmdComposerMounted = true;
 
   var PENDING_KEY = 'taskmd:pendingTaskId';
@@ -3351,6 +3373,9 @@ function buildComposerInjectionScript() {
   var cachedState = { tasks: [], bindings: [] };
   var openMenu = null;
   var bindingInFlight = false;
+  var disposed = false;
+  var fillQueue = Promise.resolve();
+  var latestFillSeq = 0;
 
   function visibleEl(el) {
     return Boolean(
@@ -3536,6 +3561,12 @@ function buildComposerInjectionScript() {
     sel.addRange(range);
   }
 
+  function waitForDomSettle(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms || 50);
+    });
+  }
+
   async function insertTextIntoComposer(el, text, marker) {
     if (!el || !text) return false;
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
@@ -3554,7 +3585,7 @@ function buildComposerInjectionScript() {
     var didInsert = function () {
       var after = readComposerText(el).trim();
       if (marker && after.indexOf(marker) !== -1) return true;
-      return after.length > before.length;
+      return after !== before && after.length > before.length;
     };
 
     try {
@@ -3565,38 +3596,58 @@ function buildComposerInjectionScript() {
         var pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
         el.dispatchEvent(pasteEv);
         if (didInsert()) return true;
+        await waitForDomSettle(50);
+        if (disposed || didInsert()) return !disposed;
+        if (pasteEv.defaultPrevented) {
+          await waitForDomSettle(60);
+          if (disposed || didInsert()) return !disposed;
+        }
       }
     } catch (_) {}
+
+    if (disposed || didInsert()) return !disposed;
 
     try {
       placeCaretAtEnd(el);
       if (typeof document.execCommand === 'function') {
         document.execCommand('insertText', false, text);
         if (didInsert()) return true;
+        await waitForDomSettle(50);
+        if (disposed || didInsert()) return !disposed;
       }
     } catch (_) {}
+
+    if (disposed || didInsert()) return !disposed;
 
     try {
       placeCaretAtEnd(el);
       await callBridge('insertText', { text: text });
+      if (didInsert()) return true;
+      await waitForDomSettle(50);
       return didInsert();
     } catch (_) {
       return false;
     }
   }
 
-  async function autoFillPrompt(anchor, taskId) {
-    try {
-      var res = await callBridge('getPrompt', { taskId: taskId });
-      if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
-      if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
-      var input = findComposerInput(anchor);
-      if (!input) return;
-      var current = readComposerText(input);
-      if (res.marker && current.indexOf(res.marker) !== -1) return;
-      var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
-      await insertTextIntoComposer(input, toInsert, res.marker);
-    } catch (_) {}
+  function autoFillPrompt(anchor, taskId) {
+    var mySeq = ++latestFillSeq;
+    fillQueue = fillQueue.then(async function () {
+      try {
+        if (disposed || mySeq !== latestFillSeq) return;
+        var res = await callBridge('getPrompt', { taskId: taskId });
+        if (disposed || mySeq !== latestFillSeq) return;
+        if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
+        if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
+        var input = findComposerInput(anchor);
+        if (!input) return;
+        var current = readComposerText(input);
+        if (res.marker && current.indexOf(res.marker) !== -1) return;
+        var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
+        await insertTextIntoComposer(input, toInsert, res.marker);
+      } catch (_) {}
+    });
+    return fillQueue;
   }
 
   function renderMenu(anchor) {
@@ -3788,10 +3839,20 @@ function buildComposerInjectionScript() {
     });
   }
 
-  document.addEventListener('click', function () { closeMenu(); });
+  var onDocClick = function () { closeMenu(); };
+  document.addEventListener('click', onDocClick);
 
   var lastPath = location.pathname;
+  var mountTimer = null;
+  function scheduleMountPills(delay) {
+    if (disposed || document.hidden || mountTimer !== null) return;
+    mountTimer = setTimeout(function () {
+      mountTimer = null;
+      if (!disposed && !document.hidden) mountPills();
+    }, delay == null ? 300 : delay);
+  }
   function tickRoute() {
+    if (disposed || document.hidden) return;
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       closeMenu();
@@ -3800,16 +3861,44 @@ function buildComposerInjectionScript() {
     }
     mountPills();
   }
+  function onVisibilityChange() {
+    if (!disposed && !document.hidden) tickRoute();
+  }
 
-  var observer = new MutationObserver(function () { mountPills(); });
+  var observer = new MutationObserver(function () { scheduleMountPills(300); });
   observer.observe(document.body, { childList: true, subtree: true });
-  setInterval(tickRoute, 500);
+  var timerId = setInterval(tickRoute, 3000);
   window.addEventListener('popstate', tickRoute);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  window.__taskmdCleanup = function () {
+    disposed = true;
+    closeMenu();
+    observer.disconnect();
+    clearInterval(timerId);
+    if (mountTimer !== null) {
+      clearTimeout(mountTimer);
+      mountTimer = null;
+    }
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('popstate', tickRoute);
+    pendingCalls.forEach(function (entry) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('Taskmd script replaced'));
+    });
+    pendingCalls.clear();
+    document.querySelectorAll('[data-taskmd-composer-mount="1"]').forEach(function (n) {
+      if (n.parentNode) n.parentNode.removeChild(n);
+    });
+    window.__taskmdComposerMounted = false;
+  };
 
   mountPills();
   void maybeAutoBindDraft();
   void refreshState();
 })();`;
+  return body.replace("__TASKMD_SCRIPT_VERSION__", scriptDigest(body));
 }
 __name(buildComposerInjectionScript, "buildComposerInjectionScript");
 
@@ -4011,6 +4100,11 @@ function startCdpComposerBridge(options) {
     connected.set(target.id, client);
     client.onClose(() => connected.delete(target.id));
     client.onEvent((msg) => {
+      if (msg.method === "Page.frameNavigated" && !msg.params?.frame?.parentId) {
+        void client.send("Runtime.evaluate", { expression: script }).catch(() => {
+        });
+        return;
+      }
       if (msg.method !== "Runtime.bindingCalled" || msg.params?.name !== "__taskmdBridge") return;
       const raw = typeof msg.params.payload === "string" ? msg.params.payload : "";
       let parsed;
@@ -4037,8 +4131,10 @@ function startCdpComposerBridge(options) {
       });
     });
     try {
+      await client.send("Page.enable");
       await client.send("Runtime.enable");
       await client.send("Runtime.addBinding", { name: "__taskmdBridge" });
+      await client.send("Page.addScriptToEvaluateOnNewDocument", { source: script });
       await client.send("Runtime.evaluate", { expression: script });
     } catch {
       client.close();
@@ -4059,10 +4155,6 @@ function startCdpComposerBridge(options) {
           await attachTarget(target);
         }
       }
-      for (const client of connected.values()) {
-        void client.send("Runtime.evaluate", { expression: script }).catch(() => {
-        });
-      }
     } catch {
     } finally {
       scanning = false;
@@ -4077,7 +4169,7 @@ function startCdpComposerBridge(options) {
   void scan();
   const timer = setInterval(() => {
     void scan();
-  }, 3e3);
+  }, 15e3);
   return () => {
     stopped = true;
     clearInterval(timer);
@@ -4367,7 +4459,7 @@ async function startTaskmdSidecar() {
   const { SidecarApp } = await loadSidecarSdk();
   const app = new SidecarApp();
   const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join4(homedir2(), ".gemini", "antigravity", "plugin_data", "taskmd");
-  const files = new TaskFiles({ localDirectory: dataDir });
+  const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 1e4 });
   await files.init();
   const ls = createConversationServiceClient();
   const sidecarDir = dirname2(fileURLToPath(import.meta.url));

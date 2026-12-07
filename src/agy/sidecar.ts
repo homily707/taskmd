@@ -241,7 +241,7 @@ export async function startTaskmdSidecar(): Promise<void> {
   const app = new SidecarApp();
   const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR
     || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'taskmd');
-  const files = new TaskFiles({ localDirectory: dataDir });
+  const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 10000 });
   await files.init();
   const ls = createConversationServiceClient();
   const sidecarDir = dirname(fileURLToPath(import.meta.url));

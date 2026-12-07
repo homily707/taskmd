@@ -139,7 +139,7 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
   const ensureRevisionTimer = () => {
     if (revisionTimer || taskListeners.size === 0) return;
     void pollRevision();
-    revisionTimer = setInterval(() => { void pollRevision(); }, 2500);
+    revisionTimer = setInterval(() => { void pollRevision(); }, 10000);
   };
   const maybeStopRevisionTimer = () => {
     if (taskListeners.size === 0 && revisionTimer) {
@@ -151,7 +151,7 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
   const ensureStatusTimer = () => {
     if (statusTimer || statusListeners.size === 0) return;
     void refreshStatuses();
-    statusTimer = setInterval(() => { void refreshStatuses(); }, 5000);
+    statusTimer = setInterval(() => { void refreshStatuses(); }, 15000);
   };
   const maybeStopStatusTimer = () => {
     if (statusListeners.size === 0 && statusTimer) {

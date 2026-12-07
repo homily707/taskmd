@@ -7787,7 +7787,7 @@
       void pollRevision();
       revisionTimer = setInterval(() => {
         void pollRevision();
-      }, 2500);
+      }, 1e4);
     }, "ensureRevisionTimer");
     const maybeStopRevisionTimer = /* @__PURE__ */ __name(() => {
       if (taskListeners.size === 0 && revisionTimer) {
@@ -7800,7 +7800,7 @@
       void refreshStatuses();
       statusTimer = setInterval(() => {
         void refreshStatuses();
-      }, 5e3);
+      }, 15e3);
     }, "ensureStatusTimer");
     const maybeStopStatusTimer = /* @__PURE__ */ __name(() => {
       if (statusListeners.size === 0 && statusTimer) {
