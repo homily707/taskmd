@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, type Dirent } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -87,6 +87,10 @@ function settingsOf(value: unknown): HomeSettings {
   }
   return { homeDirectory: value.homeDirectory ? resolve(value.homeDirectory) : '',
     homeWorkspaceId: value.homeWorkspaceId, tasksDirectory };
+}
+async function exists(path: string): Promise<boolean> {
+  try { await lstat(path); return true; }
+  catch (error) { if (code(error) === 'ENOENT') return false; throw error; }
 }
 async function bytes(path: string, limit: number): Promise<Buffer> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -276,21 +280,29 @@ export class TaskFiles {
     const paths = await this.paths(this.settings);
     if (paths.home !== this.home || paths.directory !== this.directory || paths.inbox !== this.inbox) throw new TaskError('path_changed', 'Home or tasks directory changed during the operation.');
   }
-  /** List direct non-hidden subdirectories under tasksDirectory (excluding inbox). */
-  private async listTaskFolders(): Promise<string[]> {
-    const entries = (await readdir(this.directory)).sort();
-    const folders: string[] = [];
-    for (const name of entries) {
-      if (!isTaskDirectoryName(name)) continue;
-      const full = join(this.directory, name);
-      try {
-        const info = await lstat(full);
-        if (info.isDirectory() && !info.isSymbolicLink()) folders.push(name);
-      } catch {
-        // Ignore entries that disappeared mid-scan.
+  /**
+   * Visit task folders. A task lives directly below the tasks directory, or
+   * inside its parent task's folder; a nested folder is a task only when it
+   * already carries metadata, so ordinary material directories stay material.
+   * The callback decides whether the folder is a task and may be descended into.
+   */
+  private async walkTaskDirs(visit: (dirPath: string, name: string, topLevel: boolean) => Promise<boolean>): Promise<void> {
+    const descend = async (dirPath: string, topLevel: boolean): Promise<void> => {
+      let entries: Dirent[];
+      try { entries = await readdir(dirPath, { withFileTypes: true }); }
+      catch (error) {
+        if (code(error) === 'ENOENT') return; // A folder removed mid-scan is not an error.
+        throw error;
       }
-    }
-    return folders;
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !isTaskDirectoryName(entry.name)) continue;
+        if (topLevel && (entry.name === INBOX_DIRECTORY || entry.name === DELETED_DIRECTORY)) continue;
+        const childPath = join(dirPath, entry.name);
+        if (await visit(childPath, entry.name, topLevel)) await descend(childPath, false);
+      }
+    };
+    await descend(this.directory, true);
   }
   /** Ensure a task folder has a minimal `.task.json` so manually created folders work out of the box. */
   private async ensureMeta(dirPath: string, title: string): Promise<{ meta: TaskMeta; raw: string }> {
@@ -357,18 +369,22 @@ export class TaskFiles {
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = new Map<string, string>();
-    for (const name of await this.listTaskFolders()) {
-      const dirPath = join(this.directory, name);
-      try {
-        const record = await this.readFolderRecord(dirPath, true);
-        const previous = seen.get(record.task.id);
-        if (previous) throw new TaskError('duplicate_id', `Task ID ${record.task.id} is also used by ${previous}.`);
-        seen.set(record.task.id, name);
-        state.tasks.push(record);
-      } catch (error) {
-        state.diagnostics.push({ path: dirPath, message: (error as Error).message });
+    await this.walkTaskDirs(async (dirPath, name, topLevel) => {
+      // Top-level folders without metadata are adopted as tasks; nested folders
+      // are tasks only once their metadata exists.
+      if (!topLevel && !(await exists(join(dirPath, TASK_META_FILE)))) return false;
+      let record: TaskRecord;
+      try { record = await this.readFolderRecord(dirPath, topLevel); }
+      catch (error) { state.diagnostics.push({ path: dirPath, message: (error as Error).message }); return false; }
+      const previous = seen.get(record.task.id);
+      if (previous) {
+        state.diagnostics.push({ path: dirPath, message: `Task ID ${record.task.id} is also used by ${previous}.` });
+        return false;
       }
-    }
+      seen.set(record.task.id, name);
+      state.tasks.push(record);
+      return true;
+    });
     state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
     const tasks = state.tasks.map(record => record.task);
     for (const record of state.tasks) {
@@ -414,21 +430,21 @@ export class TaskFiles {
   private async prepareLocal(): Promise<void> { await mkdir(this.localDirectory, { recursive: true, mode: 0o700 }); }
   /** Folder names are display labels; `.task.json` UUID is the lookup key. */
   private async findPath(id: string): Promise<string> {
-    const names = await this.listTaskFolders();
     const short = id.slice(0, 8);
-    const prioritized = [
-      ...names.filter(name => name.includes(short)),
-      ...names.filter(name => !name.includes(short)),
-    ];
-    for (const name of prioritized) {
-      const dirPath = join(this.directory, name);
+    const matches: { path: string; name: string }[] = [];
+    await this.walkTaskDirs(async (dirPath, name, topLevel) => {
+      if (!topLevel && !(await exists(join(dirPath, TASK_META_FILE)))) return false;
       try {
-        const raw = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
-        if (parseMeta(raw, name).id === id) return dirPath;
+        if (parseMeta(await text(join(dirPath, TASK_META_FILE), MAX_LOCAL), name).id === id) matches.push({ path: dirPath, name });
+        return true;
       } catch {
-        // Skip folders without valid matching metadata.
+        // Skip folders without valid matching metadata, and never descend through them.
+        return false;
       }
-    }
+    });
+    // A folder name containing the short ID is the more likely match.
+    const found = matches.find(item => item.name.includes(short)) ?? matches[0];
+    if (found) return found.path;
     throw new TaskError('not_found', 'Task does not exist.');
   }
   private async readCurrent(id: string, expected?: { version: string }): Promise<TaskRecord> {
@@ -474,7 +490,7 @@ export class TaskFiles {
       validateTask(task);
       this.validateParent(task, state);
       await this.assertDirectory();
-      const dirPath = await this.createFolder(task.title, task.id);
+      const dirPath = await this.createFolder(task.title, task.id, this.baseDirOf(parent, state));
       const meta: TaskMeta = {
         taskmd: 1,
         id: task.id,
@@ -497,10 +513,17 @@ export class TaskFiles {
       return created;
     });
   }
-  private async createFolder(title: string, id: string): Promise<string> {
+  /** A child task folder lives inside its parent task folder; top-level tasks live in the tasks directory. */
+  private baseDirOf(parent: string | null, state: State): string {
+    if (parent === null) return this.directory;
+    const record = state.tasks.find(item => item.task.id === parent);
+    if (!record) throw new TaskError('invalid_parent', `Parent ${parent} does not exist.`);
+    return record.path;
+  }
+  private async createFolder(title: string, id: string, baseDir: string): Promise<string> {
     const candidates = [taskFolderName(title), ...ID_LENGTHS.map(length => taskFolderName(title, id, length))];
     for (const folder of candidates) {
-      const dirPath = join(this.directory, folder);
+      const dirPath = join(baseDir, folder);
       try {
         await mkdir(dirPath, { mode: 0o755 });
         return dirPath;
@@ -517,10 +540,12 @@ export class TaskFiles {
   private async checkVersion(id: string, expectedVersion: string): Promise<TaskRecord> {
     return this.readCurrent(id, { version: expectedVersion });
   }
-  private async renameFolder(currentPath: string, title: string, id: string): Promise<string> {
+  /** Rename a task folder and keep it inside the folder of its current parent. */
+  private async placeFolder(currentPath: string, title: string, id: string, baseDir: string): Promise<string> {
+    if (within(currentPath, baseDir)) throw new TaskError('invalid_parent', 'A task folder cannot move inside itself.');
     const candidates = [taskFolderName(title), ...ID_LENGTHS.map(length => taskFolderName(title, id, length))];
     for (const folder of candidates) {
-      const target = join(this.directory, folder);
+      const target = join(baseDir, folder);
       if (target === currentPath) return currentPath;
       try {
         await lstat(target);
@@ -539,11 +564,13 @@ export class TaskFiles {
       const current = await this.checkVersion(id, expectedVersion);
       const nextTask: Task = { ...current.task, ...changes };
       validateTask(nextTask);
-      this.validateParent(nextTask, await this.scan());
+      const state = await this.scan();
+      this.validateParent(nextTask, state);
 
       let dirPath = current.path;
-      if (changes.title !== undefined && changes.title !== current.task.title) {
-        dirPath = await this.renameFolder(current.path, nextTask.title, nextTask.id);
+      const baseDir = nextTask.parent === current.task.parent ? dirname(current.path) : this.baseDirOf(nextTask.parent, state);
+      if (baseDir !== dirname(current.path) || (changes.title !== undefined && changes.title !== current.task.title)) {
+        dirPath = await this.placeFolder(current.path, nextTask.title, nextTask.id, baseDir);
       }
 
       const meta: TaskMeta = {
@@ -591,12 +618,6 @@ export class TaskFiles {
       }
       const state = await this.scan();
       if (state.diagnostics.length) throw new TaskError('invalid_structure', 'Resolve task diagnostics before deleting; descendants cannot be safely determined.', state.diagnostics);
-      const byId = new Map(state.tasks.map(record => [record.task.id, record]!));
-      const depthOf = (record: TaskRecord): number => {
-        let depth = 0; let parent: string | null = record.task.parent;
-        while (parent !== null) { const ancestor = byId.get(parent); if (!ancestor) break; depth += 1; parent = ancestor.task.parent; }
-        return depth;
-      };
       const doomed = new Set([id]);
       for (let growing = true; growing;) {
         growing = false;
@@ -604,15 +625,23 @@ export class TaskFiles {
           if (record.task.parent !== null && doomed.has(record.task.parent) && !doomed.has(record.task.id)) { doomed.add(record.task.id); growing = true; }
         }
       }
-      const ordered = state.tasks.filter(record => doomed.has(record.task.id) && record.task.id !== id)
-        .sort((a, b) => depthOf(b) - depthOf(a));
+      // A task folder stored inside a doomed folder moves with it, whatever its metadata says.
+      const insideDoomed = (record: TaskRecord) => state.tasks.some(other => other.path !== record.path
+        && doomed.has(other.task.id) && within(other.path, record.path));
+      for (let growing = true; growing;) {
+        growing = false;
+        for (const record of state.tasks) {
+          if (!doomed.has(record.task.id) && insideDoomed(record)) { doomed.add(record.task.id); growing = true; }
+        }
+      }
+      // Only the outermost doomed folders move; nested ones travel inside them.
+      const roots = state.tasks.filter(record => doomed.has(record.task.id) && !insideDoomed(record));
       const data = await this.bindingData();
       const key = this.bindingKey();
       data[key] = (data[key] ?? []).filter(binding => !doomed.has(binding.taskId));
       await this.checkVersion(id, expectedVersion);
       const trash = await this.trashRoot();
-      for (const record of ordered) await this.moveToTrash(record, trash);
-      await this.moveToTrash(current, trash);
+      for (const record of roots) await this.moveToTrash(record, trash);
       await writeJson(join(this.localDirectory, 'bindings.json'), data);
       this.notify();
       return [...doomed];

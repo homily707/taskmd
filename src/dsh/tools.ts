@@ -12,14 +12,14 @@ import type { TaskmdRemote } from './remote.js';
 export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
   return defineTool({
     name: 'taskmd',
-    description: 'Organize Home task folders and their DSH conversation links. Each task is a folder under tasksDirectory (with optional scripts, data, or README.md inside). Use this tool for create, delete, configure, attachment and Session binding operations.',
+    description: 'Organize Home task folders and their DSH conversation links. Each task is a folder under tasksDirectory; a child task folder lives inside its parent task folder (with optional scripts, data, or README.md inside). Use this tool for create, delete, configure, attachment and Session binding operations.',
     parameters: {
       action: { type: 'string', required: true, enum: ['create', 'delete', 'configure', 'bindings', 'bind', 'unbind', 'attachment'] },
       taskId: { type: 'string', description: 'Task ID for delete, bind, unbind or attachment.' },
       title: { type: 'string', description: 'Folder name / title of a new task.' },
       summary: { type: 'string', description: 'Optional one-line digest of a new task.' },
       body: { type: 'string', description: 'Optional README.md body inside the new task folder.' },
-      parent: { type: 'string', description: 'Optional parent ID when creating a task.' },
+      parent: { type: 'string', description: 'Optional parent ID when creating a task; the new folder is created inside the parent task folder.' },
       expectedVersion: { type: 'string', description: 'Optional for delete: the version you last read. If omitted, the tool uses the current task version.' },
       sessionId: { type: 'string', description: 'DSH Session ID to bind or unbind. Does not create or send a message.' },
       homeDirectory: { type: 'string', description: 'Existing absolute Home path for configure.' },

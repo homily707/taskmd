@@ -173,6 +173,87 @@ test('parent structure is enforced without state, cancellation, or archive casca
   assert.equal((await files.state()).diagnostics.length, 0);
 });
 
+test('child task folders live inside their parent folder and travel with the hierarchy', async t => {
+  const { files, home } = await fixture(t);
+  const tasks = join(await realpath(home), 'tasks');
+  const parent = await files.create({ title: 'Parent', body: 'parent body' });
+  const child = await files.create({ title: 'Child', parent: parent.task.id });
+  const grandchild = await files.create({ title: 'Grandchild', parent: child.task.id });
+  assert.equal(parent.path, join(tasks, 'Parent'));
+  assert.equal(child.path, join(tasks, 'Parent', 'Child'));
+  assert.equal(grandchild.path, join(tasks, 'Parent', 'Child', 'Grandchild'));
+  assert.equal((await files.read(grandchild.task.id)).task.body, '');
+
+  // Ordinary material directories inside a task folder stay material.
+  await mkdir(join(parent.path, 'data'));
+  await writeFile(join(parent.path, 'data', 'numbers.csv'), '1,2');
+  await mkdir(join(parent.path, 'scripts'));
+  const state = await files.state();
+  assert.deepEqual(state.tasks.map(record => record.task.title).sort(), ['Child', 'Grandchild', 'Parent']);
+  assert.equal(state.diagnostics.length, 0);
+
+  // Renaming a nested task keeps it inside its parent and carries its own children.
+  const renamed = await files.update(child.task.id, { title: 'Renamed child' }, (await files.read(child.task.id)).version);
+  assert.equal(renamed.path, join(tasks, 'Parent', 'Renamed child'));
+  assert.equal((await files.read(grandchild.task.id)).path, join(tasks, 'Parent', 'Renamed child', 'Grandchild'));
+
+  // Reparenting moves the folder itself; a top-level task lands in the tasks directory.
+  const promoted = await files.update(renamed.task.id, { parent: null }, (await files.read(renamed.task.id)).version);
+  assert.equal(promoted.path, join(tasks, 'Renamed child'));
+  assert.equal((await files.read(grandchild.task.id)).path, join(tasks, 'Renamed child', 'Grandchild'));
+  const demoted = await files.update(promoted.task.id, { parent: parent.task.id }, (await files.read(promoted.task.id)).version);
+  assert.equal(demoted.path, join(tasks, 'Parent', 'Renamed child'));
+  assert.equal((await files.state()).diagnostics.length, 0);
+
+  // Renaming the top-level parent moves the whole subtree with it.
+  const parentNow = await files.read(parent.task.id);
+  const renamedParent = await files.update(parent.task.id, { title: 'Parent renamed' }, parentNow.version);
+  assert.equal(renamedParent.path, join(tasks, 'Parent renamed'));
+  assert.equal((await files.read(grandchild.task.id)).path, join(tasks, 'Parent renamed', 'Renamed child', 'Grandchild'));
+
+  // A task can never be moved into its own subtree.
+  const current = await files.read(renamedParent.task.id);
+  await assert.rejects(files.update(renamedParent.task.id, { parent: grandchild.task.id }, current.version), errorCode('invalid_parent'));
+  assert.equal((await files.read(renamedParent.task.id)).path, renamedParent.path);
+});
+
+test('nested folders become tasks only when they carry metadata', async t => {
+  const { files, home } = await fixture(t);
+  const tasks = join(await realpath(home), 'tasks');
+  const parent = await files.create({ title: 'Host' });
+  const manual = join(parent.path, 'Manual child');
+  await mkdir(manual);
+  assert.equal((await files.state()).tasks.length, 1);
+  assert.equal((await files.state()).diagnostics.length, 0);
+
+  const id = randomUUID();
+  await writeFile(join(manual, TASK_META_FILE), `${JSON.stringify({ taskmd: 1, id, parent: parent.task.id, order: 0, archived: false }, null, 2)}\n`);
+  const adopted = await files.state();
+  assert.deepEqual(adopted.tasks.map(record => record.task.title).sort(), ['Host', 'Manual child']);
+  assert.equal((await files.read(id)).path, manual);
+  assert.equal(adopted.diagnostics.length, 0);
+
+  // Top-level folders keep being adopted without metadata.
+  await mkdir(join(tasks, 'Hand made top'));
+  assert.equal((await files.state()).tasks.length, 3);
+  assert.equal(await readFile(join(tasks, 'Hand made top', TASK_META_FILE), 'utf8').then(raw => JSON.parse(raw).taskmd), 1);
+});
+
+test('a flat child from the older layout still moves into the trash on its own', async t => {
+  const { files, home } = await fixture(t);
+  const tasks = join(await realpath(home), 'tasks');
+  const parent = await files.create({ title: 'Legacy parent' });
+  const child = await files.create({ title: 'Legacy child', parent: parent.task.id });
+  // Earlier versions kept every task folder directly under tasks/, whatever its parent.
+  const flat = join(tasks, 'Legacy child');
+  await rename(child.path, flat);
+  assert.equal((await files.read(child.task.id)).path, flat);
+  const deleted = await files.remove(parent.task.id, parent.version);
+  assert.deepEqual(deleted.sort(), [parent.task.id, child.task.id].sort());
+  const trash = join(tasks, 'deleted');
+  assert.deepEqual((await readdir(trash)).sort(), ['Legacy child', 'Legacy parent']);
+});
+
 test('numeric order sorts with a stable title tie break and invalid changes are rejected', async t => {
   const { files } = await fixture(t);
   const a = await files.create({ title: 'A' }); const b = await files.create({ title: 'B' });
@@ -317,23 +398,26 @@ test('deletion moves the folder and its subtree into the tasks deleted directory
   const { files, home } = await fixture(t);
   const parent = await files.create({ title: 'Doomed', body: 'body text' });
   const child = await files.create({ title: 'Doomed child', parent: parent.task.id });
+  assert.equal(child.path, join(parent.path, 'Doomed child'));
   await writeFile(join(parent.path, 'notes.txt'), 'keep me');
   const deleted = await files.remove(parent.task.id, parent.version);
   assert.deepEqual(deleted.sort(), [parent.task.id, child.task.id].sort());
   await assert.rejects(lstat(parent.path), { code: 'ENOENT' });
   await assert.rejects(lstat(child.path), { code: 'ENOENT' });
   const trash = join(await realpath(home), 'tasks', 'deleted');
-  assert.deepEqual((await readdir(trash)).sort(), ['Doomed', 'Doomed child']);
+  // The child folder rides along inside its parent instead of being moved separately.
+  assert.deepEqual((await readdir(trash)).sort(), ['Doomed']);
   // The trash directory itself is never listed as a task.
   assert.equal((await files.state()).tasks.length, 0);
   assert.equal((await files.state()).diagnostics.length, 0);
   assert.equal(await readFile(join(trash, 'Doomed', 'notes.txt'), 'utf8'), 'keep me');
   assert.equal(await readFile(join(trash, 'Doomed', TASK_README_FILE), 'utf8'), 'body text');
+  assert.equal(await readFile(join(trash, 'Doomed', 'Doomed child', TASK_META_FILE), 'utf8').then(raw => JSON.parse(raw).id), child.task.id);
   // A previously deleted name is not overwritten: the new folder gets its short ID appended.
   const later = await files.create({ title: 'Doomed' });
   await files.remove(later.task.id, later.version);
   const entries = await readdir(trash);
-  assert.equal(entries.length, 3);
+  assert.equal(entries.length, 2);
   assert.ok(entries.includes(`Doomed--${later.task.id.slice(0, 8)}`));
 });
 

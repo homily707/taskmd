@@ -93,10 +93,19 @@ test('registerTaskmdSidecar creates tasks, binds sessions, and reports statuses'
   const reg = registerTaskmdSidecar(fake.app, { files, ls, projectId: 'proj-1' });
   try {
     await fake.invokeApi('/api/configure', { homeDirectory: homeDir, tasksDirectory: 'tasks' });
-    const createdTask = await fake.invokeApi<{ task: { id: string } }>('/api/tasks/create', {
+    const createdTask = await fake.invokeApi<{ task: { id: string }; path: string }>('/api/tasks/create', {
       title: 'Migrate taskmd',
       sessionId: 'conv-existing',
     });
+
+    // The sidecar inherits the nested layout: a child task folder lives inside its parent.
+    const childTask = await fake.invokeApi<{ task: { id: string }; path: string }>('/api/tasks/create', {
+      title: 'Sidecar child',
+      parent: createdTask.task.id,
+    });
+    assert.equal(childTask.path, join(createdTask.path, 'Sidecar child'));
+    const nested = await fake.invokeApi<{ tasks: Array<{ task: { id: string; parent: string | null } }> }>('/api/state', {}, 'GET');
+    assert.equal(nested.tasks.find(item => item.task.id === childTask.task.id)?.task.parent, createdTask.task.id);
 
     const initialBindings = await fake.invokeApi<{ bindings: Array<{ taskId: string; sessionId: string }> }>('/api/bindings', {
       taskId: createdTask.task.id,
