@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Co
 import { createPortal } from 'react-dom';
 import { TaskmdApp, TaskmdDetailPanel, TaskmdSidebar } from '../ui/taskmd-app.js';
 import { TaskmdLeftSidebar } from '../ui/left-sidebar.js';
-import { NativeSessionTaskOption, type NativeTaskOptionProps } from '../ui/native-session-task.js';
+import { ComposerTaskPill, type ComposerTaskProps } from '../ui/composer-task-pill.js';
 import type { TaskRecord } from '../types.js';
 import { asError, createDshAdapters, watchChanges } from '../adapters/dsh.js';
 import { TYPERT_REMOTE } from './remote.js';
@@ -466,15 +466,17 @@ async function setup(ctx: ClientContext): Promise<void> {
     ));
   }, 'taskmd: right sidebar task hand-off'));
 
-  // DSH's native New Session hero is a blank Session, not a modal. Use the
-  // official, Session-scoped options slot so its normal workspace/preset/model
-  // controls and composer remain owned by DSH. Missing slots degrade quietly.
-  function NativeHeroTask(props: Omit<NativeTaskOptionProps, 'port' | 'sessions'>) {
-    return <NativeSessionTaskOption {...props} port={port} sessions={sessions} />;
+  // The composer stays mounted for the whole conversation, so the task picker
+  // lives in its tool row (right of the permission control) rather than on the
+  // New Session hero: binding, rebinding and unbinding remain reachable after
+  // the first message. The slot contract requires fixed overlays to portal to
+  // the document body, which the picker's popover does.
+  function ComposerTask(props: Omit<ComposerTaskProps, 'port' | 'sessions'>) {
+    return <ComposerTaskPill {...props} port={port} sessions={sessions} />;
   }
-  ctx.effect(() => ctx.slots.inject('conversation.hero.options', () =>
-    ctx.slots.register({ name: 'conversation.hero.options', id: 'taskmd.native-session-task', order: 60 }, NativeHeroTask)
-  ), 'taskmd: native New Session task picker');
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register({ name: 'conversation.input.left', id: 'taskmd.composer-task', order: 60 }, ComposerTask)
+  ), 'taskmd: composer task picker');
 
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, Root)), 'taskmd: main panel');
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL, order: 20, label: 'Tasks' }, TasksIcon)), 'taskmd: sidebar entry');
