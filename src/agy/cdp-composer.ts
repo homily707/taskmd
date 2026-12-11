@@ -6,6 +6,7 @@ import { initialPrompt } from '../core/prompt.js';
 import { outlineRows } from '../ui/outline-model.js';
 import { buildComposerInjectionScript } from './composer-script.js';
 import type { ConversationServiceClient } from './ls.js';
+import { DEFAULT_AGY_PREFS, type AgyPrefs } from './prefs.js';
 
 interface CdpTarget {
   id: string;
@@ -134,7 +135,11 @@ export async function handleBridgeRequest(
   onMutated?: () => void,
   insertText?: (text: string) => Promise<void>,
   ls?: ConversationServiceClient,
+  getPrefs?: () => AgyPrefs,
 ): Promise<unknown> {
+  if (action === 'getPrefs') {
+    return getPrefs ? getPrefs() : { ...DEFAULT_AGY_PREFS };
+  }
   if (action === 'getState') {
     const [state, bindings] = await Promise.all([files.state(), files.bindings()]);
     const byId = new Map(state.tasks.map(item => [item.task.id, item]));
@@ -221,8 +226,10 @@ export function startCdpComposerBridge(options: {
   ls?: ConversationServiceClient;
   onMutated?: () => void;
   portFile?: string;
+  getPrefs?: () => AgyPrefs;
+  registerPrefsNotifier?: (notify: (prefs: AgyPrefs) => void) => void;
 }): () => void {
-  const { files, ls, onMutated, portFile } = options;
+  const { files, ls, onMutated, portFile, getPrefs, registerPrefsNotifier } = options;
   const connected = new Map<string, CdpClient>();
   let stopped = false;
   let scanning = false;
@@ -264,6 +271,7 @@ export function startCdpComposerBridge(options: {
         onMutated,
         async text => { await client.send('Input.insertText', { text }); },
         ls,
+        getPrefs,
       )
         .then(result => client.send('Runtime.evaluate', {
           expression: `window.__taskmdResolve?.(${parsed.id}, true, ${JSON.stringify(result)})`,
@@ -310,6 +318,13 @@ export function startCdpComposerBridge(options: {
   const unsubscribe = files.subscribe(() => {
     for (const client of connected.values()) {
       void client.send('Runtime.evaluate', { expression: 'window.__taskmdNotify?.()' }).catch(() => {});
+    }
+  });
+
+  registerPrefsNotifier?.(prefs => {
+    const expr = `window.__taskmdSetPrefs?.(${JSON.stringify(prefs)})`;
+    for (const client of connected.values()) {
+      void client.send('Runtime.evaluate', { expression: expr }).catch(() => {});
     }
   });
 

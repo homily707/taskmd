@@ -2285,9 +2285,9 @@ var require_react = __commonJS({
 });
 
 // src/agy/sidecar.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2, realpathSync } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync3, realpathSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { dirname as dirname2, join as join4 } from "node:path";
+import { dirname as dirname3, join as join5 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // src/core/files.ts
@@ -3311,9 +3311,9 @@ var TaskFiles = class {
 };
 
 // src/agy/cdp-composer.ts
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // src/core/prompt.ts
 function initialPrompt(record) {
@@ -3401,9 +3401,13 @@ function buildComposerInjectionScript() {
   var PENDING_KEY = 'taskmd:pendingTaskId';
   var PENDING_ARMED_KEY = 'taskmd:pendingArmedAt';
   var TRIGGER_SELECTOR = '[data-testid="model-selector-trigger"], button[aria-label^="Select model"]';
+  var TASKMD_TAB_ID = 'sidecar__taskmd/taskmd__/';
   var seq = 0;
   var pendingCalls = new Map();
   var cachedState = { tasks: [], bindings: [] };
+  var cachedPrefs = { autoOpenSidePanel: false };
+  var autoOpenedCids = new Set();
+  var sidePanelTimer = null;
   var openMenu = null;
   var bindingInFlight = false;
   var disposed = false;
@@ -3513,6 +3517,63 @@ function buildComposerInjectionScript() {
     }
   }
 
+  function isTaskmdTabActive() {
+    try {
+      return new URLSearchParams(location.search).get('tab') === TASKMD_TAB_ID;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function clickTaskmdTabIfPresent() {
+    var tabBtn = document.querySelector('button[data-tab-id="' + TASKMD_TAB_ID + '"]');
+    if (!tabBtn) return false;
+    tabBtn.click();
+    return true;
+  }
+
+  function stopSidePanelTimer() {
+    if (sidePanelTimer !== null) {
+      clearInterval(sidePanelTimer);
+      sidePanelTimer = null;
+    }
+  }
+
+  function maybeAutoOpenSidePanel() {
+    if (disposed || document.hidden || !cachedPrefs.autoOpenSidePanel) return;
+    var cid = currentConversationId();
+    if (!cid || autoOpenedCids.has(cid)) return;
+    var toggleBtn = document.querySelector('button[data-testid="toggle-aux-sidebar"]');
+    if (!toggleBtn) return;
+    autoOpenedCids.add(cid);
+    if (toggleBtn.getAttribute('aria-expanded') === 'false') {
+      toggleBtn.click();
+    }
+    if (isTaskmdTabActive() || clickTaskmdTabIfPresent()) return;
+    stopSidePanelTimer();
+    var attempts = 0;
+    sidePanelTimer = setInterval(function () {
+      attempts += 1;
+      if (disposed || document.hidden || currentConversationId() !== cid || !cachedPrefs.autoOpenSidePanel) {
+        stopSidePanelTimer();
+        return;
+      }
+      if (isTaskmdTabActive() || clickTaskmdTabIfPresent() || attempts >= 20) {
+        stopSidePanelTimer();
+      }
+    }, 80);
+  }
+
+  async function refreshPrefs() {
+    try {
+      var next = await callBridge('getPrefs', {});
+      if (next && typeof next === 'object') {
+        cachedPrefs = { autoOpenSidePanel: Boolean(next.autoOpenSidePanel) };
+        maybeAutoOpenSidePanel();
+      }
+    } catch (_) {}
+  }
+
   async function refreshState() {
     try {
       var next = await callBridge('getState', {});
@@ -3525,9 +3586,17 @@ function buildComposerInjectionScript() {
 
   window.__taskmdRefresh = function () {
     void refreshState();
+    void refreshPrefs();
   };
   window.__taskmdNotify = function () {
     void refreshState();
+  };
+  window.__taskmdSetPrefs = function (prefs) {
+    if (prefs && typeof prefs === 'object') {
+      cachedPrefs = { autoOpenSidePanel: Boolean(prefs.autoOpenSidePanel) };
+      if (!cachedPrefs.autoOpenSidePanel) stopSidePanelTimer();
+      else maybeAutoOpenSidePanel();
+    }
   };
 
   function ensureStyles() {
@@ -3881,7 +3950,10 @@ function buildComposerInjectionScript() {
     if (disposed || document.hidden || mountTimer !== null) return;
     mountTimer = setTimeout(function () {
       mountTimer = null;
-      if (!disposed && !document.hidden) mountPills();
+      if (!disposed && !document.hidden) {
+        mountPills();
+        maybeAutoOpenSidePanel();
+      }
     }, delay == null ? 300 : delay);
   }
   function tickRoute() {
@@ -3893,6 +3965,7 @@ function buildComposerInjectionScript() {
       updateAllPills();
     }
     mountPills();
+    maybeAutoOpenSidePanel();
   }
   function onVisibilityChange() {
     if (!disposed && !document.hidden) tickRoute();
@@ -3909,6 +3982,7 @@ function buildComposerInjectionScript() {
     closeMenu();
     observer.disconnect();
     clearInterval(timerId);
+    stopSidePanelTimer();
     if (mountTimer !== null) {
       clearTimeout(mountTimer);
       mountTimer = null;
@@ -3930,22 +4004,65 @@ function buildComposerInjectionScript() {
   mountPills();
   void maybeAutoBindDraft();
   void refreshState();
+  void refreshPrefs();
 })();`;
   return body.replace("__TASKMD_SCRIPT_VERSION__", scriptDigest(body));
 }
 __name(buildComposerInjectionScript, "buildComposerInjectionScript");
 
+// src/agy/prefs.ts
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname as dirname2, join as join3 } from "node:path";
+var DEFAULT_AGY_PREFS = {
+  autoOpenSidePanel: false
+};
+function normalizeAgyPrefs(raw, fallback = DEFAULT_AGY_PREFS) {
+  if (!raw || typeof raw !== "object") return { ...fallback };
+  const record = raw;
+  return {
+    autoOpenSidePanel: typeof record.autoOpenSidePanel === "boolean" ? record.autoOpenSidePanel : fallback.autoOpenSidePanel
+  };
+}
+__name(normalizeAgyPrefs, "normalizeAgyPrefs");
+function createAgyPrefsStore(dataDir) {
+  const filePath = dataDir ? join3(dataDir, "agy-prefs.json") : void 0;
+  let current = { ...DEFAULT_AGY_PREFS };
+  if (filePath && existsSync(filePath)) {
+    try {
+      const text2 = readFileSync(filePath, "utf8");
+      current = normalizeAgyPrefs(JSON.parse(text2));
+    } catch {
+      current = { ...DEFAULT_AGY_PREFS };
+    }
+  }
+  return {
+    get() {
+      return { ...current };
+    },
+    async update(patch) {
+      current = normalizeAgyPrefs(patch, current);
+      if (filePath) {
+        mkdirSync(dirname2(filePath), { recursive: true });
+        writeFileSync(filePath, `${JSON.stringify(current, null, 2)}
+`, "utf8");
+      }
+      return { ...current };
+    }
+  };
+}
+__name(createAgyPrefsStore, "createAgyPrefsStore");
+
 // src/agy/cdp-composer.ts
 function resolveDevToolsPortFile(env = process.env) {
   if (env.ANTIGRAVITY_CDP_PORT_FILE) return env.ANTIGRAVITY_CDP_PORT_FILE;
-  const userDataDir = env.ANTIGRAVITY_USER_DATA_DIR || (process.platform === "darwin" ? join3(homedir(), "Library", "Application Support", "Antigravity") : process.platform === "win32" ? join3(env.APPDATA || join3(homedir(), "AppData", "Roaming"), "Antigravity") : join3(env.XDG_CONFIG_HOME || join3(homedir(), ".config"), "Antigravity"));
-  return join3(userDataDir, "DevToolsActivePort");
+  const userDataDir = env.ANTIGRAVITY_USER_DATA_DIR || (process.platform === "darwin" ? join4(homedir(), "Library", "Application Support", "Antigravity") : process.platform === "win32" ? join4(env.APPDATA || join4(homedir(), "AppData", "Roaming"), "Antigravity") : join4(env.XDG_CONFIG_HOME || join4(homedir(), ".config"), "Antigravity"));
+  return join4(userDataDir, "DevToolsActivePort");
 }
 __name(resolveDevToolsPortFile, "resolveDevToolsPortFile");
 function readDevToolsPort(portFile = resolveDevToolsPortFile()) {
   try {
-    if (!existsSync(portFile)) return void 0;
-    const firstLine = readFileSync(portFile, "utf8").split(/\r?\n/)[0]?.trim();
+    if (!existsSync2(portFile)) return void 0;
+    const firstLine = readFileSync2(portFile, "utf8").split(/\r?\n/)[0]?.trim();
     const port = Number(firstLine);
     return Number.isInteger(port) && port > 0 && port <= 65535 ? port : void 0;
   } catch {
@@ -4030,7 +4147,10 @@ function connectCdp(wsUrl) {
   });
 }
 __name(connectCdp, "connectCdp");
-async function handleBridgeRequest(files, action, payload, onMutated, insertText, ls) {
+async function handleBridgeRequest(files, action, payload, onMutated, insertText, ls, getPrefs) {
+  if (action === "getPrefs") {
+    return getPrefs ? getPrefs() : { ...DEFAULT_AGY_PREFS };
+  }
   if (action === "getState") {
     const [state, bindings] = await Promise.all([files.state(), files.bindings()]);
     const byId = new Map(state.tasks.map((item) => [item.task.id, item]));
@@ -4113,7 +4233,7 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
 }
 __name(handleBridgeRequest, "handleBridgeRequest");
 function startCdpComposerBridge(options) {
-  const { files, ls, onMutated, portFile } = options;
+  const { files, ls, onMutated, portFile, getPrefs, registerPrefsNotifier } = options;
   const connected = /* @__PURE__ */ new Map();
   let stopped = false;
   let scanning = false;
@@ -4155,7 +4275,8 @@ function startCdpComposerBridge(options) {
         async (text2) => {
           await client.send("Input.insertText", { text: text2 });
         },
-        ls
+        ls,
+        getPrefs
       ).then((result) => client.send("Runtime.evaluate", {
         expression: `window.__taskmdResolve?.(${parsed.id}, true, ${JSON.stringify(result)})`
       })).catch((error) => client.send("Runtime.evaluate", {
@@ -4196,6 +4317,13 @@ function startCdpComposerBridge(options) {
   const unsubscribe = files.subscribe(() => {
     for (const client of connected.values()) {
       void client.send("Runtime.evaluate", { expression: "window.__taskmdNotify?.()" }).catch(() => {
+      });
+    }
+  });
+  registerPrefsNotifier?.((prefs) => {
+    const expr = `window.__taskmdSetPrefs?.(${JSON.stringify(prefs)})`;
+    for (const client of connected.values()) {
+      void client.send("Runtime.evaluate", { expression: expr }).catch(() => {
       });
     }
   });
@@ -4356,6 +4484,7 @@ function renderIndexHtml() {
 __name(renderIndexHtml, "renderIndexHtml");
 function registerTaskmdSidecar(app, options) {
   const { files, ls } = options;
+  const prefs = options.prefs ?? createAgyPrefsStore();
   let revision = 1;
   const bumpRevision = /* @__PURE__ */ __name(() => {
     revision += 1;
@@ -4379,6 +4508,12 @@ function registerTaskmdSidecar(app, options) {
   });
   app.api("/api/revision", async () => ({ revision: String(revision) }), "GET");
   app.api("/api/state", wrap(async () => files.state()), "GET");
+  app.api("/api/agy/prefs", async () => prefs.get(), "GET");
+  app.api("/api/agy/prefs", wrap(async (data) => {
+    const next = await prefs.update(data);
+    options.onPrefsChanged?.(next);
+    return next;
+  }));
   app.api("/api/configure", wrap(async (data) => {
     const settings = {
       homeDirectory: typeof data.homeDirectory === "string" ? data.homeDirectory : "",
@@ -4476,11 +4611,11 @@ function registerTaskmdSidecar(app, options) {
 __name(registerTaskmdSidecar, "registerTaskmdSidecar");
 async function loadSidecarSdk() {
   const candidates = [
-    process.env.ANTIGRAVITY_APP_DATA_DIR && join4(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
-    join4(homedir2(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
+    process.env.ANTIGRAVITY_APP_DATA_DIR && join5(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
+    join5(homedir2(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
   ].filter((item) => Boolean(item));
   for (const candidate of candidates) {
-    if (existsSync2(candidate)) {
+    if (existsSync3(candidate)) {
       return import(pathToFileURL(candidate).href);
     }
   }
@@ -4491,22 +4626,30 @@ __name(loadSidecarSdk, "loadSidecarSdk");
 async function startTaskmdSidecar() {
   const { SidecarApp } = await loadSidecarSdk();
   const app = new SidecarApp();
-  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join4(homedir2(), ".gemini", "antigravity", "plugin_data", "taskmd");
+  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join5(homedir2(), ".gemini", "antigravity", "plugin_data", "taskmd");
   const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 1e4 });
   await files.init();
+  const prefs = createAgyPrefsStore(dataDir);
+  let notifyPrefs;
   const ls = createConversationServiceClient();
-  const sidecarDir = dirname2(fileURLToPath(import.meta.url));
+  const sidecarDir = dirname3(fileURLToPath(import.meta.url));
   const registration = registerTaskmdSidecar(app, {
     files,
     ls,
     projectId: process.env.ANTIGRAVITY_PROJECT_ID || void 0,
-    readAsset: /* @__PURE__ */ __name((rel) => readFileSync2(join4(sidecarDir, rel)), "readAsset")
+    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join5(sidecarDir, rel)), "readAsset"),
+    prefs,
+    onPrefsChanged: /* @__PURE__ */ __name((next) => notifyPrefs?.(next), "onPrefsChanged")
   });
   await app.run();
   const stopCdp = startCdpComposerBridge({
     files,
     ls,
-    onMutated: /* @__PURE__ */ __name(() => registration.bumpRevision(), "onMutated")
+    onMutated: /* @__PURE__ */ __name(() => registration.bumpRevision(), "onMutated"),
+    getPrefs: /* @__PURE__ */ __name(() => prefs.get(), "getPrefs"),
+    registerPrefsNotifier: /* @__PURE__ */ __name((notifier) => {
+      notifyPrefs = notifier;
+    }, "registerPrefsNotifier")
   });
   const shutdown = /* @__PURE__ */ __name(async () => {
     stopCdp();

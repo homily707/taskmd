@@ -11,6 +11,7 @@ import { handleBridgeRequest, isMainAntigravityPage } from '../src/agy/cdp-compo
 import { buildComposerInjectionScript } from '../src/agy/composer-script.js';
 import { createConversationServiceClient, mapConversationToStatus, type ConversationServiceClient } from '../src/agy/ls.js';
 import { AgyOutlinePane, pickPreferredSessionId } from '../src/agy/outline-pane.js';
+import { createAgyPrefsStore } from '../src/agy/prefs.js';
 import { registerTaskmdSidecar, type SidecarAppLike } from '../src/agy/sidecar.js';
 import { TaskFiles } from '../src/core/files.js';
 import { TaskError, type State, type Task, type TaskChanges, type TaskRecord } from '../src/types.js';
@@ -708,4 +709,42 @@ test('composer injection script inserts prompt once even when editor commits asy
   assert.equal(dblRes.execCount, 0);
   assert.equal(dblRes.bridgeInsertCount, 0);
   t.diagnostic('verified async paste, async execCommand, CDP fallback, and double-click dedupe');
+});
+
+test('agy prefs store persists autoOpenSidePanel and exposes API + bridge actions', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'taskmd-agy-prefs-'));
+  try {
+    const prefs = createAgyPrefsStore(dir);
+    assert.deepEqual(prefs.get(), { autoOpenSidePanel: false });
+
+    const files = new TaskFiles({ localDirectory: dir });
+    await files.init();
+    const fake = createFakeSidecarApp();
+    let notified: boolean | undefined;
+    const reg = registerTaskmdSidecar(fake.app, {
+      files,
+      ls: {
+        async listConversations() { return []; },
+        async getConversation() { return undefined; },
+      },
+      prefs,
+      onPrefsChanged: next => { notified = next.autoOpenSidePanel; },
+    });
+
+    assert.deepEqual(await fake.invokeApi('/api/agy/prefs', undefined, 'GET'), { autoOpenSidePanel: false });
+    assert.deepEqual(await fake.invokeApi('/api/agy/prefs', { autoOpenSidePanel: true }), { autoOpenSidePanel: true });
+    assert.equal(notified, true);
+
+    const reloaded = createAgyPrefsStore(dir);
+    assert.deepEqual(reloaded.get(), { autoOpenSidePanel: true });
+    assert.deepEqual(
+      await handleBridgeRequest(files, 'getPrefs', {}, undefined, undefined, undefined, () => reloaded.get()),
+      { autoOpenSidePanel: true },
+    );
+
+    reg.dispose();
+    files.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

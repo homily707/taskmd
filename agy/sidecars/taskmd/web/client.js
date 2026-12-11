@@ -7900,6 +7900,8 @@
       port,
       sessions,
       sessionId: sidecar?.conversationId?.trim() || void 0,
+      getPrefs: /* @__PURE__ */ __name(() => requestJson(fetcher, "/api/agy/prefs", { method: "GET" }), "getPrefs"),
+      updatePrefs: /* @__PURE__ */ __name((patch) => requestJson(fetcher, "/api/agy/prefs", { body: patch }), "updatePrefs"),
       dispose() {
         if (revisionTimer) clearInterval(revisionTimer);
         if (statusTimer) clearInterval(statusTimer);
@@ -9701,12 +9703,40 @@
     })[0]?.sessionId;
   }
   __name(pickPreferredSessionId, "pickPreferredSessionId");
-  function AgyOutlinePane({ port, sessions, sessionId }) {
+  function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePrefs }) {
     const { state, error, refresh } = useTasks(port);
     const agent = useAgentView(sessions, port);
     const [selected, setSelected] = (0, import_react9.useState)();
     const [detailTaskId, setDetailTaskId] = (0, import_react9.useState)();
     const [hint, setHint] = (0, import_react9.useState)("");
+    const [autoOpenSidePanel, setAutoOpenSidePanel] = (0, import_react9.useState)(false);
+    const [prefsLoaded, setPrefsLoaded] = (0, import_react9.useState)(false);
+    const [prefsSaving, setPrefsSaving] = (0, import_react9.useState)(false);
+    (0, import_react9.useEffect)(() => {
+      if (!getPrefs) return;
+      let cancelled = false;
+      void getPrefs().then((prefs) => {
+        if (cancelled) return;
+        setAutoOpenSidePanel(Boolean(prefs.autoOpenSidePanel));
+        setPrefsLoaded(true);
+      }).catch(() => {
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [getPrefs]);
+    const handleToggleAutoOpen = /* @__PURE__ */ __name((checked) => {
+      if (!updatePrefs) return;
+      setAutoOpenSidePanel(checked);
+      setPrefsSaving(true);
+      void updatePrefs({ autoOpenSidePanel: checked }).then((saved) => {
+        setAutoOpenSidePanel(Boolean(saved.autoOpenSidePanel));
+        setHint(saved.autoOpenSidePanel ? "\u5DF2\u5F00\u542F\uFF1A\u8FDB\u5165\u5BF9\u8BDD\u81EA\u52A8\u6253\u5F00 Taskmd \u4FA7\u8FB9\u680F\u3002" : "\u5DF2\u5173\u95ED\u81EA\u52A8\u6253\u5F00\u4FA7\u8FB9\u680F\u3002");
+      }).catch((cause) => {
+        setAutoOpenSidePanel(!checked);
+        setHint(failure(cause));
+      }).finally(() => setPrefsSaving(false));
+    }, "handleToggleAutoOpen");
     const activeTaskId = (0, import_react9.useMemo)(() => {
       if (!sessionId) return void 0;
       for (const [taskId, list] of agent.bindingsByTask) {
@@ -9847,6 +9877,18 @@
             },
             `${state.settings.homeDirectory}:${state.settings.tasksDirectory}`
           ),
+          prefsLoaded && updatePrefs && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-agy-prefs", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { title: "\u9700\u5728\u53F3\u4FA7\u680F\u56FA\u5B9A\uFF08Pin\uFF09Taskmd Tab\uFF0C\u6216\u5F53\u524D\u5BF9\u8BDD\u5DF2\u5B58\u5728 Taskmd Tab", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              "input",
+              {
+                type: "checkbox",
+                checked: autoOpenSidePanel,
+                disabled: prefsSaving,
+                onChange: (event) => handleToggleAutoOpen(event.target.checked)
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: "\u8FDB\u5165\u5BF9\u8BDD\u65F6\u81EA\u52A8\u6253\u5F00\u4FA7\u8FB9\u680F\u5E76\u5207\u5230 Taskmd" })
+          ] }) }),
           !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { children: [
             /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("summary", { children: [
               "\u6587\u4EF6\u63D0\u793A \xB7 ",
@@ -9903,6 +9945,19 @@ body .taskmd-session-popover {
   padding: 2px 8px !important;
   font-size: 11px !important;
 }
+.taskmd-agy-prefs {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tm-border);
+  font-size: 12px;
+  color: var(--tm-muted);
+}
+.taskmd-agy-prefs label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
 `;
   function mount() {
     const rootElement = document.getElementById("root");
@@ -9918,7 +9973,9 @@ body .taskmd-session-popover {
           {
             port: adapters.port,
             sessions: adapters.sessions,
-            sessionId: adapters.sessionId
+            sessionId: adapters.sessionId,
+            getPrefs: adapters.getPrefs,
+            updatePrefs: adapters.updatePrefs
           }
         )
       ] })

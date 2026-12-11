@@ -5,11 +5,14 @@ import { TaskDetail } from '../ui/taskmd-app.js';
 import { HomeConfiguration } from '../ui/settings.js';
 import { failure, useAgentView, useTasks } from '../ui/shared.js';
 import { styles } from '../ui/styles.js';
+import type { AgyPrefs } from './prefs.js';
 
 export interface AgyOutlinePaneProps {
   port: TaskPort;
   sessions: SessionCapability;
   sessionId?: string;
+  getPrefs?: () => Promise<AgyPrefs>;
+  updatePrefs?: (patch: Partial<AgyPrefs>) => Promise<AgyPrefs>;
 }
 
 export function pickPreferredSessionId(
@@ -28,12 +31,44 @@ export function pickPreferredSessionId(
   })[0]?.sessionId;
 }
 
-export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProps) {
+export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePrefs }: AgyOutlinePaneProps) {
   const { state, error, refresh } = useTasks(port);
   const agent = useAgentView(sessions, port);
   const [selected, setSelected] = useState<string>();
   const [detailTaskId, setDetailTaskId] = useState<string>();
   const [hint, setHint] = useState('');
+  const [autoOpenSidePanel, setAutoOpenSidePanel] = useState(false);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
+
+  useEffect(() => {
+    if (!getPrefs) return;
+    let cancelled = false;
+    void getPrefs()
+      .then(prefs => {
+        if (cancelled) return;
+        setAutoOpenSidePanel(Boolean(prefs.autoOpenSidePanel));
+        setPrefsLoaded(true);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [getPrefs]);
+
+  const handleToggleAutoOpen = (checked: boolean) => {
+    if (!updatePrefs) return;
+    setAutoOpenSidePanel(checked);
+    setPrefsSaving(true);
+    void updatePrefs({ autoOpenSidePanel: checked })
+      .then(saved => {
+        setAutoOpenSidePanel(Boolean(saved.autoOpenSidePanel));
+        setHint(saved.autoOpenSidePanel ? '已开启：进入对话自动打开 Taskmd 侧边栏。' : '已关闭自动打开侧边栏。');
+      })
+      .catch(cause => {
+        setAutoOpenSidePanel(!checked);
+        setHint(failure(cause));
+      })
+      .finally(() => setPrefsSaving(false));
+  };
 
   const activeTaskId = useMemo(() => {
     if (!sessionId) return undefined;
@@ -182,6 +217,19 @@ export function AgyOutlinePane({ port, sessions, sessionId }: AgyOutlinePaneProp
                 workspaceLabel="工作区"
                 showInboxHint={false}
               />
+              {prefsLoaded && updatePrefs && (
+                <div className="taskmd-agy-prefs">
+                  <label title="需在右侧栏固定（Pin）Taskmd Tab，或当前对话已存在 Taskmd Tab">
+                    <input
+                      type="checkbox"
+                      checked={autoOpenSidePanel}
+                      disabled={prefsSaving}
+                      onChange={event => handleToggleAutoOpen(event.target.checked)}
+                    />
+                    <span>进入对话时自动打开侧边栏并切到 Taskmd</span>
+                  </label>
+                </div>
+              )}
               {!!state.diagnostics.length && (
                 <details>
                   <summary>文件提示 · {state.diagnostics.length}</summary>

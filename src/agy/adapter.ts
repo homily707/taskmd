@@ -8,6 +8,7 @@ import {
   type TaskRecord,
   type TaskSessionBinding,
 } from '../types.js';
+import type { AgyPrefs } from './prefs.js';
 import type {
   SessionCapability,
   SessionStatus,
@@ -79,6 +80,8 @@ export interface AgyAdapters {
   port: TaskPort;
   sessions: SessionCapability;
   sessionId?: string;
+  getPrefs(): Promise<AgyPrefs>;
+  updatePrefs(patch: Partial<AgyPrefs>): Promise<AgyPrefs>;
   dispose(): void;
 }
 
@@ -254,6 +257,8 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     port,
     sessions,
     sessionId: sidecar?.conversationId?.trim() || undefined,
+    getPrefs: () => requestJson<AgyPrefs>(fetcher, '/api/agy/prefs', { method: 'GET' }),
+    updatePrefs: patch => requestJson<AgyPrefs>(fetcher, '/api/agy/prefs', { body: patch }),
     dispose() {
       if (revisionTimer) clearInterval(revisionTimer);
       if (statusTimer) clearInterval(statusTimer);

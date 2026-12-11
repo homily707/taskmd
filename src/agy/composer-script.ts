@@ -33,9 +33,13 @@ export function buildComposerInjectionScript(): string {
   var PENDING_KEY = 'taskmd:pendingTaskId';
   var PENDING_ARMED_KEY = 'taskmd:pendingArmedAt';
   var TRIGGER_SELECTOR = '[data-testid="model-selector-trigger"], button[aria-label^="Select model"]';
+  var TASKMD_TAB_ID = 'sidecar__taskmd/taskmd__/';
   var seq = 0;
   var pendingCalls = new Map();
   var cachedState = { tasks: [], bindings: [] };
+  var cachedPrefs = { autoOpenSidePanel: false };
+  var autoOpenedCids = new Set();
+  var sidePanelTimer = null;
   var openMenu = null;
   var bindingInFlight = false;
   var disposed = false;
@@ -145,6 +149,63 @@ export function buildComposerInjectionScript(): string {
     }
   }
 
+  function isTaskmdTabActive() {
+    try {
+      return new URLSearchParams(location.search).get('tab') === TASKMD_TAB_ID;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function clickTaskmdTabIfPresent() {
+    var tabBtn = document.querySelector('button[data-tab-id="' + TASKMD_TAB_ID + '"]');
+    if (!tabBtn) return false;
+    tabBtn.click();
+    return true;
+  }
+
+  function stopSidePanelTimer() {
+    if (sidePanelTimer !== null) {
+      clearInterval(sidePanelTimer);
+      sidePanelTimer = null;
+    }
+  }
+
+  function maybeAutoOpenSidePanel() {
+    if (disposed || document.hidden || !cachedPrefs.autoOpenSidePanel) return;
+    var cid = currentConversationId();
+    if (!cid || autoOpenedCids.has(cid)) return;
+    var toggleBtn = document.querySelector('button[data-testid="toggle-aux-sidebar"]');
+    if (!toggleBtn) return;
+    autoOpenedCids.add(cid);
+    if (toggleBtn.getAttribute('aria-expanded') === 'false') {
+      toggleBtn.click();
+    }
+    if (isTaskmdTabActive() || clickTaskmdTabIfPresent()) return;
+    stopSidePanelTimer();
+    var attempts = 0;
+    sidePanelTimer = setInterval(function () {
+      attempts += 1;
+      if (disposed || document.hidden || currentConversationId() !== cid || !cachedPrefs.autoOpenSidePanel) {
+        stopSidePanelTimer();
+        return;
+      }
+      if (isTaskmdTabActive() || clickTaskmdTabIfPresent() || attempts >= 20) {
+        stopSidePanelTimer();
+      }
+    }, 80);
+  }
+
+  async function refreshPrefs() {
+    try {
+      var next = await callBridge('getPrefs', {});
+      if (next && typeof next === 'object') {
+        cachedPrefs = { autoOpenSidePanel: Boolean(next.autoOpenSidePanel) };
+        maybeAutoOpenSidePanel();
+      }
+    } catch (_) {}
+  }
+
   async function refreshState() {
     try {
       var next = await callBridge('getState', {});
@@ -157,9 +218,17 @@ export function buildComposerInjectionScript(): string {
 
   window.__taskmdRefresh = function () {
     void refreshState();
+    void refreshPrefs();
   };
   window.__taskmdNotify = function () {
     void refreshState();
+  };
+  window.__taskmdSetPrefs = function (prefs) {
+    if (prefs && typeof prefs === 'object') {
+      cachedPrefs = { autoOpenSidePanel: Boolean(prefs.autoOpenSidePanel) };
+      if (!cachedPrefs.autoOpenSidePanel) stopSidePanelTimer();
+      else maybeAutoOpenSidePanel();
+    }
   };
 
   function ensureStyles() {
@@ -513,7 +582,10 @@ export function buildComposerInjectionScript(): string {
     if (disposed || document.hidden || mountTimer !== null) return;
     mountTimer = setTimeout(function () {
       mountTimer = null;
-      if (!disposed && !document.hidden) mountPills();
+      if (!disposed && !document.hidden) {
+        mountPills();
+        maybeAutoOpenSidePanel();
+      }
     }, delay == null ? 300 : delay);
   }
   function tickRoute() {
@@ -525,6 +597,7 @@ export function buildComposerInjectionScript(): string {
       updateAllPills();
     }
     mountPills();
+    maybeAutoOpenSidePanel();
   }
   function onVisibilityChange() {
     if (!disposed && !document.hidden) tickRoute();
@@ -541,6 +614,7 @@ export function buildComposerInjectionScript(): string {
     closeMenu();
     observer.disconnect();
     clearInterval(timerId);
+    stopSidePanelTimer();
     if (mountTimer !== null) {
       clearTimeout(mountTimer);
       mountTimer = null;
@@ -562,6 +636,7 @@ export function buildComposerInjectionScript(): string {
   mountPills();
   void maybeAutoBindDraft();
   void refreshState();
+  void refreshPrefs();
 })();`;
   return body.replace('__TASKMD_SCRIPT_VERSION__', scriptDigest(body));
 }

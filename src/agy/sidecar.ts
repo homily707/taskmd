@@ -6,6 +6,7 @@ import { TaskFiles } from '../core/files.js';
 import { TaskError, type CreateTaskInput, type HomeSettings, type TaskChanges } from '../types.js';
 import { startCdpComposerBridge } from './cdp-composer.js';
 import { createConversationServiceClient, type ConversationServiceClient } from './ls.js';
+import { createAgyPrefsStore, type AgyPrefs, type AgyPrefsStore } from './prefs.js';
 
 export interface SidecarResponseLike {
   body: string | Uint8Array;
@@ -25,6 +26,8 @@ export interface TaskmdSidecarOptions {
   ls: ConversationServiceClient;
   projectId?: string;
   readAsset?: (relativePath: string) => Buffer | string;
+  prefs?: AgyPrefsStore;
+  onPrefsChanged?: (prefs: AgyPrefs) => void;
 }
 
 function errorPayload(error: unknown): SidecarResponseLike {
@@ -89,6 +92,7 @@ function renderIndexHtml(): string {
 
 export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSidecarOptions): { bumpRevision(): void; dispose(): void } {
   const { files, ls } = options;
+  const prefs = options.prefs ?? createAgyPrefsStore();
   let revision = 1;
   const bumpRevision = () => { revision += 1; };
   const unsubscribe = files.subscribe(bumpRevision);
@@ -114,6 +118,12 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
 
   app.api('/api/revision', async () => ({ revision: String(revision) }), 'GET');
   app.api('/api/state', wrap(async () => files.state()), 'GET');
+  app.api('/api/agy/prefs', async () => prefs.get(), 'GET');
+  app.api('/api/agy/prefs', wrap(async data => {
+    const next = await prefs.update(data);
+    options.onPrefsChanged?.(next);
+    return next;
+  }));
 
   app.api('/api/configure', wrap(async data => {
     const settings: HomeSettings = {
@@ -243,6 +253,8 @@ export async function startTaskmdSidecar(): Promise<void> {
     || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'taskmd');
   const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 10000 });
   await files.init();
+  const prefs = createAgyPrefsStore(dataDir);
+  let notifyPrefs: ((next: AgyPrefs) => void) | undefined;
   const ls = createConversationServiceClient();
   const sidecarDir = dirname(fileURLToPath(import.meta.url));
   const registration = registerTaskmdSidecar(app, {
@@ -250,12 +262,16 @@ export async function startTaskmdSidecar(): Promise<void> {
     ls,
     projectId: process.env.ANTIGRAVITY_PROJECT_ID || undefined,
     readAsset: rel => readFileSync(join(sidecarDir, rel)),
+    prefs,
+    onPrefsChanged: next => notifyPrefs?.(next),
   });
   await app.run();
   const stopCdp = startCdpComposerBridge({
     files,
     ls,
     onMutated: () => registration.bumpRevision(),
+    getPrefs: () => prefs.get(),
+    registerPrefsNotifier: notifier => { notifyPrefs = notifier; },
   });
 
   const shutdown = async () => {

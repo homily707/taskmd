@@ -39,6 +39,19 @@ body .taskmd-session-popover {
   padding: 2px 8px !important;
   font-size: 11px !important;
 }
+.taskmd-agy-prefs {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tm-border);
+  font-size: 12px;
+  color: var(--tm-muted);
+}
+.taskmd-agy-prefs label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
 `;
 
 function mount() {
@@ -54,6 +67,8 @@ function mount() {
         port={adapters.port}
         sessions={adapters.sessions}
         sessionId={adapters.sessionId}
+        getPrefs={adapters.getPrefs}
+        updatePrefs={adapters.updatePrefs}
       />
     </div>,
   );
