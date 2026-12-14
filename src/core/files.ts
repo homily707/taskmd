@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'nod
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { TaskError, type Attachment, type CreateTaskInput, type Diagnostic, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding, type SessionInboxEntry } from '../types.js';
+import { allocateCodeForCreate, assertUniqueExplicitCode, normalizeTaskCode, taskCodeKey, validateTaskCode } from './codes.js';
 import { hash, UUID, validateChanges, validateId, validateTask } from './document.js';
 import { scanSessionInbox } from './session-inbox.js';
 
@@ -13,6 +14,7 @@ export const INBOX_DIRECTORY = 'inbox';
 export const DELETED_DIRECTORY = 'deleted';
 export const TASK_META_FILE = '.task.json';
 export const TASK_README_FILE = 'README.md';
+const TASK_META_CONFLICT = /^\.task(?:\s*\(\d+\)|\s+\([^)]*conflict[^)]*\)|\.sync-conflict-[^/]+)\.json$/i;
 const MAX_LOCAL = 4 * 1024 * 1024;
 const MAX_DOCUMENT = 1024 * 1024;
 const MAX_ATTACHMENT = 8 * 1024 * 1024;
@@ -25,6 +27,7 @@ interface TaskMeta {
   parent: string | null;
   order: number;
   archived: boolean;
+  code?: string;
   summary?: string;
 }
 
@@ -153,12 +156,17 @@ function parseMeta(raw: string, title: string): TaskMeta {
   try { data = JSON.parse(raw); }
   catch { throw new TaskError('invalid_document', 'Invalid .task.json metadata.'); }
   if (!object(data)) throw new TaskError('invalid_document', '.task.json must be a JSON object.');
+  const rawCode = data.code;
+  const parsedCode = typeof rawCode === 'string'
+    ? (rawCode.trim() ? normalizeTaskCode(rawCode) : undefined)
+    : rawCode;
   const meta: TaskMeta = {
     taskmd: 1,
     id: data.id as string,
     parent: (data.parent ?? null) as string | null,
     order: (data.order ?? 0) as number,
     archived: (data.archived ?? false) as boolean,
+    ...(parsedCode !== undefined ? { code: parsedCode as string } : {}),
     ...(data.summary !== undefined ? { summary: data.summary as string } : {}),
   };
   validateTask({ ...meta, title, body: '' });
@@ -304,6 +312,16 @@ export class TaskFiles {
     };
     await descend(this.directory, true);
   }
+  /** Detect cloud-sync conflict copies of `.task.json` (e.g. `.task (1).json`). */
+  private async findMetaConflict(dirPath: string): Promise<string | undefined> {
+    try {
+      const names = await readdir(dirPath);
+      names.sort((a, b) => a.localeCompare(b));
+      return names.find(name => TASK_META_CONFLICT.test(name));
+    } catch {
+      return undefined;
+    }
+  }
   /** Ensure a task folder has a minimal `.task.json` so manually created folders work out of the box. */
   private async ensureMeta(dirPath: string, title: string): Promise<{ meta: TaskMeta; raw: string }> {
     const metaPath = join(dirPath, TASK_META_FILE);
@@ -312,6 +330,13 @@ export class TaskFiles {
       return { meta: parseMeta(raw, title), raw };
     } catch (error) {
       if (code(error) !== 'ENOENT') throw error;
+    }
+    const conflict = await this.findMetaConflict(dirPath);
+    if (conflict) {
+      throw new TaskError(
+        'invalid_document',
+        `Missing ${TASK_META_FILE} while cloud sync conflict copy ${conflict} exists; resolve the conflict copy instead of auto-initializing.`,
+      );
     }
     const initial: TaskMeta = { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false };
     const raw = serializeMeta(initial);
@@ -352,6 +377,7 @@ export class TaskFiles {
     const task: Task = {
       id: meta.id,
       title,
+      ...(meta.code !== undefined ? { code: meta.code } : {}),
       ...(meta.summary !== undefined ? { summary: meta.summary } : {}),
       parent: meta.parent,
       order: meta.order,
@@ -387,9 +413,19 @@ export class TaskFiles {
     });
     state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
     const tasks = state.tasks.map(record => record.task);
+    const seenCodes = new Map<string, string>();
     for (const record of state.tasks) {
       const message = parentError(record.task, tasks);
       if (message) state.diagnostics.push({ path: record.path, message });
+      if (record.task.code !== undefined) {
+        const key = taskCodeKey(record.task.code);
+        const previous = seenCodes.get(key);
+        if (previous) {
+          state.diagnostics.push({ path: record.path, message: `Task code ${record.task.code} is also used by ${previous}.` });
+        } else {
+          seenCodes.set(key, record.task.title);
+        }
+      }
     }
     return state;
   }
@@ -471,16 +507,19 @@ export class TaskFiles {
   create(input: CreateTaskInput): Promise<TaskRecord> {
     return serialized(async () => {
       await this.prepare(); this.configured();
-      if (!object(input) || Object.keys(input).some(key => !['title', 'parent', 'body', 'summary'].includes(key))) throw new TaskError('invalid_document', 'Invalid create input.');
+      if (!object(input) || Object.keys(input).some(key => !['title', 'parent', 'body', 'summary', 'code'].includes(key))) throw new TaskError('invalid_document', 'Invalid create input.');
+      if (input.code !== undefined && typeof input.code !== 'string') throw new TaskError('invalid_document', 'Task code must be a string.');
       const state = await this.scan();
       const parent = input.parent ?? null;
       const siblings = state.tasks.filter(record => record.task.parent === parent);
       const order = Math.max(-1, ...siblings.map(record => record.task.order)) + 1;
       const id = randomUUID();
       const body = input.body ?? '';
+      const taskCode = allocateCodeForCreate(state.tasks.map(record => record.task), parent, input.code);
       const task: Task = {
         id,
         title: input.title,
+        code: taskCode,
         ...(input.summary !== undefined ? { summary: input.summary } : {}),
         parent,
         order,
@@ -497,6 +536,7 @@ export class TaskFiles {
         parent: task.parent,
         order: task.order,
         archived: task.archived,
+        code: taskCode,
         ...(task.summary !== undefined ? { summary: task.summary } : {}),
       };
       const rawMeta = serializeMeta(meta);
@@ -562,10 +602,29 @@ export class TaskFiles {
     return serialized(async () => {
       await this.prepare(); validateChanges(changes);
       const current = await this.checkVersion(id, expectedVersion);
-      const nextTask: Task = { ...current.task, ...changes };
+      const normalizedChanges: TaskChanges = { ...changes };
+      if (normalizedChanges.code !== undefined) {
+        if (typeof normalizedChanges.code !== 'string') {
+          throw new TaskError('invalid_document', 'Task code must be a string.');
+        }
+        const trimmed = normalizeTaskCode(normalizedChanges.code);
+        if (!trimmed) {
+          normalizedChanges.code = undefined;
+        } else {
+          validateTaskCode(trimmed);
+          normalizedChanges.code = trimmed;
+        }
+      }
+      const nextTask: Task = { ...current.task, ...normalizedChanges };
+      if (changes.code !== undefined && normalizedChanges.code === undefined) {
+        delete nextTask.code;
+      }
       validateTask(nextTask);
       const state = await this.scan();
       this.validateParent(nextTask, state);
+      if (nextTask.code !== undefined) {
+        assertUniqueExplicitCode(state.tasks.map(record => record.task), nextTask.code, id);
+      }
 
       let dirPath = current.path;
       const baseDir = nextTask.parent === current.task.parent ? dirname(current.path) : this.baseDirOf(nextTask.parent, state);
@@ -579,6 +638,7 @@ export class TaskFiles {
         parent: nextTask.parent,
         order: nextTask.order,
         archived: nextTask.archived,
+        ...(nextTask.code !== undefined ? { code: nextTask.code } : {}),
         ...(nextTask.summary !== undefined ? { summary: nextTask.summary } : {}),
       };
       const rawMeta = serializeMeta(meta);

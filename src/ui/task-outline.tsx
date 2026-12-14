@@ -39,6 +39,7 @@ export function TaskOutline({
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);
   const [title, setTitle] = useState('');
+  const [code, setCode] = useState('');
   const [parent, setParent] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,18 +67,19 @@ export function TaskOutline({
       <form onSubmit={event => {
         event.preventDefault(); if (busy || !title.trim()) return;
         setBusy(true); setError('');
-        void port.createTask({ title: title.trim(), parent: parent || null }).then(async record => {
-          setTitle(''); await onChanged(); onSelect(record.task.id);
+        void port.createTask({ title: title.trim(), parent: parent || null, ...(code.trim() ? { code: code.trim() } : {}) }).then(async record => {
+          setTitle(''); setCode(''); await onChanged(); onSelect(record.task.id);
         }).catch(cause => setError(failure(cause))).finally(() => setBusy(false));
       }}>
         <label htmlFor={`${ids}-title`}>任务标题</label><input id={`${ids}-title`} aria-label="任务标题" required value={title} onChange={event => setTitle(event.target.value)} />
+        <label htmlFor={`${ids}-code`}>代号（可选，留空自动分配）</label><input id={`${ids}-code`} aria-label="任务代号" placeholder="如 AM0 或 AM0.1" value={code} onChange={event => setCode(event.target.value)} />
         <label htmlFor={`${ids}-parent`}>父任务（可选）</label><select id={`${ids}-parent`} value={parent} onChange={event => setParent(event.target.value)}>
           <option value="">顶层任务</option>{state.tasks.filter(record => !record.task.archived).map(({ task }) => <option key={task.id} value={task.id}>{task.title}</option>)}
         </select><button disabled={busy || !title.trim() || !state.settings.homeDirectory}>创建任务</button>
       </form>
     </details>
     {(error || agent.error) && <p role="alert" className="taskmd-error">{error || agent.error}</p>}
-    <ul className="taskmd-tree taskmd-outline-tree">{rows.map(({ task, depth, hasChildren }) => {
+    <ul className="taskmd-tree taskmd-outline-tree">{rows.map(({ task, code: taskCode, depth, hasChildren }) => {
       const bindings = agent.bindingsByTask.get(task.id) ?? [];
       const boundStatuses = bindings
         .map(binding => agent.statuses.get(binding.sessionId))
@@ -98,6 +100,7 @@ export function TaskOutline({
           {hasChildren ? <button type="button" className="taskmd-fold" aria-label={`${collapsed.has(task.id) ? '展开' : '收起'} ${task.title}`} aria-expanded={!collapsed.has(task.id)} onClick={() => setCollapsed(previous => {
             const next = new Set(previous); if (next.has(task.id)) next.delete(task.id); else next.add(task.id); return next;
           })}>{collapsed.has(task.id) ? '▸' : '▾'}</button> : <span className="taskmd-fold" aria-hidden="true" />}
+          {taskCode && <span className="taskmd-code-badge" title={`任务代号：${taskCode}`}>{taskCode}</span>}
           <button type="button" className="taskmd-outline-label" aria-current={selected === task.id ? 'page' : undefined} onClick={() => {
             clearHover();
             setPicker(undefined);

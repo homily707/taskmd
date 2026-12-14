@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { State, TaskRecord, TaskSessionBinding } from '../types.js';
 import type { SessionCapability, TaskPort } from './port.js';
 import { initialPrompt } from '../core/prompt.js';
+import { resolveTaskCodes } from '../core/codes.js';
 import { failure, isTransientTransportError } from './shared.js';
 
 interface DraftSpan { start: number; end: number; draftRev: number }
@@ -92,6 +93,7 @@ const css = `
 .tm-ctp-item.is-current{background:color-mix(in srgb,var(--dsw-alias-brand-primary,#3778db) 14%,transparent);font-weight:600}
 .tm-ctp-item:disabled{opacity:.55;cursor:default}
 .tm-ctp-item-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-ctp-code{display:inline-flex;align-items:center;flex:none;height:18px;padding:0 5px;border:1px solid color-mix(in srgb,var(--dsw-alias-brand-primary,#3778db) 42%,var(--dsw-alias-border-l1,color-mix(in srgb,CanvasText 25%,transparent)));border-radius:4px;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#3778db) 10%,transparent);font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;white-space:nowrap}
 .tm-ctp-item-hint{margin-inline-start:auto;flex:none;font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary,color-mix(in srgb,CanvasText 50%,transparent))}
 .tm-ctp-muted{padding:4px 6px;color:var(--dsw-alias-label-caption,color-mix(in srgb,CanvasText 50%,transparent));font-size:12px}
 .tm-ctp-footer{border-top:1px solid var(--dsw-alias-border-l1,color-mix(in srgb,CanvasText 15%,transparent));padding-top:4px;margin-top:2px}
@@ -283,9 +285,10 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
   };
 
   const tasks = (state?.tasks ?? []).filter(item => !item.task.archived);
+  const codes = resolveTaskCodes((state?.tasks ?? []).map(item => item.task));
   const needle = query.trim().toLocaleLowerCase();
   const matches = needle
-    ? tasks.filter(item => `${item.task.title} ${item.task.summary ?? ''}`.toLocaleLowerCase().includes(needle))
+    ? tasks.filter(item => `${codes.get(item.task.id) ?? ''} ${item.task.title} ${item.task.summary ?? ''}`.toLocaleLowerCase().includes(needle))
     : tasks;
   const depths = depthsOf(tasks);
   const hasExact = !!needle && tasks.some(item => item.task.title.toLocaleLowerCase() === needle);
@@ -322,6 +325,7 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
               style={depth ? { paddingLeft: 8 + depth * 12 } : undefined}
               title={record.task.summary || record.path}
               onClick={() => void bind(record.task.id, blank)}>
+              {codes.get(record.task.id) && <span className="tm-ctp-code">{codes.get(record.task.id)}</span>}
               <span className="tm-ctp-item-title">{record.task.title}</span>
               {current && <span className="tm-ctp-item-hint">当前</span>}
             </button>;

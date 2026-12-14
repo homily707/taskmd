@@ -17,6 +17,7 @@ export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
       action: { type: 'string', required: true, enum: ['create', 'delete', 'configure', 'bindings', 'bind', 'unbind', 'attachment'] },
       taskId: { type: 'string', description: 'Task ID for delete, bind, unbind or attachment.' },
       title: { type: 'string', description: 'Folder name / title of a new task.' },
+      code: { type: 'string', description: 'Optional unique short code for a new task (e.g. AM0, AM0.1). Auto-assigned when omitted.' },
       summary: { type: 'string', description: 'Optional one-line digest of a new task.' },
       body: { type: 'string', description: 'Optional README.md body inside the new task folder.' },
       parent: { type: 'string', description: 'Optional parent ID when creating a task; the new folder is created inside the parent task folder.' },
@@ -36,7 +37,7 @@ export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
       };
       let value: unknown;
       switch (args.action) {
-        case 'create': value = await api.create({ title: required(args.title, 'title'), body: args.body, parent: args.parent, summary: args.summary }); break;
+        case 'create': value = await api.create({ title: required(args.title, 'title'), body: args.body, parent: args.parent, summary: args.summary, ...(args.code !== undefined ? { code: args.code } : {}) }); break;
         case 'delete': {
           const taskId = required(args.taskId, 'taskId');
           const version = args.expectedVersion ?? (await api.read(taskId)).version;

@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { State, TaskChanges, TaskRecord } from '../types.js';
+import { resolveTaskCodes } from '../core/codes.js';
 import type { TaskPort } from './port.js';
 import { descendants, failure } from './shared.js';
 import { movedOrder } from './outline-model.js';
@@ -7,12 +8,14 @@ import { movedOrder } from './outline-model.js';
 export function TaskProperties({ record, state, port, onChanged }: { record: TaskRecord; state: State; port: TaskPort; onChanged(): Promise<void> }) {
   const task = record.task;
   const [title, setTitle] = useState(task.title);
+  const [code, setCode] = useState(task.code ?? '');
   const [parent, setParent] = useState(task.parent ?? '');
   const [order, setOrder] = useState(String(task.order));
   const previous = useRef(task);
   useEffect(() => {
     const before = previous.current;
     setTitle(value => value === before.title ? task.title : value);
+    setCode(value => value === (before.code ?? '') ? (task.code ?? '') : value);
     setParent(value => value === (before.parent ?? '') ? task.parent ?? '' : value);
     setOrder(value => value === String(before.order) ? String(task.order) : value);
     previous.current = task;
@@ -21,6 +24,7 @@ export function TaskProperties({ record, state, port, onChanged }: { record: Tas
   const [error, setError] = useState('');
   const id = useId();
   const tasks = state.tasks.map(item => item.task);
+  const effectiveCode = useMemo(() => resolveTaskCodes(tasks).get(task.id) ?? '', [tasks, task.id]);
   const excluded = descendants(tasks, task.id);
   const update = async (changes: TaskChanges) => {
     if (busy) return;
@@ -39,11 +43,13 @@ export function TaskProperties({ record, state, port, onChanged }: { record: Tas
       if (!title.trim() || !Number.isFinite(Number(order))) return;
       const changes: TaskChanges = {};
       if (title !== task.title) changes.title = title.trim();
+      if (code.trim() !== (task.code ?? '')) changes.code = code.trim();
       if ((parent || null) !== task.parent) changes.parent = parent || null;
       if (Number(order) !== task.order) changes.order = Number(order);
       if (Object.keys(changes).length) void update(changes);
     }}>
       <label htmlFor={`${id}-title`}>标题</label><input id={`${id}-title`} required value={title} onChange={event => setTitle(event.target.value)} />
+      <label htmlFor={`${id}-code`}>代号（留空恢复自动分配）</label><input id={`${id}-code`} value={code} placeholder={effectiveCode ? `自动：${effectiveCode}` : '如 AM0 或 AM0.1'} onChange={event => setCode(event.target.value)} />
       <label htmlFor={`${id}-parent`}>父任务</label><select id={`${id}-parent`} value={parent} onChange={event => setParent(event.target.value)}><option value="">顶层任务</option>{tasks.filter(item => !excluded.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
       <label htmlFor={`${id}-order`}>同级排序值</label><input id={`${id}-order`} type="number" step="any" required value={order} onChange={event => setOrder(event.target.value)} />
       <button disabled={busy || !title.trim()}>保存任务设置</button>

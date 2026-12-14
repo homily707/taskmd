@@ -1,9 +1,11 @@
 import type { Task, TaskRecord } from '../types.js';
+import { resolveTaskCodes } from '../core/codes.js';
 import { compareTasks } from './shared.js';
 
 /** Archived ancestors hide their whole branch, including during search. */
 export function outlineRows(records: TaskRecord[], collapsed = new Set<string>(), showArchived = false, query = '') {
   const tasks = records.map(record => record.task);
+  const codes = resolveTaskCodes(tasks);
   const byId = new Map(tasks.map(task => [task.id, task]));
   const visible = tasks.filter(task => {
     const seen = new Set<string>();
@@ -15,7 +17,8 @@ export function outlineRows(records: TaskRecord[], collapsed = new Set<string>()
     return true;
   });
   const matching = new Set<string>();
-  for (const task of visible) if (`${task.title} ${task.id}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) {
+  const needle = query.trim().toLocaleLowerCase();
+  for (const task of visible) if (`${codes.get(task.id) ?? ''} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle)) {
     let cursor: Task | undefined = task;
     while (cursor && !matching.has(cursor.id)) { matching.add(cursor.id); cursor = cursor.parent ? byId.get(cursor.parent) : undefined; }
   }
@@ -24,12 +27,12 @@ export function outlineRows(records: TaskRecord[], collapsed = new Set<string>()
     const parent = task.parent && byId.has(task.parent) ? task.parent : null;
     children.set(parent, [...children.get(parent) ?? [], task]);
   }
-  const rows: { task: Task; depth: number; hasChildren: boolean }[] = [];
+  const rows: { task: Task; code: string; depth: number; hasChildren: boolean }[] = [];
   const visited = new Set<string>();
   const visit = (parent: string | null, depth: number) => {
     for (const task of (children.get(parent) ?? []).sort(compareTasks)) {
       if (visited.has(task.id)) continue;
-      visited.add(task.id); rows.push({ task, depth, hasChildren: !!children.get(task.id)?.length });
+      visited.add(task.id); rows.push({ task, code: codes.get(task.id) ?? '', depth, hasChildren: !!children.get(task.id)?.length });
       if (query || !collapsed.has(task.id)) visit(task.id, depth + 1);
     }
   };

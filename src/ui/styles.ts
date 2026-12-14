@@ -57,6 +57,10 @@ export const styles = `
 .taskmd-visually-hidden:where(:not(:focus-within,:active)){position:absolute!important;clip-path:inset(50%)!important;overflow:hidden!important;width:1px!important;height:1px!important;margin:-1px!important;padding:0!important;border:0!important;white-space:nowrap!important}
 .taskmd-inline-button{border:0!important;background:none!important;color:var(--tm-accent)!important;padding:0 4px!important;min-height:22px!important;text-decoration:underline;text-underline-offset:2px;font-size:inherit!important}
 .taskmd-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--tm-hover);color:var(--tm-muted);font-size:10.5px;font-variant-numeric:tabular-nums}
+.taskmd-code-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;height:18px;padding:0 5px;border:1px solid color-mix(in srgb,var(--tm-accent) 42%,var(--tm-border-strong));border-radius:4px;background:color-mix(in srgb,var(--tm-accent) 9%,transparent);color:var(--tm-text);font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;letter-spacing:.01em;white-space:nowrap}
+.taskmd-outline-row.is-archived .taskmd-code-badge,.taskmd-nav-row.is-archived .taskmd-code-badge{opacity:.55;border-color:var(--tm-border);background:transparent}
+.taskmd-detail-eyebrow-row{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.taskmd-detail-eyebrow-row .taskmd-eyebrow{margin-bottom:0}
 .taskmd-check{display:flex!important;align-items:center;gap:6px;margin:0!important;font-size:11px!important;color:var(--tm-muted)!important}
 .taskmd-check input{accent-color:var(--tm-accent);min-height:18px;margin:0}
 
@@ -140,7 +144,7 @@ export const styles = `
 .taskmd-nav-row.is-busy{opacity:.65}
 .taskmd-nav-fold{width:18px;min-width:18px;height:26px;min-height:26px!important;padding:0!important;border:0!important;background:transparent!important;color:var(--tm-muted);font-size:9px;display:grid;place-items:center;flex:none}
 .taskmd-nav-fold:hover{color:var(--tm-text)!important;background:var(--tm-hover)!important}
-.taskmd-nav-label{flex:1;min-width:0;display:flex;align-items:center;border:0!important;background:transparent!important;padding:2px 1px!important;text-align:start;min-height:28px!important;overflow:hidden}
+.taskmd-nav-label{flex:1;min-width:0;display:flex;align-items:center;gap:5px;border:0!important;background:transparent!important;padding:2px 1px!important;text-align:start;min-height:28px!important;overflow:hidden}
 .taskmd-nav-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:450;line-height:1.35}
 .taskmd-nav-row.is-archived .taskmd-nav-title{color:var(--tm-faint)}
 .taskmd-nav-row.is-selected .taskmd-nav-title{color:var(--tm-accent);font-weight:600}

@@ -748,3 +748,315 @@ test('agy prefs store persists autoOpenSidePanel and exposes API + bridge action
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('CDP bridge returns resolved task codes and session titles, and script renders bordered sidebar badges', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'taskmd-sidebar-badge-'));
+  const homeDir = join(root, 'home');
+  const dataDir = join(root, 'data');
+  await mkdir(join(homeDir, 'tasks'), { recursive: true });
+  const files = new TaskFiles({ localDirectory: dataDir });
+  await files.init();
+  try {
+    await files.configure({ homeDirectory: homeDir, homeWorkspaceId: null, tasksDirectory: 'tasks' });
+    const parent = await files.create({ title: 'Agentic Observability', code: 'AM0' });
+    const child1 = await files.create({ title: 'Phase 1', parent: parent.task.id });
+    const child2 = await files.create({ title: 'Phase 2', parent: parent.task.id });
+    await files.bind(child1.task.id, 'conv-id-match');
+    await files.bind(child2.task.id, 'conv-title-match');
+
+    const ls: ConversationServiceClient = {
+      async listConversations() {
+        return [
+          { sessionId: 'conv-id-match', running: false, archived: false, child: false, title: 'GLM Agentic 可观测性任务' },
+          { sessionId: 'conv-title-match', running: false, archived: false, child: false, title: 'macOS 用 pmset 关闭休眠' },
+        ];
+      },
+      async getConversation() { return undefined; },
+    };
+
+    const bridgeState = (await handleBridgeRequest(files, 'getState', {}, undefined, undefined, ls)) as {
+      tasks: Array<{ id: string; title: string; code: string }>;
+      taskCodes: Record<string, string>;
+      taskTitles: Record<string, string>;
+      bindings: Array<{ taskId: string; sessionId: string }>;
+      sessionTitles: Record<string, string>;
+    };
+    assert.equal(bridgeState.taskCodes[parent.task.id], 'AM0');
+    assert.equal(bridgeState.taskCodes[child1.task.id], 'AM0.1');
+    assert.equal(bridgeState.taskCodes[child2.task.id], 'AM0.2');
+    assert.equal(bridgeState.sessionTitles['conv-id-match'], 'GLM Agentic 可观测性任务');
+    assert.equal(bridgeState.sessionTitles['conv-title-match'], 'macOS 用 pmset 关闭休眠');
+
+    // Verify injected script renders bordered `.taskmd-sb-code` badges for both
+    // ID-attributed rows (Stage 1) and title-only rows (Stage 2), and removes them on unbind/cleanup.
+    type Listener = (ev: Record<string, unknown>) => void;
+    class SidebarEl {
+      tagName: string;
+      id = '';
+      className = '';
+      attrs = new Map<string, string>();
+      children: SidebarEl[] = [];
+      parentElement: SidebarEl | null = null;
+      textContent = '';
+      title = '';
+      rect: { left: number; top: number; right: number; bottom: number; width: number; height: number } | null = null;
+      listeners = new Map<string, Listener[]>();
+      constructor(tag: string) { this.tagName = tag.toUpperCase(); }
+      get parentNode() { return this.parentElement; }
+      get isConnected() { return true; }
+      get firstChild() { return this.children[0] ?? null; }
+      setAttribute(k: string, v: string) { this.attrs.set(k, v); }
+      getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+      getClientRects() { return [this.getBoundingClientRect()]; }
+      getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+        return this.rect ?? this.parentElement?.getBoundingClientRect() ?? { left: 10, top: 80, right: 260, bottom: 110, width: 250, height: 30 };
+      }
+      classList = {
+        add: (c: string) => { if (!this.className.split(/\s+/).includes(c)) this.className = `${this.className} ${c}`.trim(); },
+        remove: (c: string) => { this.className = this.className.split(/\s+/).filter(x => x && x !== c).join(' '); },
+        contains: (c: string) => this.className.split(/\s+/).includes(c),
+      };
+      appendChild(child: SidebarEl) {
+        if (child.parentElement) child.parentElement.removeChild(child);
+        child.parentElement = this;
+        this.children.push(child);
+        return child;
+      }
+      insertBefore(child: SidebarEl, ref: SidebarEl | null) {
+        if (child.parentElement) child.parentElement.removeChild(child);
+        child.parentElement = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      }
+      removeChild(child: SidebarEl) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) { this.children.splice(idx, 1); child.parentElement = null; }
+        return child;
+      }
+      addEventListener(type: string, fn: Listener) {
+        if (!this.listeners.has(type)) this.listeners.set(type, []);
+        this.listeners.get(type)!.push(fn);
+      }
+      matches(selector: string): boolean {
+        return selector.split(',').map(s => s.trim()).some(part => {
+          if (part.startsWith('.')) return this.classList.contains(part.slice(1));
+          const attrVal = part.match(/^([a-z0-9_-]*)\[([^\]=]+)="([^"]+)"\]$/i);
+          if (attrVal) {
+            return (!attrVal[1] || this.tagName === attrVal[1].toUpperCase()) && this.getAttribute(attrVal[2]!) === attrVal[3];
+          }
+          const attrSub = part.match(/^([a-z0-9_-]*)\[([^\]*=]+)\*="([^"]+)"\]$/i);
+          if (attrSub) {
+            const val = this.getAttribute(attrSub[2]!) ?? '';
+            return (!attrSub[1] || this.tagName === attrSub[1].toUpperCase()) && val.includes(attrSub[3]!);
+          }
+          const attrHas = part.match(/^\[([^\]=]+)\]$/);
+          if (attrHas) return this.attrs.has(attrHas[1]!);
+          return this.tagName === part.toUpperCase();
+        });
+      }
+      closest(selector: string): SidebarEl | null {
+        let cur: SidebarEl | null = this;
+        while (cur) {
+          if (cur.matches(selector)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      }
+      querySelectorAll(selector: string): SidebarEl[] {
+        const hits: SidebarEl[] = [];
+        const walk = (node: SidebarEl) => {
+          for (const ch of node.children) {
+            if (ch.matches(selector)) hits.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return hits;
+      }
+      querySelector(selector: string): SidebarEl | null { return this.querySelectorAll(selector)[0] ?? null; }
+    }
+
+    const head = new SidebarEl('head');
+    const body = new SidebarEl('body');
+    const sidebar = new SidebarEl('aside');
+    sidebar.rect = { left: 0, top: 0, right: 280, bottom: 800, width: 280, height: 800 };
+    const heading = new SidebarEl('div');
+    heading.textContent = 'Conversations';
+    heading.rect = { left: 12, top: 16, right: 200, bottom: 36, width: 188, height: 20 };
+
+    const row1 = new SidebarEl('a');
+    row1.setAttribute('href', '/c/conv-id-match');
+    row1.rect = { left: 10, top: 60, right: 260, bottom: 90, width: 250, height: 30 };
+    const row1Title = new SidebarEl('span');
+    row1Title.textContent = 'GLM Agentic 可观测性任务';
+    row1Title.rect = { left: 16, top: 65, right: 220, bottom: 85, width: 204, height: 20 };
+    row1.appendChild(row1Title);
+
+    const row2 = new SidebarEl('div');
+    row2.setAttribute('title', 'macOS 用 pmset 关闭休眠');
+    row2.rect = { left: 10, top: 100, right: 260, bottom: 130, width: 250, height: 30 };
+    const row2Prefix = new SidebarEl('span');
+    row2Prefix.textContent = '•';
+    row2Prefix.rect = { left: 14, top: 105, right: 24, bottom: 125, width: 10, height: 20 };
+    const row2Btn = new SidebarEl('button');
+    row2Btn.rect = { left: 26, top: 102, right: 220, bottom: 128, width: 194, height: 26 };
+    const row2Inner = new SidebarEl('div');
+    row2Inner.rect = { left: 26, top: 104, right: 218, bottom: 126, width: 192, height: 22 };
+    const row2Title = new SidebarEl('span');
+    row2Title.textContent = 'macOS 用 pmset 关闭...';
+    row2Title.rect = { left: 28, top: 105, right: 215, bottom: 125, width: 187, height: 20 };
+    const row2Time = new SidebarEl('span');
+    row2Time.textContent = '23m';
+    row2Time.rect = { left: 225, top: 105, right: 255, bottom: 125, width: 30, height: 20 };
+    row2Inner.appendChild(row2Title);
+    row2Btn.appendChild(row2Inner);
+    row2.appendChild(row2Prefix);
+    row2.appendChild(row2Btn);
+    row2.appendChild(row2Time);
+
+    sidebar.appendChild(heading);
+    sidebar.appendChild(row1);
+    sidebar.appendChild(row2);
+    body.appendChild(sidebar);
+
+    let currentState = bridgeState;
+    const windowObj: Record<string, unknown> = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    windowObj.window = windowObj;
+    windowObj.__taskmdBridge = (raw: string) => {
+      const msg = JSON.parse(raw) as { id: number; action: string };
+      const resolve = windowObj.__taskmdResolve as (id: number, ok: boolean, res: unknown) => void;
+      queueMicrotask(() => {
+        if (msg.action === 'getState') resolve(msg.id, true, currentState);
+        else resolve(msg.id, true, {});
+      });
+    };
+
+    const doc = {
+      head,
+      body,
+      createElement: (tag: string) => new SidebarEl(tag),
+      getElementById: (id: string) => head.children.find(c => c.id === id) ?? null,
+      querySelectorAll: (sel: string) => body.querySelectorAll(sel),
+      querySelector: (sel: string) => body.querySelector(sel),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    const script = buildComposerInjectionScript();
+    assert.match(script, /\.taskmd-sb-code\{[^}]*border:1px solid/);
+    vm.runInNewContext(script, {
+      window: windowObj,
+      document: doc,
+      location: { pathname: '/' },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ display: 'flex', flexDirection: 'row', visibility: 'visible' }),
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+    });
+    await new Promise(r => setTimeout(r, 25));
+
+    // Both rows received bordered badges right before their title spans
+    assert.equal(row1.children.length, 2);
+    assert.equal(row1.children[0]!.className, 'taskmd-sb-code');
+    assert.equal(row1.children[0]!.textContent, 'AM0.1');
+    assert.equal(row1.children[1], row1Title);
+
+    assert.equal(row2Inner.children.length, 2);
+    assert.equal(row2Inner.children[0]!.className, 'taskmd-sb-code');
+    assert.equal(row2Inner.children[0]!.textContent, 'AM0.2');
+    assert.equal(row2Inner.children[1], row2Title);
+    assert.equal(row2.querySelectorAll('[data-taskmd-sidebar-badge="1"]').length, 1);
+
+    // Triggering notify again does not duplicate badges
+    (windowObj.__taskmdNotify as () => void)();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(body.querySelectorAll('[data-taskmd-sidebar-badge="1"]').length, 2);
+
+    // Unbinding row2 removes its badge cleanly
+    currentState = { ...bridgeState, bindings: [bridgeState.bindings[0]!] };
+    (windowObj.__taskmdNotify as () => void)();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(row1.children.length, 2);
+    assert.equal(row2.querySelectorAll('[data-taskmd-sidebar-badge="1"]').length, 0);
+
+    // Cleanup removes remaining badges
+    (windowObj.__taskmdCleanup as () => void)();
+    assert.equal(body.querySelectorAll('[data-taskmd-sidebar-badge="1"]').length, 0);
+
+    // Reload safety: running before document.body exists (Page.addScriptToEvaluateOnNewDocument)
+    // must not throw or permanently wedge __taskmdComposerMounted, and should boot on DOMContentLoaded.
+    const docListeners = new Map<string, Array<() => void>>();
+    const reloadWin: Record<string, unknown> = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    reloadWin.window = reloadWin;
+    reloadWin.__taskmdBridge = (raw: string) => {
+      const msg = JSON.parse(raw) as { id: number; action: string };
+      const resolve = reloadWin.__taskmdResolve as (id: number, ok: boolean, res: unknown) => void;
+      queueMicrotask(() => {
+        if (msg.action === 'getState') resolve(msg.id, true, bridgeState);
+        else resolve(msg.id, true, {});
+      });
+    };
+    const reloadDoc: {
+      head: SidebarEl | null;
+      body: SidebarEl | null;
+      createElement: (tag: string) => SidebarEl;
+      getElementById: (id: string) => SidebarEl | null;
+      querySelectorAll: (sel: string) => SidebarEl[];
+      querySelector: (sel: string) => SidebarEl | null;
+      addEventListener: (type: string, fn: () => void) => void;
+      removeEventListener: (type: string, fn: () => void) => void;
+    } = {
+      head: null,
+      body: null,
+      createElement: (tag: string) => new SidebarEl(tag),
+      getElementById: (id: string) => reloadDoc.head?.children.find(c => c.id === id) ?? null,
+      querySelectorAll: (sel: string) => reloadDoc.body?.querySelectorAll(sel) ?? [],
+      querySelector: (sel: string) => reloadDoc.body?.querySelector(sel) ?? null,
+      addEventListener: (type: string, fn: () => void) => {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type)!.push(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        docListeners.set(type, (docListeners.get(type) ?? []).filter(item => item !== fn));
+      },
+    };
+    vm.runInNewContext(script, {
+      window: reloadWin,
+      document: reloadDoc,
+      location: { pathname: '/' },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ display: 'flex', flexDirection: 'row', visibility: 'visible' }),
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+    });
+    assert.equal(reloadWin.__taskmdComposerMounted, undefined);
+    reloadDoc.head = head;
+    reloadDoc.body = body;
+    for (const fn of [...(docListeners.get('DOMContentLoaded') ?? [])]) fn();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(reloadWin.__taskmdComposerMounted, true);
+    assert.equal(body.querySelectorAll('[data-taskmd-sidebar-badge="1"]').length, 2);
+    (reloadWin.__taskmdCleanup as () => void)();
+  } finally {
+    files.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

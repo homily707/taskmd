@@ -7977,6 +7977,82 @@
   }
   __name(chipLabel, "chipLabel");
 
+  // src/core/codes.ts
+  var TASK_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/;
+  function normalizeTaskCode(value) {
+    return value.trim();
+  }
+  __name(normalizeTaskCode, "normalizeTaskCode");
+  function taskCodeKey(code) {
+    return code.trim().toUpperCase();
+  }
+  __name(taskCodeKey, "taskCodeKey");
+  function isValidTaskCode(code) {
+    return TASK_CODE_PATTERN.test(code.trim());
+  }
+  __name(isValidTaskCode, "isValidTaskCode");
+  function compareTasksForCode(a, b) {
+    return a.order - b.order || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+  }
+  __name(compareTasksForCode, "compareTasksForCode");
+  function nextTopLevelCode(usedKeys) {
+    let n = 1;
+    while (usedKeys.has(`T${n}`)) n += 1;
+    return `T${n}`;
+  }
+  __name(nextTopLevelCode, "nextTopLevelCode");
+  function nextChildCode(parentCode, usedKeys) {
+    const prefix = parentCode.trim();
+    let n = 1;
+    while (usedKeys.has(taskCodeKey(`${prefix}.${n}`))) n += 1;
+    return `${prefix}.${n}`;
+  }
+  __name(nextChildCode, "nextChildCode");
+  function resolveTaskCodes(tasks) {
+    const sorted = [...tasks].sort(compareTasksForCode);
+    const byId = new Map(sorted.map((task) => [task.id, task]));
+    const resolved = /* @__PURE__ */ new Map();
+    const usedKeys = /* @__PURE__ */ new Set();
+    for (const task of sorted) {
+      if (typeof task.code === "string" && isValidTaskCode(task.code)) {
+        const normalized = normalizeTaskCode(task.code);
+        resolved.set(task.id, normalized);
+        usedKeys.add(taskCodeKey(normalized));
+      }
+    }
+    const children = /* @__PURE__ */ new Map();
+    for (const task of sorted) {
+      const parentId = task.parent && byId.has(task.parent) ? task.parent : null;
+      const list = children.get(parentId);
+      if (list) list.push(task);
+      else children.set(parentId, [task]);
+    }
+    const visited = /* @__PURE__ */ new Set();
+    const visit = /* @__PURE__ */ __name((parentId) => {
+      for (const task of children.get(parentId) ?? []) {
+        if (visited.has(task.id)) continue;
+        visited.add(task.id);
+        if (!resolved.has(task.id)) {
+          const parentCode = parentId !== null ? resolved.get(parentId) : void 0;
+          const allocated = parentCode ? nextChildCode(parentCode, usedKeys) : nextTopLevelCode(usedKeys);
+          resolved.set(task.id, allocated);
+          usedKeys.add(taskCodeKey(allocated));
+        }
+        visit(task.id);
+      }
+    }, "visit");
+    visit(null);
+    for (const task of sorted) {
+      if (!resolved.has(task.id)) {
+        const allocated = nextTopLevelCode(usedKeys);
+        resolved.set(task.id, allocated);
+        usedKeys.add(taskCodeKey(allocated));
+      }
+    }
+    return resolved;
+  }
+  __name(resolveTaskCodes, "resolveTaskCodes");
+
   // src/ui/shared.ts
   var import_react = __toESM(require_react(), 1);
   var compareTasks = /* @__PURE__ */ __name((a, b) => a.order - b.order || a.id.localeCompare(b.id), "compareTasks");
@@ -8160,6 +8236,7 @@
   // src/ui/outline-model.ts
   function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "") {
     const tasks = records.map((record) => record.task);
+    const codes = resolveTaskCodes(tasks);
     const byId = new Map(tasks.map((task) => [task.id, task]));
     const visible = tasks.filter((task) => {
       const seen = /* @__PURE__ */ new Set();
@@ -8172,7 +8249,8 @@
       return true;
     });
     const matching = /* @__PURE__ */ new Set();
-    for (const task of visible) if (`${task.title} ${task.id}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) {
+    const needle = query.trim().toLocaleLowerCase();
+    for (const task of visible) if (`${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle)) {
       let cursor = task;
       while (cursor && !matching.has(cursor.id)) {
         matching.add(cursor.id);
@@ -8190,7 +8268,7 @@
       for (const task of (children.get(parent) ?? []).sort(compareTasks)) {
         if (visited.has(task.id)) continue;
         visited.add(task.id);
-        rows.push({ task, depth, hasChildren: !!children.get(task.id)?.length });
+        rows.push({ task, code: codes.get(task.id) ?? "", depth, hasChildren: !!children.get(task.id)?.length });
         if (query || !collapsed.has(task.id)) visit(task.id, depth + 1);
       }
     }, "visit");
@@ -8513,6 +8591,7 @@
     const [query, setQuery] = (0, import_react3.useState)("");
     const [archived, setArchived] = (0, import_react3.useState)(false);
     const [title, setTitle] = (0, import_react3.useState)("");
+    const [code, setCode] = (0, import_react3.useState)("");
     const [parent, setParent] = (0, import_react3.useState)("");
     const [busy, setBusy] = (0, import_react3.useState)(false);
     const [error, setError] = (0, import_react3.useState)("");
@@ -8549,14 +8628,17 @@
           if (busy || !title.trim()) return;
           setBusy(true);
           setError("");
-          void port.createTask({ title: title.trim(), parent: parent || null }).then(async (record) => {
+          void port.createTask({ title: title.trim(), parent: parent || null, ...code.trim() ? { code: code.trim() } : {} }).then(async (record) => {
             setTitle("");
+            setCode("");
             await onChanged();
             onSelect(record.task.id);
           }).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
         }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-code`, children: "\u4EE3\u53F7\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u81EA\u52A8\u5206\u914D\uFF09" }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-code`, "aria-label": "\u4EFB\u52A1\u4EE3\u53F7", placeholder: "\u5982 AM0 \u6216 AM0.1", value: code, onChange: (event) => setCode(event.target.value) }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
@@ -8566,7 +8648,7 @@
         ] })
       ] }),
       (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, depth, hasChildren }) => {
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, code: taskCode, depth, hasChildren }) => {
         const bindings = agent.bindingsByTask.get(task.id) ?? [];
         const boundStatuses = bindings.map((binding) => agent.statuses.get(binding.sessionId)).filter((status) => !!status);
         const badge = onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : void 0;
@@ -8589,6 +8671,7 @@
                 else next.add(task.id);
                 return next;
               }), children: collapsed.has(task.id) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
+              taskCode && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${taskCode}`, children: taskCode }),
               /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "taskmd-outline-label", "aria-current": selected === task.id ? "page" : void 0, onClick: () => {
                 clearHover();
                 setPicker(void 0);
@@ -8957,12 +9040,14 @@
   function TaskProperties({ record, state, port, onChanged }) {
     const task = record.task;
     const [title, setTitle] = (0, import_react6.useState)(task.title);
+    const [code, setCode] = (0, import_react6.useState)(task.code ?? "");
     const [parent, setParent] = (0, import_react6.useState)(task.parent ?? "");
     const [order, setOrder] = (0, import_react6.useState)(String(task.order));
     const previous = (0, import_react6.useRef)(task);
     (0, import_react6.useEffect)(() => {
       const before = previous.current;
       setTitle((value) => value === before.title ? task.title : value);
+      setCode((value) => value === (before.code ?? "") ? task.code ?? "" : value);
       setParent((value) => value === (before.parent ?? "") ? task.parent ?? "" : value);
       setOrder((value) => value === String(before.order) ? String(task.order) : value);
       previous.current = task;
@@ -8971,6 +9056,7 @@
     const [error, setError] = (0, import_react6.useState)("");
     const id = (0, import_react6.useId)();
     const tasks = state.tasks.map((item) => item.task);
+    const effectiveCode = (0, import_react6.useMemo)(() => resolveTaskCodes(tasks).get(task.id) ?? "", [tasks, task.id]);
     const excluded = descendants(tasks, task.id);
     const update = /* @__PURE__ */ __name(async (changes) => {
       if (busy) return;
@@ -9001,12 +9087,15 @@
         if (!title.trim() || !Number.isFinite(Number(order))) return;
         const changes = {};
         if (title !== task.title) changes.title = title.trim();
+        if (code.trim() !== (task.code ?? "")) changes.code = code.trim();
         if ((parent || null) !== task.parent) changes.parent = parent || null;
         if (Number(order) !== task.order) changes.order = Number(order);
         if (Object.keys(changes).length) void update(changes);
       }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u7559\u7A7A\u6062\u590D\u81EA\u52A8\u5206\u914D\uFF09" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-code`, value: code, placeholder: effectiveCode ? `\u81EA\u52A8\uFF1A${effectiveCode}` : "\u5982 AM0 \u6216 AM0.1", onChange: (event) => setCode(event.target.value) }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1" }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
           /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
@@ -9156,6 +9245,10 @@
 .taskmd-visually-hidden:where(:not(:focus-within,:active)){position:absolute!important;clip-path:inset(50%)!important;overflow:hidden!important;width:1px!important;height:1px!important;margin:-1px!important;padding:0!important;border:0!important;white-space:nowrap!important}
 .taskmd-inline-button{border:0!important;background:none!important;color:var(--tm-accent)!important;padding:0 4px!important;min-height:22px!important;text-decoration:underline;text-underline-offset:2px;font-size:inherit!important}
 .taskmd-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--tm-hover);color:var(--tm-muted);font-size:10.5px;font-variant-numeric:tabular-nums}
+.taskmd-code-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;height:18px;padding:0 5px;border:1px solid color-mix(in srgb,var(--tm-accent) 42%,var(--tm-border-strong));border-radius:4px;background:color-mix(in srgb,var(--tm-accent) 9%,transparent);color:var(--tm-text);font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;letter-spacing:.01em;white-space:nowrap}
+.taskmd-outline-row.is-archived .taskmd-code-badge,.taskmd-nav-row.is-archived .taskmd-code-badge{opacity:.55;border-color:var(--tm-border);background:transparent}
+.taskmd-detail-eyebrow-row{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.taskmd-detail-eyebrow-row .taskmd-eyebrow{margin-bottom:0}
 .taskmd-check{display:flex!important;align-items:center;gap:6px;margin:0!important;font-size:11px!important;color:var(--tm-muted)!important}
 .taskmd-check input{accent-color:var(--tm-accent);min-height:18px;margin:0}
 
@@ -9239,7 +9332,7 @@
 .taskmd-nav-row.is-busy{opacity:.65}
 .taskmd-nav-fold{width:18px;min-width:18px;height:26px;min-height:26px!important;padding:0!important;border:0!important;background:transparent!important;color:var(--tm-muted);font-size:9px;display:grid;place-items:center;flex:none}
 .taskmd-nav-fold:hover{color:var(--tm-text)!important;background:var(--tm-hover)!important}
-.taskmd-nav-label{flex:1;min-width:0;display:flex;align-items:center;border:0!important;background:transparent!important;padding:2px 1px!important;text-align:start;min-height:28px!important;overflow:hidden}
+.taskmd-nav-label{flex:1;min-width:0;display:flex;align-items:center;gap:5px;border:0!important;background:transparent!important;padding:2px 1px!important;text-align:start;min-height:28px!important;overflow:hidden}
 .taskmd-nav-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:450;line-height:1.35}
 .taskmd-nav-row.is-archived .taskmd-nav-title{color:var(--tm-faint)}
 .taskmd-nav-row.is-selected .taskmd-nav-title{color:var(--tm-accent);font-weight:600}
@@ -9644,6 +9737,7 @@
       setConfirming(false);
     }, [record.task.id]);
     const subtree = descendants(state.tasks.map((item) => item.task), record.task.id).size;
+    const effectiveCode = (0, import_react8.useMemo)(() => resolveTaskCodes(state.tasks.map((item) => item.task)).get(record.task.id) ?? "", [state.tasks, record.task.id]);
     const run = /* @__PURE__ */ __name((action) => {
       if (busy) return;
       setBusy(true);
@@ -9653,7 +9747,10 @@
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: "taskmd-detail", children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { className: "taskmd-detail-head", children: [
         /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-heading", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-eyebrow", children: record.task.archived ? "ARCHIVED TASK" : "TASK DETAIL" }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-eyebrow-row", children: [
+            effectiveCode && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${effectiveCode}`, children: effectiveCode }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-eyebrow", children: record.task.archived ? "ARCHIVED TASK" : "TASK DETAIL" })
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { className: "taskmd-detail-title", ref: heading, tabIndex: -1, children: record.task.title })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-actions", children: [

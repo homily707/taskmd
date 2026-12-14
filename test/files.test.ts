@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { TaskFiles, TASK_META_FILE, TASK_README_FILE } from '../src/core/files.js';
+import { resolveTaskCodes } from '../src/core/codes.js';
 import { TaskError, type HomeSettings } from '../src/types.js';
 
 async function fixture(t: TestContext) {
@@ -505,4 +506,72 @@ test('new tasks start with an empty README unless a body is supplied', async t =
   const cleared = await files.update(custom.task.id, { body: '' }, custom.version);
   assert.equal(cleared.task.body, '');
   await assert.rejects(lstat(join(custom.path, TASK_README_FILE)), { code: 'ENOENT' });
+});
+
+test('cloud sync conflict copy prevents ensureMeta from auto-creating a duplicate .task.json', async t => {
+  const { files, home } = await fixture(t);
+  const conflictDir = join(home, 'tasks', 'Cloud Conflict Task');
+  await mkdir(conflictDir);
+  await writeFile(
+    join(conflictDir, '.task (1).json'),
+    JSON.stringify({ taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false }, null, 2),
+  );
+  const state = await files.state();
+  assert.equal(state.tasks.length, 0);
+  assert.equal(state.diagnostics.length, 1);
+  assert.match(state.diagnostics[0]!.message, /\.task \(1\)\.json/);
+  // Must NOT auto-create `.task.json` while the conflict copy exists.
+  await assert.rejects(lstat(join(conflictDir, TASK_META_FILE)), { code: 'ENOENT' });
+});
+
+test('task short codes support manual override, hierarchical auto-allocation, uniqueness, and read-only legacy derivation', async t => {
+  const { files, home } = await fixture(t);
+
+  // Manual top-level code AM0 + auto-allocated children AM0.1, AM0.2, AM0.3
+  const root = await files.create({ title: 'Agentic Observability', code: 'AM0' });
+  assert.equal(root.task.code, 'AM0');
+  assert.equal((await readMeta(root.path)).code, 'AM0');
+
+  const c1 = await files.create({ title: 'Phase 1', parent: root.task.id });
+  const c2 = await files.create({ title: 'Phase 2', parent: root.task.id });
+  const c3 = await files.create({ title: 'Phase 3', parent: root.task.id });
+  assert.equal(c1.task.code, 'AM0.1');
+  assert.equal(c2.task.code, 'AM0.2');
+  assert.equal(c3.task.code, 'AM0.3');
+
+  // Child manual override + skipping already-used codes on next auto-allocation
+  const cCustom = await files.create({ title: 'Phase 4', parent: root.task.id, code: 'AM0.5' });
+  assert.equal(cCustom.task.code, 'AM0.5');
+  const c4 = await files.create({ title: 'Phase 4b', parent: root.task.id });
+  assert.equal(c4.task.code, 'AM0.4');
+
+  // Top-level auto-allocation defaults to T1, T2, ...
+  const t1 = await files.create({ title: 'Auto Top 1' });
+  const t2 = await files.create({ title: 'Auto Top 2' });
+  assert.equal(t1.task.code, 'T1');
+  assert.equal(t2.task.code, 'T2');
+
+  // Case-insensitive duplicate explicit code is rejected on create & update
+  await assert.rejects(files.create({ title: 'Dup', code: 'am0' }), errorCode('duplicate_code'));
+  await assert.rejects(files.update(t2.task.id, { code: 'am0.1' }, t2.version), errorCode('duplicate_code'));
+
+  // Updating code to empty string clears explicit override in .task.json
+  const cleared = await files.update(t2.task.id, { code: '' }, t2.version);
+  assert.equal(cleared.task.code, undefined);
+  assert.equal((await readMeta(cleared.path)).code, undefined);
+
+  // Legacy folder without `code` in `.task.json` is NOT rewritten on scan,
+  // while resolveTaskCodes deterministically derives unique display codes.
+  const legacyDir = join(home, 'tasks', 'Legacy Task');
+  await mkdir(legacyDir);
+  const legacyId = randomUUID();
+  await writeMeta(legacyDir, { taskmd: 1, id: legacyId, parent: null, order: 99, archived: false });
+  const scanned = await files.state();
+  assert.equal((await readMeta(legacyDir)).code, undefined);
+  const resolved = resolveTaskCodes(scanned.tasks.map(record => record.task));
+  assert.equal(resolved.get(root.task.id), 'AM0');
+  assert.equal(resolved.get(c1.task.id), 'AM0.1');
+  assert.equal(resolved.get(t1.task.id), 'T1');
+  assert.ok(resolved.get(legacyId));
+  assert.equal(new Set(resolved.values()).size, resolved.size);
 });

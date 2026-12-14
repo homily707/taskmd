@@ -1,6 +1,8 @@
 export interface Task {
   id: string;
   title: string;
+  /** Optional explicit short code persisted in `.task.json` (e.g. `AM0`, `AM0.1`). */
+  code?: string;
   /** One-line digest shown in task lists; written by the Agent. */
   summary?: string;
   parent: string | null;
@@ -59,7 +61,7 @@ export interface InboxState {
   diagnostics: Diagnostic[];
 }
 export interface State { settings: HomeSettings; tasks: TaskRecord[]; diagnostics: Diagnostic[]; inbox: InboxState }
-export interface CreateTaskInput { title: string; parent?: string | null; body?: string; summary?: string }
+export interface CreateTaskInput { title: string; parent?: string | null; body?: string; summary?: string; code?: string }
 export type TaskChanges = Partial<Omit<Task, 'id'>>;
 
 export interface TaskSessionBinding {

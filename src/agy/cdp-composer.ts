@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { TaskFiles } from '../core/files.js';
+import { resolveTaskCodes } from '../core/codes.js';
 import { initialPrompt } from '../core/prompt.js';
 import { outlineRows } from '../ui/outline-model.js';
 import { buildComposerInjectionScript } from './composer-script.js';
@@ -143,14 +144,45 @@ export async function handleBridgeRequest(
   if (action === 'getState') {
     const [state, bindings] = await Promise.all([files.state(), files.bindings()]);
     const byId = new Map(state.tasks.map(item => [item.task.id, item]));
+    const resolvedCodes = resolveTaskCodes(state.tasks.map(item => item.task));
+    const taskCodes: Record<string, string> = {};
+    const taskTitles: Record<string, string> = {};
+    for (const record of state.tasks) {
+      const code = resolvedCodes.get(record.task.id);
+      if (code) taskCodes[record.task.id] = code;
+      taskTitles[record.task.id] = record.task.title;
+    }
+    const sessionTitles: Record<string, string> = {};
+    if (ls && bindings.length > 0) {
+      const boundIds = new Set(bindings.map(item => item.sessionId));
+      const statuses = await ls.listConversations({ includeArchived: true, pageSize: 100 }).catch(() => []);
+      for (const status of statuses) {
+        if (boundIds.has(status.sessionId) && status.title) {
+          sessionTitles[status.sessionId] = status.title;
+        }
+      }
+      const missing = [...boundIds].filter(id => !sessionTitles[id]);
+      if (missing.length > 0) {
+        const resolved = await Promise.all(
+          missing.map(async id => ({ id, status: await ls.getConversation(id).catch(() => undefined) })),
+        );
+        for (const { id, status } of resolved) {
+          if (status?.title) sessionTitles[id] = status.title;
+        }
+      }
+    }
     return {
       tasks: outlineRows(state.tasks).map(row => ({
         id: row.task.id,
         title: row.task.title,
+        code: row.code,
         depth: row.depth,
         path: byId.get(row.task.id)?.path ?? '',
       })),
+      taskCodes,
+      taskTitles,
       bindings: bindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })),
+      sessionTitles,
     };
   }
   if (action === 'getPrompt') {
@@ -172,15 +204,16 @@ export async function handleBridgeRequest(
   }
   if (action === 'create') {
     const title = typeof payload.title === 'string' ? payload.title.trim() : '';
+    const code = typeof payload.code === 'string' ? payload.code.trim() : '';
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
     if (!title) throw new Error('title is required');
-    const record = await files.create({ title });
+    const record = await files.create({ title, ...(code ? { code } : {}) });
     if (sessionId) {
       await files.bind(record.task.id, sessionId);
     }
     onMutated?.();
     return {
-      task: { id: record.task.id, title: record.task.title, path: record.path },
+      task: { id: record.task.id, title: record.task.title, code: record.task.code, path: record.path },
     };
   }
   if (action === 'autoBind') {
@@ -248,10 +281,17 @@ export function startCdpComposerBridge(options: {
       return;
     }
     connected.set(target.id, client);
-    client.onClose(() => connected.delete(target.id));
+    client.onClose(() => {
+      connected.delete(target.id);
+      if (!stopped) setTimeout(() => { void scan(); }, 1000);
+    });
 
     client.onEvent(msg => {
-      if (msg.method === 'Page.frameNavigated' && !(msg.params?.frame as { parentId?: string } | undefined)?.parentId) {
+      if (
+        (msg.method === 'Page.frameNavigated' && !(msg.params?.frame as { parentId?: string } | undefined)?.parentId) ||
+        msg.method === 'Page.domContentEventFired' ||
+        msg.method === 'Page.loadEventFired'
+      ) {
         void client.send('Runtime.evaluate', { expression: script }).catch(() => {});
         return;
       }
@@ -335,7 +375,10 @@ export function startCdpComposerBridge(options: {
     stopped = true;
     clearInterval(timer);
     unsubscribe();
-    for (const client of connected.values()) client.close();
+    for (const client of connected.values()) {
+      void client.send('Runtime.evaluate', { expression: 'window.__taskmdCleanup?.()' }).catch(() => {});
+      client.close();
+    }
     connected.clear();
   };
 }

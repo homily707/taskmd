@@ -158,7 +158,7 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
     <div className="taskmd-left-scroll">
       {shownError && <p role="alert" className="taskmd-error">{shownError} <button type="button" className="taskmd-inline-button" onClick={() => void refresh()}>重试</button></p>}
       <nav aria-label="任务导航">
-        <ul className="taskmd-tree taskmd-nav-tree">{rows.map(({ task, depth, hasChildren }) => {
+        <ul className="taskmd-tree taskmd-nav-tree">{rows.map(({ task, code: taskCode, depth, hasChildren }) => {
           const bindings = agent.bindingsByTask.get(task.id) ?? [];
           const statuses = bindings.map(binding => agent.statuses.get(binding.sessionId)).filter((status): status is SessionStatus => !!status);
           const badge = bindings.length ? sessionBadge(statuses, bindings.length) : undefined;
@@ -179,7 +179,8 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
                   ? <span className="taskmd-nav-fold" aria-hidden="true">▾</span>
                   : <button type="button" className="taskmd-nav-fold" aria-label={`${collapsed.has(task.id) ? '展开' : '折叠'} ${task.title} 的子任务`} aria-expanded={!collapsed.has(task.id)} onClick={() => setCollapsedList(previous => toggle(previous, task.id))}>{collapsed.has(task.id) ? '▸' : '▾'}</button>
                 : <span className="taskmd-nav-fold" aria-hidden="true" />}
-              <span className="taskmd-nav-label" title={task.title}>
+              <span className="taskmd-nav-label" title={taskCode ? `[${taskCode}] ${task.title}` : task.title}>
+                {taskCode && <span className="taskmd-code-badge">{taskCode}</span>}
                 <span className="taskmd-nav-title">{task.title}</span>
               </span>
               {badge && <button type="button" className={`taskmd-session-badge is-${badge.level}`}

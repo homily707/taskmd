@@ -144,6 +144,7 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
       ...(typeof data.body === 'string' ? { body: data.body } : {}),
       ...(typeof data.parent === 'string' && data.parent ? { parent: data.parent } : {}),
       ...(typeof data.summary === 'string' ? { summary: data.summary } : {}),
+      ...(typeof data.code === 'string' && data.code.trim() ? { code: data.code.trim() } : {}),
     };
     const record = await files.create(input);
     if (typeof data.sessionId === 'string' && data.sessionId.trim()) {

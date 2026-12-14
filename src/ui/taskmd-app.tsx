@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { State, TaskRecord } from '../types.js';
+import { resolveTaskCodes } from '../core/codes.js';
 import type { SessionCapability, TaskPort } from './port.js';
 import { TaskOutline } from './task-outline.js';
 import { TaskEditor, useBodyDraft } from './task-editor.js';
@@ -94,6 +95,7 @@ export function TaskDetail({ record, state, port, sessions, sessionId, onChanged
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => { setConfirming(false); }, [record.task.id]);
   const subtree = descendants(state.tasks.map(item => item.task), record.task.id).size;
+  const effectiveCode = useMemo(() => resolveTaskCodes(state.tasks.map(item => item.task)).get(record.task.id) ?? '', [state.tasks, record.task.id]);
   const run = (action: () => Promise<unknown>) => {
     if (busy) return; setBusy(true); setError('');
     void action().then(onChanged).catch(cause => setError(failure(cause))).finally(() => setBusy(false));
@@ -101,7 +103,10 @@ export function TaskDetail({ record, state, port, sessions, sessionId, onChanged
   return <article className="taskmd-detail">
     <header className="taskmd-detail-head">
       <div className="taskmd-detail-heading">
-        <span className="taskmd-eyebrow">{record.task.archived ? 'ARCHIVED TASK' : 'TASK DETAIL'}</span>
+        <div className="taskmd-detail-eyebrow-row">
+          {effectiveCode && <span className="taskmd-code-badge" title={`任务代号：${effectiveCode}`}>{effectiveCode}</span>}
+          <span className="taskmd-eyebrow">{record.task.archived ? 'ARCHIVED TASK' : 'TASK DETAIL'}</span>
+        </div>
         <h2 className="taskmd-detail-title" ref={heading} tabIndex={-1}>{record.task.title}</h2>
       </div>
       <div className="taskmd-detail-actions">

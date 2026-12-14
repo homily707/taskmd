@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { TaskError, type Task, type TaskChanges } from '../types.js';
+import { validateTaskCode } from './codes.js';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const changesFields = new Set(['title', 'summary', 'parent', 'order', 'archived', 'body']);
+const changesFields = new Set(['title', 'code', 'summary', 'parent', 'order', 'archived', 'body']);
 
 export function hash(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex');
@@ -14,6 +15,7 @@ function invalid(message: string): never { throw new TaskError('invalid_document
 export function validateTask(task: Task): void {
   validateId(task.id);
   if (typeof task.title !== 'string' || !task.title.trim()) invalid('Title must be a nonempty string.');
+  if (task.code !== undefined) validateTaskCode(task.code);
   if (task.parent !== null) validateId(task.parent);
   if (task.summary !== undefined && (typeof task.summary !== 'string' || task.summary.length > 500)) invalid('Summary must be a string of at most 500 characters.');
   if (!Number.isSafeInteger(task.order)) invalid('Order must be a safe integer.');
