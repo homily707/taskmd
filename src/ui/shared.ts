@@ -23,7 +23,7 @@ export function descendants(tasks: Task[], id: string): Set<string> {
 export function useTasks(port: TaskPort) {
   const [state, setState] = useState<State>();
   const [error, setError] = useState('');
-  const request = useRef<AbortController>();
+  const request = useRef<AbortController | undefined>(undefined);
   const refresh = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController(); request.current = controller;

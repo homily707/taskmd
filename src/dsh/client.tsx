@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { TaskmdApp, TaskmdDetailPanel, TaskmdSidebar } from '../ui/taskmd-app.js';
 import { TaskmdLeftSidebar } from '../ui/left-sidebar.js';
 import { ComposerTaskPill, type ComposerTaskProps } from '../ui/composer-task-pill.js';
+import { TaskmdErrorBoundary } from '../ui/error-boundary.js';
 import type { TaskRecord } from '../types.js';
 import { asError, createDshAdapters, watchChanges } from '../adapters/dsh.js';
 import { TYPERT_REMOTE } from './remote.js';
@@ -245,17 +246,23 @@ async function setup(ctx: ClientContext): Promise<void> {
 
   function Root() {
     const request = useSyncExternalStore(subscribeTaskOpen, getTaskOpen, getTaskOpen);
-    return <TaskmdApp port={port} sessions={sessions} initialTaskId={request?.taskId} selectionToken={request?.nonce} />;
+    return <TaskmdErrorBoundary label="主面板">
+      <TaskmdApp port={port} sessions={sessions} initialTaskId={request?.taskId} selectionToken={request?.nonce} />
+    </TaskmdErrorBoundary>;
   }
   function SessionTasks({ sessionId, useTabInfo }: TabProps) {
     const { tab } = useTabInfo();
     const open = useCallback((id: string) => tab.actions.openResource(addressOf(id), { kind: DETAIL_KIND }), [tab.actions]);
-    return <TaskmdSidebar port={port} sessions={sessions} sessionId={sessionId} onOpenTask={open} />;
+    return <TaskmdErrorBoundary label="任务会话侧栏">
+      <TaskmdSidebar port={port} sessions={sessions} sessionId={sessionId} onOpenTask={open} />
+    </TaskmdErrorBoundary>;
   }
   function TaskDetail({ sessionId, useTabInfo }: TabProps) {
     const { tab } = useTabInfo();
     const id = taskIdOf(tab.contentId);
-    return id ? <TaskmdDetailPanel key={id} port={port} sessions={sessions} sessionId={sessionId} taskId={id} /> : <p role="alert">Invalid task address.</p>;
+    return id ? <TaskmdErrorBoundary label="任务详情">
+      <TaskmdDetailPanel key={id} port={port} sessions={sessions} sessionId={sessionId} taskId={id} />
+    </TaskmdErrorBoundary> : <p role="alert">Invalid task address.</p>;
   }
   function TaskTitle({ useTabInfo }: TabProps) {
     const { tab } = useTabInfo();
@@ -376,9 +383,11 @@ async function setup(ctx: ClientContext): Promise<void> {
   }
   function TaskBrowser({ wide, expandSidebar }: { wide: boolean; expandSidebar(): void }) {
     const activeSessionId = useSyncExternalStore(subscribeMountedSessionId, getMountedSessionId, getMountedSessionId);
-    return <TaskmdLeftSidebar port={port} sessions={sessions} wide={wide} activeSessionId={activeSessionId}
-      expandSidebar={expandSidebar} showSessions={() => setSidebarMode('sessions')}
-      onActivateSession={activateSession} onOpenTask={openTaskPanel} onSessionMenu={openSessionMenu} />;
+    return <TaskmdErrorBoundary label="任务大纲侧栏">
+      <TaskmdLeftSidebar port={port} sessions={sessions} wide={wide} activeSessionId={activeSessionId}
+        expandSidebar={expandSidebar} showSessions={() => setSidebarMode('sessions')}
+        onActivateSession={activateSession} onOpenTask={openTaskPanel} onSessionMenu={openSessionMenu} />
+    </TaskmdErrorBoundary>;
   }
   const installTaskSidebar = () => {
     if (sidebarSlotMounted && sidebarMode === 'tasks' && !disposeTaskSidebar) {

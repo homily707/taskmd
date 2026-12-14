@@ -59,8 +59,8 @@ export function sessionContextKey(
 
 export function useSessionPicker() {
   const [picker, setPicker] = useState<SessionPickerState>();
-  const hoverOpen = useRef<number>();
-  const hoverClose = useRef<number>();
+  const hoverOpen = useRef<number | undefined>(undefined);
+  const hoverClose = useRef<number | undefined>(undefined);
 
   const clearHover = useCallback(() => {
     if (hoverOpen.current !== undefined) {

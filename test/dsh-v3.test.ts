@@ -89,3 +89,37 @@ test('Agent tool exposes create/delete/bindings while read/update/list stay file
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('session status reads the 0.3 uiSession.sessionStatus service by name', () => {
+  const remote = { bindings: async () => ({ ok: true, value: [] }) } as unknown as TaskmdRemote;
+  const status = new Map([['root', { running: true, completionUnread: true }]]);
+  const statusStore = { getSnapshot: () => status, subscribe: () => () => {} };
+  const list = { getSnapshot: () => ({ phase: 'ready', byId: { root: { displayTitle: 'Root' } }, projectionsBySession: {} }), subscribe: () => () => {} };
+  const scope: DshAdapterScope = {
+    get: name => {
+      if (name === 'remote.taskmd') return remote;
+      if (name === 'sessions') return { list };
+      if (name === 'uiSession.sessionStatus') return statusStore;
+      if (name === 'uiSession') {
+        // DSH 0.3's context guard: reading the dotted service off the facade
+        // throws unless the plugin declared it in inject.
+        return { get sessionStatus(): never { throw new Error('cannot get property "uiSession.sessionStatus" without inject'); } };
+      }
+      if (name === 'workspaces') return { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }), subscribe: () => () => {} } };
+      return undefined;
+    },
+    uiWorkspace: { openSession() {} },
+    remote: {} as DshAdapterScope['remote'],
+  };
+  const adapters = createDshAdapters(scope, new AbortController());
+  try {
+    const source = adapters.sessions.statuses!();
+    const result = source.get();
+    assert.equal(result.get('root')?.running, true);
+    assert.equal(result.get('root')?.fresh, true);
+    assert.equal(result.get('root')?.title, 'Root');
+    assert.equal(typeof source.subscribe(() => {}), 'function');
+  } finally {
+    adapters.clear();
+  }
+});

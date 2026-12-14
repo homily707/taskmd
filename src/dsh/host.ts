@@ -48,7 +48,11 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
     const profile = ctx.get('profileContext') as { dir: string };
     const localDirectory = join(profile.dir, 'data', 'taskmd');
     this.files = new TaskFiles({ localDirectory });
-    this.launcher = new SessionInboxLauncher(this.files, () => this.sessionController);
+    this.launcher = new SessionInboxLauncher(
+      this.files,
+      () => this.sessionController,
+      () => (ctx.get('modelController') as { catalog?(): Promise<{ groups: { id: string; models: { id: string; reasoning?: { efforts: { id: string }[] } }[] }[] }> } | undefined)?.catalog?.(),
+    );
     this.initialized = ctx.effect(async () => {
       try { await this.files.init(); this.launcher.start(); } catch (error) { this.files.close(); throw error; }
       return async () => {

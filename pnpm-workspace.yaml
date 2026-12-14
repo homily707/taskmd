@@ -4,8 +4,11 @@ allowBuilds:
 # Published client-store imports these packages but declares them only as
 # devDependencies. Supply them for Node integration tests. The browser build
 # uses DSH's shared client-store module and does not bundle these copies.
+overrides:
+  '@types/react': '~19.3.0'
+
 packageExtensions:
-  '@deepseek-ai/dsh-client-store@0.2.2-rc.3':
+  '@deepseek-ai/dsh-client-store@0.3.0-rc.1':
     dependencies:
       zustand: '~4.5.7'
       immer: '^10.1.1'

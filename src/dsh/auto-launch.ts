@@ -4,10 +4,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { TaskError, type SessionInboxModel, type SessionInboxRequest, type SessionInboxResult } from '../types.js';
 import type { TaskFiles } from '../core/files.js';
 
+export interface ModelCatalogResult {
+  groups: { id: string; models: { id: string; reasoning?: { efforts: { id: string }[] } }[] }[];
+}
+
 /** The Host Session methods used to turn one JSON request into a normal Session. */
 export interface SessionInboxController {
   create(request: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<{ sessionId: string }>;
-  modelCatalog?(): Promise<{ groups: { id: string; models: { id: string; reasoning?: { efforts: { id: string }[] } }[] }[] }>;
+  modelCatalog?(): Promise<ModelCatalogResult>;
   selectModel?(request: { sessionId: string; provider: string; model: string; reasoningEffort?: string }): Promise<unknown>;
   prompt(request: {
     requestId: string;
@@ -58,6 +62,7 @@ export class SessionInboxLauncher {
   constructor(
     private readonly files: TaskFiles,
     private readonly controller: () => SessionInboxController | undefined,
+    private readonly modelCatalog?: () => Promise<ModelCatalogResult> | undefined,
   ) {}
 
   /** The launcher owns one permanent TaskFiles subscriber, keeping polling alive without a page. */
@@ -143,8 +148,9 @@ export class SessionInboxLauncher {
   }
 
   private async validateModel(controller: SessionInboxController, model: SessionInboxModel): Promise<void> {
-    if (!controller.modelCatalog) return;
-    const catalog = await controller.modelCatalog();
+    const pending = controller.modelCatalog?.() ?? this.modelCatalog?.();
+    if (!pending) return;
+    const catalog = await pending;
     const group = catalog.groups.find(item => item.id === model.provider);
     if (!group) throw new TaskError('invalid_model', `Unknown model provider: ${model.provider}.`);
     const found = group.models.find(item => item.id === model.model);

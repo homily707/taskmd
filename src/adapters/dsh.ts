@@ -102,10 +102,27 @@ function countRunningSubagents(
   return count;
 }
 
+/**
+ * DSH 0.3 exposes session status as its own `uiSession.sessionStatus` service.
+ * Reading `.sessionStatus` off the `uiSession` service facade is redirected to
+ * that service and throws "cannot get property ... without inject" unless the
+ * plugin declared it. Read the dotted service by name (an injection-free
+ * lookup) and keep the 0.2.x property as a guarded fallback.
+ */
+function sessionStatusFace(scope: DshAdapterScope): UiSessionService['sessionStatus'] | undefined {
+  const direct = scope.get('uiSession.sessionStatus') as UiSessionService['sessionStatus'] | undefined;
+  if (direct && typeof direct.getSnapshot === 'function' && typeof direct.subscribe === 'function') return direct;
+  try {
+    return (scope.get('uiSession') as UiSessionService | undefined)?.sessionStatus;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Merges the Client's session stores into one display-only status snapshot. */
 function collectSessionStatuses(scope: DshAdapterScope): Map<string, SessionStatus> {
   const catalog = (scope.get('sessions') as SessionCatalogService | undefined)?.list.getSnapshot();
-  const status = (scope.get('uiSession') as UiSessionService | undefined)?.sessionStatus.getSnapshot();
+  const status = sessionStatusFace(scope)?.getSnapshot();
   const archived = new Set((scope.get('workspaces') as WorkspaceService | undefined)
     ?.list.getSnapshot().archivedSessionIds ?? []);
   const result = new Map<string, SessionStatus>();
@@ -154,7 +171,7 @@ export function createSessionStatusSource(scope: DshAdapterScope): SessionStatus
   };
   const ensure = () => {
     wire('sessions', (scope.get('sessions') as SessionCatalogService | undefined)?.list);
-    wire('uiSession', (scope.get('uiSession') as UiSessionService | undefined)?.sessionStatus);
+    wire('uiSession', sessionStatusFace(scope));
     wire('workspaces', (scope.get('workspaces') as WorkspaceService | undefined)?.list);
   };
   return {
