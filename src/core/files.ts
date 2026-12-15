@@ -294,23 +294,23 @@ export class TaskFiles {
    * already carries metadata, so ordinary material directories stay material.
    * The callback decides whether the folder is a task and may be descended into.
    */
+  private async walkSubdirs(dirPath: string, topLevel: boolean, visit: (dirPath: string, name: string, topLevel: boolean) => Promise<boolean>): Promise<void> {
+    let entries: Dirent[];
+    try { entries = await readdir(dirPath, { withFileTypes: true }); }
+    catch (error) {
+      if (code(error) === 'ENOENT') return; // A folder removed mid-scan is not an error.
+      throw error;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !isTaskDirectoryName(entry.name)) continue;
+      if (topLevel && (entry.name === INBOX_DIRECTORY || entry.name === DELETED_DIRECTORY)) continue;
+      const childPath = join(dirPath, entry.name);
+      if (await visit(childPath, entry.name, topLevel)) await this.walkSubdirs(childPath, false, visit);
+    }
+  }
   private async walkTaskDirs(visit: (dirPath: string, name: string, topLevel: boolean) => Promise<boolean>): Promise<void> {
-    const descend = async (dirPath: string, topLevel: boolean): Promise<void> => {
-      let entries: Dirent[];
-      try { entries = await readdir(dirPath, { withFileTypes: true }); }
-      catch (error) {
-        if (code(error) === 'ENOENT') return; // A folder removed mid-scan is not an error.
-        throw error;
-      }
-      entries.sort((a, b) => a.name.localeCompare(b.name));
-      for (const entry of entries) {
-        if (!entry.isDirectory() || !isTaskDirectoryName(entry.name)) continue;
-        if (topLevel && (entry.name === INBOX_DIRECTORY || entry.name === DELETED_DIRECTORY)) continue;
-        const childPath = join(dirPath, entry.name);
-        if (await visit(childPath, entry.name, topLevel)) await descend(childPath, false);
-      }
-    };
-    await descend(this.directory, true);
+    await this.walkSubdirs(this.directory, true, visit);
   }
   /** Detect cloud-sync conflict copies of `.task.json` (e.g. `.task (1).json`). */
   private async findMetaConflict(dirPath: string): Promise<string | undefined> {
@@ -322,8 +322,8 @@ export class TaskFiles {
       return undefined;
     }
   }
-  /** Ensure a task folder has a minimal `.task.json` so manually created folders work out of the box. */
-  private async ensureMeta(dirPath: string, title: string): Promise<{ meta: TaskMeta; raw: string }> {
+  /** Ensure a task folder has a minimal `.task.json` (including a unique code) so manually created folders work out of the box. */
+  private async ensureMeta(dirPath: string, title: string, allocatedCode: string): Promise<{ meta: TaskMeta; raw: string }> {
     const metaPath = join(dirPath, TASK_META_FILE);
     try {
       const raw = await text(metaPath, MAX_LOCAL);
@@ -338,7 +338,7 @@ export class TaskFiles {
         `Missing ${TASK_META_FILE} while cloud sync conflict copy ${conflict} exists; resolve the conflict copy instead of auto-initializing.`,
       );
     }
-    const initial: TaskMeta = { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false };
+    const initial: TaskMeta = { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false, code: allocatedCode };
     const raw = serializeMeta(initial);
     try {
       const file = await open(metaPath, 'wx', 0o600);
@@ -361,12 +361,12 @@ export class TaskFiles {
       throw error;
     }
   }
-  private async readFolderRecord(dirPath: string, autoInitMeta: boolean): Promise<TaskRecord> {
+  private async readFolderRecord(dirPath: string, autoInitCode?: string): Promise<TaskRecord> {
     const title = basename(dirPath);
     let meta: TaskMeta;
     let rawMeta: string;
-    if (autoInitMeta) {
-      const ensured = await this.ensureMeta(dirPath, title);
+    if (autoInitCode !== undefined) {
+      const ensured = await this.ensureMeta(dirPath, title, autoInitCode);
       meta = ensured.meta;
       rawMeta = ensured.raw;
     } else {
@@ -395,13 +395,8 @@ export class TaskFiles {
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = new Map<string, string>();
-    await this.walkTaskDirs(async (dirPath, name, topLevel) => {
-      // Top-level folders without metadata are adopted as tasks; nested folders
-      // are tasks only once their metadata exists.
-      if (!topLevel && !(await exists(join(dirPath, TASK_META_FILE)))) return false;
-      let record: TaskRecord;
-      try { record = await this.readFolderRecord(dirPath, topLevel); }
-      catch (error) { state.diagnostics.push({ path: dirPath, message: (error as Error).message }); return false; }
+    const pendingInit: { dirPath: string; name: string }[] = [];
+    const registerRecord = (dirPath: string, name: string, record: TaskRecord): boolean => {
       const previous = seen.get(record.task.id);
       if (previous) {
         state.diagnostics.push({ path: dirPath, message: `Task ID ${record.task.id} is also used by ${previous}.` });
@@ -410,7 +405,31 @@ export class TaskFiles {
       seen.set(record.task.id, name);
       state.tasks.push(record);
       return true;
-    });
+    };
+    const visitExisting = async (dirPath: string, name: string, topLevel: boolean): Promise<boolean> => {
+      // Top-level folders without metadata are adopted in a second pass after all
+      // existing tasks (and their persisted codes) are loaded; nested folders are
+      // tasks only once their metadata exists.
+      if (!(await exists(join(dirPath, TASK_META_FILE)))) {
+        if (topLevel) pendingInit.push({ dirPath, name });
+        return false;
+      }
+      let record: TaskRecord;
+      try { record = await this.readFolderRecord(dirPath); }
+      catch (error) { state.diagnostics.push({ path: dirPath, message: (error as Error).message }); return false; }
+      return registerRecord(dirPath, name, record);
+    };
+    await this.walkTaskDirs(visitExisting);
+    for (const { dirPath, name } of pendingInit) {
+      if (!(await exists(dirPath))) continue;
+      const allocatedCode = allocateCodeForCreate(state.tasks.map(record => record.task), null);
+      let record: TaskRecord;
+      try { record = await this.readFolderRecord(dirPath, allocatedCode); }
+      catch (error) { state.diagnostics.push({ path: dirPath, message: (error as Error).message }); continue; }
+      if (registerRecord(dirPath, name, record)) {
+        await this.walkSubdirs(dirPath, false, visitExisting);
+      }
+    }
     state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
     const tasks = state.tasks.map(record => record.task);
     const seenCodes = new Map<string, string>();
@@ -487,7 +506,7 @@ export class TaskFiles {
     this.configured(); validateId(id); await this.assertDirectory();
     const dirPath = await this.findPath(id);
     let record: TaskRecord;
-    try { record = await this.readFolderRecord(dirPath, false); }
+    try { record = await this.readFolderRecord(dirPath); }
     catch (error) { if (code(error) === 'ENOENT') throw new TaskError('not_found', 'Task does not exist.'); throw error; }
     if (expected && expected.version !== record.version) {
       throw new TaskError('version_conflict', 'Task changed. Reload and merge your draft before saving.', { latestVersion: record.version });
@@ -603,26 +622,32 @@ export class TaskFiles {
       await this.prepare(); validateChanges(changes);
       const current = await this.checkVersion(id, expectedVersion);
       const normalizedChanges: TaskChanges = { ...changes };
+      let reallocateCode = false;
       if (normalizedChanges.code !== undefined) {
         if (typeof normalizedChanges.code !== 'string') {
           throw new TaskError('invalid_document', 'Task code must be a string.');
         }
         const trimmed = normalizeTaskCode(normalizedChanges.code);
         if (!trimmed) {
-          normalizedChanges.code = undefined;
+          reallocateCode = true;
+          delete normalizedChanges.code;
         } else {
           validateTaskCode(trimmed);
           normalizedChanges.code = trimmed;
         }
       }
       const nextTask: Task = { ...current.task, ...normalizedChanges };
-      if (changes.code !== undefined && normalizedChanges.code === undefined) {
+      if (reallocateCode) {
         delete nextTask.code;
       }
       validateTask(nextTask);
       const state = await this.scan();
       this.validateParent(nextTask, state);
-      if (nextTask.code !== undefined) {
+      if (reallocateCode || nextTask.code === undefined) {
+        const otherTasks = state.tasks.filter(record => record.task.id !== id).map(record => record.task);
+        nextTask.code = allocateCodeForCreate(otherTasks, nextTask.parent);
+        validateTask(nextTask);
+      } else if (changes.code !== undefined) {
         assertUniqueExplicitCode(state.tasks.map(record => record.task), nextTask.code, id);
       }
 
@@ -638,7 +663,7 @@ export class TaskFiles {
         parent: nextTask.parent,
         order: nextTask.order,
         archived: nextTask.archived,
-        ...(nextTask.code !== undefined ? { code: nextTask.code } : {}),
+        code: nextTask.code,
         ...(nextTask.summary !== undefined ? { summary: nextTask.summary } : {}),
       };
       const rawMeta = serializeMeta(meta);

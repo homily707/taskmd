@@ -555,13 +555,26 @@ test('task short codes support manual override, hierarchical auto-allocation, un
   await assert.rejects(files.create({ title: 'Dup', code: 'am0' }), errorCode('duplicate_code'));
   await assert.rejects(files.update(t2.task.id, { code: 'am0.1' }, t2.version), errorCode('duplicate_code'));
 
-  // Updating code to empty string clears explicit override in .task.json
-  const cleared = await files.update(t2.task.id, { code: '' }, t2.version);
-  assert.equal(cleared.task.code, undefined);
-  assert.equal((await readMeta(cleared.path)).code, undefined);
+  // Editing non-code fields preserves the persisted code unchanged.
+  const renamedT2 = await files.update(t2.task.id, { title: 'Auto Top 2 Renamed', code: 'CUSTOM' }, t2.version);
+  assert.equal(renamedT2.task.code, 'CUSTOM');
+  assert.equal((await readMeta(renamedT2.path)).code, 'CUSTOM');
+  const editedTitle = await files.update(t2.task.id, { title: 'Auto Top 2 Still Custom' }, renamedT2.version);
+  assert.equal(editedTitle.task.code, 'CUSTOM');
+  assert.equal((await readMeta(editedTitle.path)).code, 'CUSTOM');
 
-  // Legacy folder without `code` in `.task.json` is NOT rewritten on scan,
-  // while resolveTaskCodes deterministically derives unique display codes.
+  // Updating code to empty string re-allocates and persists a fresh unique code in .task.json
+  const reallocated = await files.update(t2.task.id, { code: '' }, editedTitle.version);
+  assert.equal(reallocated.task.code, 'T2');
+  assert.equal((await readMeta(reallocated.path)).code, 'T2');
+
+  // Reparenting + clearing code re-allocates under the new parent prefix and persists it
+  const movedReallocated = await files.update(t2.task.id, { parent: root.task.id, code: '' }, reallocated.version);
+  assert.equal(movedReallocated.task.code, 'AM0.6');
+  assert.equal((await readMeta(movedReallocated.path)).code, 'AM0.6');
+
+  // Legacy folder without `code` in `.task.json` is NOT rewritten on read-only scan,
+  // while resolveTaskCodes deterministically derives unique display codes; explicit update persists a code.
   const legacyDir = join(home, 'tasks', 'Legacy Task');
   await mkdir(legacyDir);
   const legacyId = randomUUID();
@@ -574,4 +587,60 @@ test('task short codes support manual override, hierarchical auto-allocation, un
   assert.equal(resolved.get(t1.task.id), 'T1');
   assert.ok(resolved.get(legacyId));
   assert.equal(new Set(resolved.values()).size, resolved.size);
+
+  const legacyRecord = scanned.tasks.find(record => record.task.id === legacyId)!;
+  const legacyUpdated = await files.update(legacyId, { order: 100 }, legacyRecord.version);
+  assert.equal(legacyUpdated.task.code, 'T2');
+  assert.equal((await readMeta(legacyUpdated.path)).code, 'T2');
+});
+
+test('auto-initialized manual folders persist unique codes without colliding with later-sorted tasks', async t => {
+  const { files, home } = await fixture(t);
+
+  // Create an existing task that sorts AFTER the manual folders alphabetically and owns T1.
+  const existing = await files.create({ title: 'ZZZ Existing', code: 'T1' });
+  assert.equal(existing.task.code, 'T1');
+
+  // Two manually created top-level folders without `.task.json`.
+  const manualA = join(home, 'tasks', 'AAA Manual');
+  const manualB = join(home, 'tasks', 'BBB Manual');
+  await mkdir(manualA);
+  await mkdir(manualB);
+
+  const state = await files.state();
+  assert.equal(state.diagnostics.length, 0);
+  const byTitle = new Map(state.tasks.map(record => [record.task.title, record]));
+  assert.equal(byTitle.get('ZZZ Existing')?.task.code, 'T1');
+  assert.equal(byTitle.get('AAA Manual')?.task.code, 'T2');
+  assert.equal(byTitle.get('BBB Manual')?.task.code, 'T3');
+  assert.equal((await readMeta(manualA)).code, 'T2');
+  assert.equal((await readMeta(manualB)).code, 'T3');
+
+  // Re-scanning does not mutate already initialized `.task.json` files.
+  const rawABefore = await readFile(join(manualA, TASK_META_FILE), 'utf8');
+  await files.state();
+  assert.equal(await readFile(join(manualA, TASK_META_FILE), 'utf8'), rawABefore);
+});
+
+test('resolveTaskCodes uses locale-independent ordering for mixed Latin and CJK titles', () => {
+  const mk = (id: string, title: string, archived = false) => ({
+    id,
+    title,
+    parent: null,
+    order: 0,
+    archived,
+    body: '',
+  });
+  const tasks = [
+    mk('00000000-0000-4000-8000-000000000001', '网关慢周期调权', true),
+    mk('00000000-0000-4000-8000-000000000002', 'bj12 glb 升级'),
+    mk('00000000-0000-4000-8000-000000000003', 'GLM Agentic'),
+    mk('00000000-0000-4000-8000-000000000004', 'sgl-router'),
+  ];
+  const codes = resolveTaskCodes(tasks);
+  // UTF-16 code point order: 'G'(71) < 'b'(98) < 's'(115) < '网'(32593)
+  assert.equal(codes.get('00000000-0000-4000-8000-000000000003'), 'T1');
+  assert.equal(codes.get('00000000-0000-4000-8000-000000000002'), 'T2');
+  assert.equal(codes.get('00000000-0000-4000-8000-000000000004'), 'T3');
+  assert.equal(codes.get('00000000-0000-4000-8000-000000000001'), 'T4');
 });

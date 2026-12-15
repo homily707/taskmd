@@ -23,8 +23,12 @@ export function validateTaskCode(code: unknown): asserts code is string {
   }
 }
 
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function compareTasksForCode(a: Task, b: Task): number {
-  return a.order - b.order || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+  return a.order - b.order || compareStrings(a.title, b.title) || compareStrings(a.id, b.id);
 }
 
 export function nextTopLevelCode(usedKeys: ReadonlySet<string>): string {

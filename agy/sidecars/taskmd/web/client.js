@@ -15525,8 +15525,12 @@
     return TASK_CODE_PATTERN.test(code.trim());
   }
   __name(isValidTaskCode, "isValidTaskCode");
+  function compareStrings(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  __name(compareStrings, "compareStrings");
   function compareTasksForCode(a, b) {
-    return a.order - b.order || a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
+    return a.order - b.order || compareStrings(a.title, b.title) || compareStrings(a.id, b.id);
   }
   __name(compareTasksForCode, "compareTasksForCode");
   function nextTopLevelCode(usedKeys) {
@@ -16597,7 +16601,10 @@
       setBusy(true);
       setError("");
       try {
-        await port.updateTask(task.id, changes, record.version);
+        const saved = await port.updateTask(task.id, changes, record.version);
+        if (changes.code !== void 0 || !task.code && saved?.task?.code) {
+          setCode(saved?.task?.code ?? "");
+        }
         await onChanged();
       } catch (cause) {
         setError(failure(cause));
@@ -16628,7 +16635,7 @@
       }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u7559\u7A7A\u6062\u590D\u81EA\u52A8\u5206\u914D\uFF09" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u7559\u7A7A\u91CD\u65B0\u81EA\u52A8\u5206\u914D\uFF09" }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-code`, value: code, placeholder: effectiveCode ? `\u81EA\u52A8\uFF1A${effectiveCode}` : "\u5982 AM0 \u6216 AM0.1", onChange: (event) => setCode(event.target.value) }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1" }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [

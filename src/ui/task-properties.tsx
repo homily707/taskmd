@@ -29,7 +29,13 @@ export function TaskProperties({ record, state, port, onChanged }: { record: Tas
   const update = async (changes: TaskChanges) => {
     if (busy) return;
     setBusy(true); setError('');
-    try { await port.updateTask(task.id, changes, record.version); await onChanged(); }
+    try {
+      const saved = await port.updateTask(task.id, changes, record.version);
+      if (changes.code !== undefined || (!task.code && saved?.task?.code)) {
+        setCode(saved?.task?.code ?? '');
+      }
+      await onChanged();
+    }
     catch (cause) { setError(failure(cause)); await onChanged(); }
     finally { setBusy(false); }
   };
@@ -49,7 +55,7 @@ export function TaskProperties({ record, state, port, onChanged }: { record: Tas
       if (Object.keys(changes).length) void update(changes);
     }}>
       <label htmlFor={`${id}-title`}>标题</label><input id={`${id}-title`} required value={title} onChange={event => setTitle(event.target.value)} />
-      <label htmlFor={`${id}-code`}>代号（留空恢复自动分配）</label><input id={`${id}-code`} value={code} placeholder={effectiveCode ? `自动：${effectiveCode}` : '如 AM0 或 AM0.1'} onChange={event => setCode(event.target.value)} />
+      <label htmlFor={`${id}-code`}>代号（留空重新自动分配）</label><input id={`${id}-code`} value={code} placeholder={effectiveCode ? `自动：${effectiveCode}` : '如 AM0 或 AM0.1'} onChange={event => setCode(event.target.value)} />
       <label htmlFor={`${id}-parent`}>父任务</label><select id={`${id}-parent`} value={parent} onChange={event => setParent(event.target.value)}><option value="">顶层任务</option>{tasks.filter(item => !excluded.has(item.id)).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
       <label htmlFor={`${id}-order`}>同级排序值</label><input id={`${id}-order`} type="number" step="any" required value={order} onChange={event => setOrder(event.target.value)} />
       <button disabled={busy || !title.trim()}>保存任务设置</button>
