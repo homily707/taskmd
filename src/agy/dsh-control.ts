@@ -4,11 +4,14 @@ import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  buildDshSessionRecap,
   dshSessionKey,
   normalizeDshPendingKind,
   type DshProfileStatus,
+  type DshSessionRecap,
   type DshSessionSummary,
   type DshSnapshot,
+  type RawDshMessagesResponse,
 } from './dsh-ref.js';
 
 export interface DshSocketTarget {
@@ -25,6 +28,7 @@ export interface DshOpenResult {
 export interface DshControlClient {
   snapshot(): Promise<DshSnapshot>;
   open(profile: string, sessionId: string): Promise<DshOpenResult>;
+  preview(profile: string, sessionId: string, options?: { turns?: number }): Promise<DshSessionRecap>;
 }
 
 interface RawDshSession {
@@ -213,11 +217,22 @@ export function createDshControlClient(options?: {
   timeoutMs?: number;
   discover?: () => DshSocketTarget[];
   fetchSessions?: (socketPath: string) => Promise<{ sessions?: RawDshSession[] }>;
+  fetchMessages?: (socketPath: string, sessionId: string, fetchTurns: number) => Promise<RawDshMessagesResponse>;
   openApp?: (profile: string, sessionId: string) => Promise<DshOpenResult>;
 }): DshControlClient {
   const timeoutMs = options?.timeoutMs ?? 1800;
   const discover = options?.discover ?? (() => discoverDshSockets({ dshHome: options?.dshHome, env: options?.env }));
   const fetchSessions = options?.fetchSessions ?? (socketPath => requestUnixJson<{ sessions?: RawDshSession[] }>(socketPath, '/v1/sessions', timeoutMs));
+  const fetchMessages = options?.fetchMessages ?? ((socketPath, sessionId, fetchTurns) => {
+    const query = new URLSearchParams({
+      scope: 'tail',
+      n: String(fetchTurns),
+      view: 'compact',
+      maxChars: '160',
+    });
+    const path = `/v1/sessions/${encodeURIComponent(sessionId)}/messages?${query.toString()}`;
+    return requestUnixJson<RawDshMessagesResponse>(socketPath, path, Math.max(timeoutMs, 5000));
+  });
   const openApp = options?.openApp ?? openDshApplication;
 
   return {
@@ -270,6 +285,16 @@ export function createDshControlClient(options?: {
 
     open(profile: string, sessionId: string): Promise<DshOpenResult> {
       return openApp(profile, sessionId);
+    },
+
+    async preview(profile: string, sessionId: string, previewOptions?: { turns?: number }): Promise<DshSessionRecap> {
+      const requestedTurns = Math.max(1, Math.min(12, Math.floor(previewOptions?.turns ?? 3) || 3));
+      const target = discover().find(item => item.profile === profile);
+      if (!target) {
+        throw new Error(`DSH (${profile}) 未运行或未启用控制接口。`);
+      }
+      const raw = await fetchMessages(target.socketPath, sessionId, requestedTurns + 1);
+      return buildDshSessionRecap(profile, sessionId, raw, requestedTurns);
     },
   };
 }

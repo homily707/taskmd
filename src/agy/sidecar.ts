@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -31,6 +32,25 @@ export interface TaskmdSidecarOptions {
   prefs?: AgyPrefsStore;
   onPrefsChanged?: (prefs: AgyPrefs) => void;
   insertIntoComposer?: ComposerInserter;
+  revealPath?: (targetPath: string) => Promise<void>;
+}
+
+async function defaultRevealPath(targetPath: string): Promise<void> {
+  if (process.platform === 'darwin') {
+    await new Promise<void>((resolve, reject) => {
+      execFile('open', ['-R', targetPath], { timeout: 3000 }, error => (error ? reject(error) : resolve()));
+    });
+    return;
+  }
+  if (process.platform === 'win32') {
+    await new Promise<void>((resolve, reject) => {
+      execFile('explorer', [`/select,${targetPath}`], { timeout: 3000 }, error => (error ? reject(error) : resolve()));
+    });
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    execFile('xdg-open', [dirname(targetPath)], { timeout: 3000 }, error => (error ? reject(error) : resolve()));
+  });
 }
 
 function errorPayload(error: unknown): SidecarResponseLike {
@@ -181,6 +201,14 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
     return files.attachment(id, href);
   }));
 
+  app.api('/api/tasks/reveal', wrap(async data => {
+    const id = asString(data.id, 'id');
+    const record = await files.read(id);
+    const reveal = options.revealPath ?? defaultRevealPath;
+    await reveal(record.path);
+    return { revealed: true, path: record.path };
+  }));
+
   app.api('/api/bindings', wrap(async data => ({
     bindings: await files.bindings(typeof data.taskId === 'string' && data.taskId ? data.taskId : undefined),
   })));
@@ -237,6 +265,14 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
     const profile = asString(data.profile, 'profile');
     const sessionId = asString(data.sessionId, 'sessionId');
     return dsh.open(profile, sessionId);
+  }));
+
+  app.api('/api/dsh/preview', wrap(async data => {
+    const profile = asString(data.profile, 'profile');
+    const sessionId = asString(data.sessionId, 'sessionId');
+    const rawTurns = data.turns;
+    const turns = typeof rawTurns === 'number' && Number.isFinite(rawTurns) ? rawTurns : undefined;
+    return dsh.preview(profile, sessionId, turns !== undefined ? { turns } : undefined);
   }));
 
   app.api('/api/agy/composer/insert', wrap(async data => {

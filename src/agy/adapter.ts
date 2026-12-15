@@ -9,7 +9,7 @@ import {
   type TaskSessionBinding,
 } from '../types.js';
 import type { AgyPrefs } from './prefs.js';
-import { EMPTY_DSH_SNAPSHOT, type DshSnapshot } from './dsh-ref.js';
+import { EMPTY_DSH_SNAPSHOT, type DshSessionRecap, type DshSnapshot } from './dsh-ref.js';
 import type {
   SessionCapability,
   SessionStatus,
@@ -82,6 +82,7 @@ export interface DshCapability {
   subscribe(listener: () => void): () => void;
   refresh(): Promise<void>;
   open(profile: string, sessionId: string): Promise<{ opened: boolean; app?: string; message?: string }>;
+  preview?(profile: string, sessionId: string, turns?: number): Promise<DshSessionRecap>;
   insertReference(text: string): Promise<{ inserted: boolean; alreadyPresent?: boolean; reason?: string }>;
 }
 
@@ -90,6 +91,7 @@ export interface AgyAdapters {
   sessions: SessionCapability;
   dsh: DshCapability;
   sessionId?: string;
+  revealTask?(id: string): Promise<{ revealed: boolean; path?: string }>;
   getPrefs(): Promise<AgyPrefs>;
   updatePrefs(patch: Partial<AgyPrefs>): Promise<AgyPrefs>;
   dispose(): void;
@@ -308,6 +310,10 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
       requestJson<{ opened: boolean; app?: string; message?: string }>(fetcher, '/api/dsh/open', {
         body: { profile, sessionId: targetSessionId },
       }),
+    preview: (profile, targetSessionId, turns) =>
+      requestJson<DshSessionRecap>(fetcher, '/api/dsh/preview', {
+        body: { profile, sessionId: targetSessionId, ...(turns !== undefined ? { turns } : {}) },
+      }),
     insertReference: text =>
       requestJson<{ inserted: boolean; alreadyPresent?: boolean; reason?: string }>(fetcher, '/api/agy/composer/insert', {
         body: { text, ...(sessionId ? { conversationId: sessionId } : {}) },
@@ -362,6 +368,7 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     sessions,
     dsh,
     sessionId,
+    revealTask: id => requestJson<{ revealed: boolean; path?: string }>(fetcher, '/api/tasks/reveal', { body: { id } }),
     getPrefs: () => requestJson<AgyPrefs>(fetcher, '/api/agy/prefs', { method: 'GET' }),
     updatePrefs: patch => requestJson<AgyPrefs>(fetcher, '/api/agy/prefs', { body: patch }),
     dispose() {

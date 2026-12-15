@@ -1540,6 +1540,7 @@ var require_react = __commonJS({
 });
 
 // src/agy/sidecar.ts
+import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync4, readFileSync as readFileSync3, realpathSync } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { dirname as dirname3, join as join5 } from "node:path";
@@ -4230,6 +4231,83 @@ function normalizeDshPendingKind(raw) {
   return "question";
 }
 __name(normalizeDshPendingKind, "normalizeDshPendingKind");
+function isToolResultLine(text2) {
+  return text2 === "ok" || text2 === "error" || text2.startsWith("ok ") || text2.startsWith("error ");
+}
+__name(isToolResultLine, "isToolResultLine");
+function cleanString(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+__name(cleanString, "cleanString");
+function buildDshSessionRecap(profile, sessionId, raw, requestedTurns) {
+  const safeRequested = Math.max(1, Math.min(20, Math.floor(requestedTurns) || 3));
+  const rawRecords = Array.isArray(raw.records) ? raw.records : [];
+  const drafts = [];
+  let current;
+  const ensureTurn = /* @__PURE__ */ __name((seq) => {
+    if (!current) {
+      current = { assistantParts: [], toolCallCount: 0, toolResultCount: 0, lastSeq: seq };
+      drafts.push(current);
+    }
+    return current;
+  }, "ensureTurn");
+  for (const record of rawRecords) {
+    if (!record || typeof record !== "object") continue;
+    const seq = typeof record.seq === "number" && Number.isFinite(record.seq) ? record.seq : 0;
+    const role = typeof record.role === "string" ? record.role : "";
+    const text2 = typeof record.text === "string" ? record.text.trim() : "";
+    if (role === "user") {
+      if (!text2) continue;
+      current = {
+        userText: text2,
+        assistantParts: [],
+        toolCallCount: 0,
+        toolResultCount: 0,
+        lastSeq: seq
+      };
+      drafts.push(current);
+      continue;
+    }
+    if (role === "assistant") {
+      if (!text2) continue;
+      const turn = ensureTurn(seq);
+      turn.assistantParts.push(text2);
+      turn.lastSeq = Math.max(turn.lastSeq, seq);
+      continue;
+    }
+    if (role === "tool") {
+      const turn = ensureTurn(seq);
+      if (isToolResultLine(text2)) turn.toolResultCount += 1;
+      else turn.toolCallCount += 1;
+      turn.lastSeq = Math.max(turn.lastSeq, seq);
+    }
+  }
+  const nonEmptyTurns = drafts.map((draft) => ({
+    ...draft.userText ? { userText: draft.userText } : {},
+    assistantText: draft.assistantParts.join("\n\n"),
+    toolCount: Math.max(draft.toolCallCount, draft.toolResultCount),
+    lastSeq: draft.lastSeq
+  })).filter((turn) => Boolean(turn.assistantText || turn.userText));
+  const hasMore = nonEmptyTurns.length > safeRequested;
+  const turns = hasMore ? nonEmptyTurns.slice(-safeRequested) : nonEmptyTurns;
+  const touchedFiles = Array.isArray(raw.touchedFiles) ? [...new Set(raw.touchedFiles.filter((item) => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim()))] : [];
+  const lastSeq = typeof raw.lastSeq === "number" && Number.isFinite(raw.lastSeq) ? raw.lastSeq : void 0;
+  return {
+    profile: cleanString(raw.profile) ?? profile,
+    sessionId: cleanString(raw.sessionId) ?? sessionId,
+    ...cleanString(raw.title) ? { title: cleanString(raw.title) } : {},
+    ...cleanString(raw.taskId) ? { taskId: cleanString(raw.taskId) } : {},
+    ...cleanString(raw.cwd) ? { cwd: cleanString(raw.cwd) } : {},
+    ...cleanString(raw.model) ? { model: cleanString(raw.model) } : {},
+    ...cleanString(raw.reasoningEffort) ? { reasoningEffort: cleanString(raw.reasoningEffort) } : {},
+    ...lastSeq !== void 0 ? { lastSeq } : {},
+    touchedFiles,
+    turns,
+    requestedTurns: safeRequested,
+    hasMore
+  };
+}
+__name(buildDshSessionRecap, "buildDshSessionRecap");
 
 // src/agy/dsh-control.ts
 var PREFERRED_PROFILE_ORDER = ["web", "desktop"];
@@ -4374,6 +4452,16 @@ function createDshControlClient(options) {
   const timeoutMs = options?.timeoutMs ?? 1800;
   const discover = options?.discover ?? (() => discoverDshSockets({ dshHome: options?.dshHome, env: options?.env }));
   const fetchSessions = options?.fetchSessions ?? ((socketPath) => requestUnixJson(socketPath, "/v1/sessions", timeoutMs));
+  const fetchMessages = options?.fetchMessages ?? ((socketPath, sessionId, fetchTurns) => {
+    const query = new URLSearchParams({
+      scope: "tail",
+      n: String(fetchTurns),
+      view: "compact",
+      maxChars: "160"
+    });
+    const path = `/v1/sessions/${encodeURIComponent(sessionId)}/messages?${query.toString()}`;
+    return requestUnixJson(socketPath, path, Math.max(timeoutMs, 5e3));
+  });
   const openApp = options?.openApp ?? openDshApplication;
   return {
     async snapshot() {
@@ -4419,6 +4507,15 @@ function createDshControlClient(options) {
     },
     open(profile, sessionId) {
       return openApp(profile, sessionId);
+    },
+    async preview(profile, sessionId, previewOptions) {
+      const requestedTurns = Math.max(1, Math.min(12, Math.floor(previewOptions?.turns ?? 3) || 3));
+      const target = discover().find((item) => item.profile === profile);
+      if (!target) {
+        throw new Error(`DSH (${profile}) \u672A\u8FD0\u884C\u6216\u672A\u542F\u7528\u63A7\u5236\u63A5\u53E3\u3002`);
+      }
+      const raw = await fetchMessages(target.socketPath, sessionId, requestedTurns + 1);
+      return buildDshSessionRecap(profile, sessionId, raw, requestedTurns);
     }
   };
 }
@@ -4507,6 +4604,24 @@ function createConversationServiceClient(options) {
 __name(createConversationServiceClient, "createConversationServiceClient");
 
 // src/agy/sidecar.ts
+async function defaultRevealPath(targetPath) {
+  if (process.platform === "darwin") {
+    await new Promise((resolve2, reject) => {
+      execFile2("open", ["-R", targetPath], { timeout: 3e3 }, (error) => error ? reject(error) : resolve2());
+    });
+    return;
+  }
+  if (process.platform === "win32") {
+    await new Promise((resolve2, reject) => {
+      execFile2("explorer", [`/select,${targetPath}`], { timeout: 3e3 }, (error) => error ? reject(error) : resolve2());
+    });
+    return;
+  }
+  await new Promise((resolve2, reject) => {
+    execFile2("xdg-open", [dirname3(targetPath)], { timeout: 3e3 }, (error) => error ? reject(error) : resolve2());
+  });
+}
+__name(defaultRevealPath, "defaultRevealPath");
 function errorPayload(error) {
   if (error instanceof TaskError) {
     const status = error.code === "version_conflict" ? 409 : error.code === "not_found" ? 404 : 400;
@@ -4644,6 +4759,13 @@ function registerTaskmdSidecar(app, options) {
     const href = asString(data.href, "href");
     return files.attachment(id, href);
   }));
+  app.api("/api/tasks/reveal", wrap(async (data) => {
+    const id = asString(data.id, "id");
+    const record = await files.read(id);
+    const reveal = options.revealPath ?? defaultRevealPath;
+    await reveal(record.path);
+    return { revealed: true, path: record.path };
+  }));
   app.api("/api/bindings", wrap(async (data) => ({
     bindings: await files.bindings(typeof data.taskId === "string" && data.taskId ? data.taskId : void 0)
   })));
@@ -4693,6 +4815,13 @@ function registerTaskmdSidecar(app, options) {
     const profile = asString(data.profile, "profile");
     const sessionId = asString(data.sessionId, "sessionId");
     return dsh.open(profile, sessionId);
+  }));
+  app.api("/api/dsh/preview", wrap(async (data) => {
+    const profile = asString(data.profile, "profile");
+    const sessionId = asString(data.sessionId, "sessionId");
+    const rawTurns = data.turns;
+    const turns = typeof rawTurns === "number" && Number.isFinite(rawTurns) ? rawTurns : void 0;
+    return dsh.preview(profile, sessionId, turns !== void 0 ? { turns } : void 0);
   }));
   app.api("/api/agy/composer/insert", wrap(async (data) => {
     const text2 = asString(data.text, "text");

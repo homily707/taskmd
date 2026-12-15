@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { resolveTaskCodes } from '../core/codes.js';
 import type { TaskSessionBinding } from '../types.js';
 import { agentView, formatDuration, type TaskAgentView } from '../ui/agent-status.js';
 import type { SessionCapability, SessionStatus, TaskPort } from '../ui/port.js';
 import { HomeConfiguration } from '../ui/settings.js';
-import { compareBindings, failure, useAgentView, useTasks } from '../ui/shared.js';
+import { compareBindings, useAgentView, useTasks } from '../ui/shared.js';
 import { styles } from '../ui/styles.js';
 import { TaskOutline } from '../ui/task-outline.js';
 import { TaskDetail } from '../ui/taskmd-app.js';
 import type { DshCapability } from './adapter.js';
+import { buildCollabPrompt, type CollabActionId } from './collab-prompts.js';
+import { DshSessionRecapPanel } from './dsh-recap.js';
 import {
   EMPTY_DSH_SNAPSHOT,
   formatDshSessionReference,
@@ -17,12 +20,14 @@ import {
   type DshSnapshot,
 } from './dsh-ref.js';
 import type { AgyPrefs } from './prefs.js';
+import { TaskContextMenu } from './task-menu.js';
 
 export interface AgyOutlinePaneProps {
   port: TaskPort;
   sessions: SessionCapability;
   dsh?: DshCapability;
   sessionId?: string;
+  revealTask?: (id: string) => Promise<{ revealed: boolean; path?: string }>;
   getPrefs?: () => Promise<AgyPrefs>;
   updatePrefs?: (patch: Partial<AgyPrefs>) => Promise<AgyPrefs>;
 }
@@ -176,14 +181,15 @@ async function copyToClipboard(text: string): Promise<boolean> {
   return false;
 }
 
-export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updatePrefs }: AgyOutlinePaneProps) {
+export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, getPrefs, updatePrefs }: AgyOutlinePaneProps) {
   const { state, error, refresh } = useTasks(port);
   const agyAgent = useAgentView(sessions, port);
   const dshSnapshot = useDshSnapshot(dsh);
   const agent = useMemo(() => mergeCrossAgentView(agyAgent, dshSnapshot), [agyAgent, dshSnapshot]);
   const [selected, setSelected] = useState<string>();
   const [detailTaskId, setDetailTaskId] = useState<string>();
-  const [hint, setHint] = useState('');
+  const [recapTarget, setRecapTarget] = useState<{ session: DshSessionSummary; returnDetailTaskId?: string }>();
+  const [contextMenu, setContextMenu] = useState<{ taskId: string; point: { x: number; y: number } }>();
   const [referencedKey, setReferencedKey] = useState<string>();
   const refTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [autoOpenSidePanel, setAutoOpenSidePanel] = useState(false);
@@ -302,11 +308,9 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
     void updatePrefs({ autoOpenSidePanel: checked })
       .then(saved => {
         setAutoOpenSidePanel(Boolean(saved.autoOpenSidePanel));
-        setHint(saved.autoOpenSidePanel ? '已开启：进入对话自动打开 Taskmd 侧边栏。' : '已关闭自动打开侧边栏。');
       })
-      .catch(cause => {
+      .catch(() => {
         setAutoOpenSidePanel(!checked);
-        setHint(failure(cause));
       })
       .finally(() => setPrefsSaving(false));
   };
@@ -325,6 +329,12 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
     () => (detailRecord ? dshSnapshot.sessions.filter(item => item.taskId === detailRecord.task.id) : []),
     [detailRecord, dshSnapshot.sessions],
   );
+  const activeRecapSession = recapTarget
+    ? (dshByKey.get(recapTarget.session.key) ?? recapTarget.session)
+    : undefined;
+  const contextMenuRecord = contextMenu
+    ? state?.tasks.find(item => item.task.id === contextMenu.taskId)
+    : undefined;
   const activeTaskCount = state?.tasks.filter(item => !item.task.archived).length;
   const highlightedRecord = highlighted ? state?.tasks.find(item => item.task.id === highlighted) : undefined;
 
@@ -334,10 +344,79 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
     }
   }, [detailTaskId, detailRecord, state]);
 
+  useEffect(() => {
+    if (contextMenu && state && !contextMenuRecord) {
+      setContextMenu(undefined);
+    }
+  }, [contextMenu, contextMenuRecord, state]);
+
   const handleOpenTaskDetail = (taskId: string) => {
     setSelected(taskId);
+    setRecapTarget(undefined);
     setDetailTaskId(taskId);
-    setHint('');
+  };
+
+  const handleOpenDshRecap = (session: DshSessionSummary, returnDetailTaskId?: string) => {
+    if (!dsh?.preview) {
+      void handleOpenDsh(session);
+      return;
+    }
+    if (session.taskId) setSelected(session.taskId);
+    setContextMenu(undefined);
+    setRecapTarget({ session, returnDetailTaskId });
+  };
+
+  const handleInsertPrompt = async (promptText: string) => {
+    if (dsh) {
+      try {
+        const result = await dsh.insertReference(promptText);
+        if (result.inserted) return;
+      } catch {
+        // Fall through to clipboard copy.
+      }
+    }
+    await copyToClipboard(promptText);
+  };
+
+  const handleTaskCollab = (taskId: string, action: CollabActionId) => {
+    const record = state?.tasks.find(item => item.task.id === taskId);
+    if (!record) return;
+    const meta = taskMetaById.get(taskId);
+    const prompt = buildCollabPrompt(action, { code: meta?.code, title: record.task.title });
+    void handleInsertPrompt(prompt);
+  };
+
+  const handleRevealTask = async (taskId: string) => {
+    if (!revealTask) return;
+    try {
+      await revealTask(taskId);
+    } catch {
+      // No banner hint in outline pane.
+    }
+  };
+
+  const handleToggleTaskArchive = async (taskId: string) => {
+    const record = state?.tasks.find(item => item.task.id === taskId);
+    if (!record) return;
+    try {
+      await port.updateTask(record.task.id, { archived: !record.task.archived }, record.version);
+      await refresh();
+    } catch {
+      // No banner hint in outline pane.
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    const record = state?.tasks.find(item => item.task.id === taskId);
+    if (!record) return;
+    try {
+      await port.deleteTask(record.task.id, record.version);
+      if (detailTaskId === taskId) setDetailTaskId(undefined);
+      if (selected === taskId) setSelected(undefined);
+      await refresh();
+    } catch {
+      // No banner hint in outline pane.
+    }
   };
 
   const markReferenced = (key: string) => {
@@ -359,7 +438,6 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
       try {
         const result = await dsh.insertReference(refText);
         if (result.inserted) {
-          setHint('');
           markReferenced(session.key);
           return;
         }
@@ -370,9 +448,6 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
     const copied = await copyToClipboard(refText);
     if (copied) {
       markReferenced(session.key);
-      setHint('已复制引用，请按 Cmd+V 粘贴到输入框。');
-    } else {
-      setHint(`请手动复制引用：${refText}`);
     }
   };
 
@@ -380,34 +455,24 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
     if (dsh) {
       try {
         const result = await dsh.open(session.profile, session.sessionId);
-        if (result.opened) {
-          setHint(`已切换到 ${result.app || 'DSH'}，请处理「${session.title || session.sessionId}」。`);
-          return;
-        }
-        const copied = await copyToClipboard(session.sessionId);
-        const baseMsg = result.message || `请切到 DSH (${session.profile}) 窗口处理。`;
-        setHint(copied ? `${baseMsg} 已复制会话 ID：${session.sessionId}` : baseMsg);
+        if (result.opened) return;
+        await copyToClipboard(session.sessionId);
         return;
-      } catch (cause) {
-        setHint(failure(cause));
+      } catch {
         return;
       }
     }
-    const copied = await copyToClipboard(session.sessionId);
-    setHint(copied
-      ? `请切到 DSH (${session.profile}) 处理，已复制会话 ID：${session.sessionId}`
-      : `请切到 DSH (${session.profile}) 处理会话：${session.sessionId}`);
+    await copyToClipboard(session.sessionId);
   };
 
   const handleOpenSession = (taskId: string, targetSessionId: string) => {
     setSelected(taskId);
-    setHint('');
     const dshSession = dshByKey.get(targetSessionId);
     if (dshSession) {
-      void handleOpenDsh(dshSession);
+      handleOpenDshRecap(dshSession);
       return;
     }
-    void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
+    void sessions.open(targetSessionId).catch(() => {});
   };
 
   const handleReferenceSession = (taskId: string, targetSessionId: string) => {
@@ -420,29 +485,63 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
 
   const handleSelect = (taskId: string) => {
     setSelected(taskId);
-    setHint('');
     const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
     if (!targetSessionId) {
       setDetailTaskId(taskId);
       return;
     }
-    void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
+    void sessions.open(targetSessionId).catch(() => {});
   };
 
   const formatDshBadge = (profile?: string) => (showProfileName && profile ? `DSH · ${profile}` : 'DSH');
   const now = Date.now();
+  const isRecapOpen = Boolean(activeRecapSession && dsh);
+  const recapTaskMeta = activeRecapSession?.taskId ? taskMetaById.get(activeRecapSession.taskId) : undefined;
+
+  const menuElement = contextMenu && contextMenuRecord ? (
+    <TaskContextMenu
+      taskCode={taskMetaById.get(contextMenuRecord.task.id)?.code}
+      taskTitle={contextMenuRecord.task.title}
+      archived={contextMenuRecord.task.archived}
+      point={contextMenu.point}
+      showCollab={Boolean(dsh)}
+      canReveal={Boolean(revealTask)}
+      onOpenDetail={() => handleOpenTaskDetail(contextMenuRecord.task.id)}
+      onReveal={revealTask ? () => void handleRevealTask(contextMenuRecord.task.id) : undefined}
+      onCollab={action => handleTaskCollab(contextMenuRecord.task.id, action)}
+      onToggleArchive={() => void handleToggleTaskArchive(contextMenuRecord.task.id)}
+      onDelete={() => void handleDeleteTask(contextMenuRecord.task.id)}
+      onClose={() => setContextMenu(undefined)}
+    />
+  ) : null;
 
   return (
-    <div className="taskmd-app taskmd-full">
+    <div className={`taskmd-app taskmd-full${isRecapOpen ? ' is-recap-open' : ''}`}>
       <style>{styles}</style>
-      {detailRecord && state ? (
+      {isRecapOpen && activeRecapSession && dsh ? (
+        <DshSessionRecapPanel
+          session={activeRecapSession}
+          dsh={dsh}
+          taskCode={recapTaskMeta?.code}
+          taskTitle={recapTaskMeta?.title}
+          showProfileName={showProfileName}
+          referenced={referencedKey === activeRecapSession.key}
+          onBack={() => {
+            const returnDetail = recapTarget?.returnDetailTaskId;
+            setRecapTarget(undefined);
+            if (returnDetail) setDetailTaskId(returnDetail);
+          }}
+          onReference={() => void handleReferenceDsh(activeRecapSession)}
+          onOpenDsh={() => void handleOpenDsh(activeRecapSession)}
+          onCopyText={copyToClipboard}
+        />
+      ) : detailRecord && state ? (
         <div className="taskmd-detail-panel">
           <div className="taskmd-agy-back-bar">
             <button type="button" onClick={() => setDetailTaskId(undefined)}>
               ← 返回任务大纲
             </button>
           </div>
-          {hint && <p className="taskmd-muted" role="status">{hint}</p>}
           <TaskDetail
             key={detailRecord.task.id}
             record={detailRecord}
@@ -469,7 +568,14 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
                       <span className="taskmd-source-tag is-dsh" title={`DSH · ${item.profile}`}>
                         {formatDshBadge(item.profile)}
                       </span>
-                      <span className="taskmd-dsh-detail-title">{item.title || item.sessionId}</span>
+                      <button
+                        type="button"
+                        className="taskmd-dsh-detail-title-btn"
+                        title={`速览「${item.title || item.sessionId}」`}
+                        onClick={() => handleOpenDshRecap(item, detailRecord.task.id)}
+                      >
+                        {item.title || item.sessionId}
+                      </button>
                       <span className={`taskmd-status-text is-${level}`}>{statusLabel}</span>
                       <button type="button" onClick={() => void handleReferenceDsh(item)}>
                         {referencedKey === item.key ? '已引用' : '引用'}
@@ -518,7 +624,6 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
               {error} <button onClick={() => void refresh()}>重试</button>
             </p>
           )}
-          {hint && <p className="taskmd-muted taskmd-agy-hint" role="status">{hint}</p>}
           {(pinnedItems.attention.length > 0 || pinnedItems.running.length > 0) && (
             <section className="taskmd-agy-pinned" aria-label="跨端活跃会话">
               {pinnedItems.attention.length > 0 && (
@@ -542,7 +647,18 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
                               {item.taskCode}
                             </span>
                           )}
-                          <span className="taskmd-agy-attention-title" title={item.title}>{item.title}</span>
+                          {item.dshSession && dsh?.preview ? (
+                            <button
+                              type="button"
+                              className="taskmd-agy-attention-title is-clickable"
+                              title={`速览「${item.title}」`}
+                              onClick={() => handleOpenDshRecap(item.dshSession!)}
+                            >
+                              {item.title}
+                            </button>
+                          ) : (
+                            <span className="taskmd-agy-attention-title" title={item.title}>{item.title}</span>
+                          )}
                           <span className="taskmd-agy-pending-kind">{pendingKindLabel(item.pending)}</span>
                         </div>
                         {item.interactionSummary && (
@@ -568,7 +684,7 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
                               if (item.dshSession) {
                                 void handleOpenDsh(item.dshSession);
                               } else {
-                                void sessions.open(item.sessionId).catch(cause => setHint(failure(cause)));
+                                void sessions.open(item.sessionId).catch(() => {});
                               }
                             }}
                           >
@@ -597,9 +713,9 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
                             : `打开 AGY 对话：${item.title}`}
                           onClick={() => {
                             if (item.dshSession) {
-                              void handleOpenDsh(item.dshSession);
+                              handleOpenDshRecap(item.dshSession);
                             } else {
-                              void sessions.open(item.sessionId).catch(cause => setHint(failure(cause)));
+                              void sessions.open(item.sessionId).catch(() => {});
                             }
                           }}
                         >
@@ -661,6 +777,7 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
                 onOpenSession={handleOpenSession}
                 onReferenceSession={dsh ? handleReferenceSession : undefined}
                 onOpenTask={handleOpenTaskDetail}
+                onTaskContextMenu={(taskId, point) => setContextMenu({ taskId, point })}
                 showSourceBadges={Boolean(dsh)}
                 popoverPlacement="below"
               />
@@ -699,6 +816,7 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updat
           )}
         </>
       )}
+      {menuElement && (typeof document !== 'undefined' ? createPortal(menuElement, document.body) : menuElement)}
     </div>
   );
 }

@@ -23,6 +23,7 @@ export function TaskOutline({
   onOpenSession,
   onReferenceSession,
   onOpenTask,
+  onTaskContextMenu,
   showSourceBadges = false,
   popoverPlacement = 'below',
 }: {
@@ -36,6 +37,7 @@ export function TaskOutline({
   onOpenSession?(taskId: string, sessionId: string): void;
   onReferenceSession?(taskId: string, sessionId: string, status?: SessionStatus): void;
   onOpenTask?(taskId: string): void;
+  onTaskContextMenu?(taskId: string, point: { x: number; y: number }): void;
   showSourceBadges?: boolean;
   popoverPlacement?: SessionPopoverPlacement;
 }) {
@@ -100,16 +102,37 @@ export function TaskOutline({
           onMouseLeave={() => {
             if (onOpenSession) scheduleClose();
           }}
+          onContextMenu={event => {
+            if (!onTaskContextMenu) return;
+            event.preventDefault();
+            clearHover();
+            setPicker(undefined);
+            onTaskContextMenu(task.id, { x: event.clientX, y: event.clientY });
+          }}
         >
           {hasChildren ? <button type="button" className="taskmd-fold" aria-label={`${collapsed.has(task.id) ? '展开' : '收起'} ${task.title}`} aria-expanded={!collapsed.has(task.id)} onClick={() => setCollapsed(previous => {
             const next = new Set(previous); if (next.has(task.id)) next.delete(task.id); else next.add(task.id); return next;
           })}>{collapsed.has(task.id) ? '▸' : '▾'}</button> : <span className="taskmd-fold" aria-hidden="true" />}
           {taskCode && <span className="taskmd-code-badge" title={`任务代号：${taskCode}`}>{taskCode}</span>}
-          <button type="button" className="taskmd-outline-label" aria-current={selected === task.id ? 'page' : undefined} onClick={() => {
-            clearHover();
-            setPicker(undefined);
-            onSelect(task.id);
-          }}>
+          <button
+            type="button"
+            className="taskmd-outline-label"
+            aria-current={selected === task.id ? 'page' : undefined}
+            onClick={() => {
+              clearHover();
+              setPicker(undefined);
+              onSelect(task.id);
+            }}
+            onKeyDown={event => {
+              if (!onTaskContextMenu) return;
+              if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+              event.preventDefault();
+              clearHover();
+              setPicker(undefined);
+              const rect = event.currentTarget.getBoundingClientRect();
+              onTaskContextMenu(task.id, { x: rect.left + 16, y: rect.bottom + 4 });
+            }}
+          >
             <strong>{task.title}</strong>{task.archived && <small>已归档</small>}
           </button>
           {badge ? (

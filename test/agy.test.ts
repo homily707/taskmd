@@ -9,12 +9,16 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { createAgyAdapters, uriToWorkspacePath, type DshCapability, type WindowSidecar } from '../src/agy/adapter.js';
 import { handleBridgeRequest, isMainAntigravityPage } from '../src/agy/cdp-composer.js';
 import { buildComposerInjectionScript } from '../src/agy/composer-script.js';
+import { buildCollabPrompt, COLLAB_ACTIONS } from '../src/agy/collab-prompts.js';
 import { createDshControlClient, discoverDshSockets } from '../src/agy/dsh-control.js';
+import { splitRecapFilePath } from '../src/agy/dsh-recap.js';
 import {
+  buildDshSessionRecap,
   dshSessionKey,
   formatDshSessionReference,
   normalizeDshPendingKind,
   parseDshSessionKey,
+  type DshSessionRecap,
   type DshSnapshot,
 } from '../src/agy/dsh-ref.js';
 import { createConversationServiceClient, mapConversationToStatus, type ConversationServiceClient } from '../src/agy/ls.js';
@@ -1351,6 +1355,7 @@ test('AgyOutlinePane renders cross-agent DSH attention cards, running rows, and 
       await new Promise(resolve => setTimeout(resolve, 10));
     });
     assert.deepEqual(openedDsh, [{ profile: 'desktop', sessionId: 'ses-mig' }]);
+    assert.equal(renderer!.root.findAll(node => node.props.role === 'status').length, 0);
 
     const agyRunningBtn = buttons.find(btn => text(btn).includes('归档方案设计'));
     assert.ok(agyRunningBtn);
@@ -1478,5 +1483,346 @@ test('composer injection script exposes __taskmdInsertText with conversation sco
   } finally {
     if (typeof win.__taskmdCleanup === 'function') (win.__taskmdCleanup as () => void)();
     for (const id of intervals) clearInterval(id);
+  }
+});
+
+test('buildDshSessionRecap groups turns, detects hasMore, deduplicates files, and collab prompts include task code', () => {
+  const recap = buildDshSessionRecap('web', 'ses-42', {
+    title: '兼容性分析',
+    model: 'openai/gpt-6.3-astra',
+    reasoningEffort: 'high',
+    lastSeq: 12,
+    touchedFiles: ['src/files.ts', 'src/codes.ts', 'src/files.ts', ''],
+    records: [
+      { seq: 1, role: 'user', text: '第 1 轮提问' },
+      { seq: 2, role: 'assistant', text: '第 1 轮回答' },
+      { seq: 3, role: 'user', text: '第 2 轮提问' },
+      { seq: 4, role: 'tool', tool: 'Read', text: '{"path":"src/files.ts"}' },
+      { seq: 5, role: 'tool', tool: 'Read', text: 'ok line 1' },
+      { seq: 6, role: 'assistant', text: '第 2 轮回答' },
+      { seq: 7, role: 'user', text: '第 3 轮提问' },
+      { seq: 8, role: 'tool', tool: 'Bash', text: '{"cmd":"npm test"}' },
+      { seq: 9, role: 'tool', tool: 'Bash', text: 'ok 116 passed' },
+      { seq: 10, role: 'assistant', text: '阶段分析' },
+      { seq: 11, role: 'assistant', text: '最终结论：已完成验证。' },
+    ],
+  }, 2);
+
+  assert.equal(recap.hasMore, true);
+  assert.equal(recap.turns.length, 2);
+  assert.deepEqual(recap.touchedFiles, ['src/files.ts', 'src/codes.ts']);
+  assert.equal(recap.turns[0]?.userText, '第 2 轮提问');
+  assert.equal(recap.turns[0]?.toolCount, 1);
+  assert.equal(recap.turns[1]?.userText, '第 3 轮提问');
+  assert.equal(recap.turns[1]?.toolCount, 1);
+  assert.equal(recap.turns[1]?.assistantText, '阶段分析\n\n最终结论：已完成验证。');
+
+  assert.equal(COLLAB_ACTIONS.length, 5);
+  for (const action of COLLAB_ACTIONS) {
+    const prompt = buildCollabPrompt(action.id, { code: 'T8', title: '任务物理归档' });
+    assert.match(prompt, /dsh-collab/);
+    assert.match(prompt, /T8（任务物理归档）/);
+  }
+
+  assert.deepEqual(
+    splitRecapFilePath('/Users/lmh/Library/CloudStorage/GoogleDrive/tasks/dsh-collab/SKILL.md'),
+    { head: '/Users/lmh/Library/CloudStorage/GoogleDrive/tasks', tail: '/dsh-collab/SKILL.md' },
+  );
+  assert.deepEqual(
+    splitRecapFilePath('/Users/lmh/repo/src/agy/dsh-recap.tsx', '/Users/lmh/repo'),
+    { head: 'src', tail: '/agy/dsh-recap.tsx' },
+  );
+  assert.deepEqual(
+    splitRecapFilePath('/a/b/very-long-folder-name-exceeding-limit/target.ts'),
+    { head: '/a/b/very-long-folder-name-exceeding-limit', tail: '/target.ts' },
+  );
+});
+
+test('sidecar exposes /api/dsh/preview over Unix socket and /api/tasks/reveal with trusted path', async () => {
+  const root = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'tm-recap-'));
+  const home = join(root, 'home');
+  const local = join(root, 'local');
+  const dshHome = join(root, 'dsh');
+  const webSockDir = join(dshHome, 'profiles', 'web', 'data', 'taskmd');
+  await mkdir(home, { recursive: true });
+  await mkdir(local, { recursive: true });
+  await mkdir(webSockDir, { recursive: true });
+
+  const requestedPaths: string[] = [];
+  const stopWeb = await startControlServer(webSockDir, async (method, url) => {
+    requestedPaths.push(`${method} ${url.pathname}${url.search}`);
+    if (method === 'GET' && url.pathname === '/v1/sessions/ses-9/messages') {
+      return {
+        profile: 'web',
+        sessionId: 'ses-9',
+        title: '归档方案评估',
+        model: 'openai/gpt-6.3-astra',
+        lastSeq: 8,
+        touchedFiles: ['src/core/files.ts'],
+        records: [
+          { seq: 1, role: 'user', text: '检查编号复用逻辑' },
+          { seq: 2, role: 'assistant', text: '已核实编号扫描范围。' },
+        ],
+      };
+    }
+    return { sessions: [] };
+  });
+
+  const files = new TaskFiles({ localDirectory: local, pollIntervalMs: 60_000 });
+  const revealedPaths: string[] = [];
+  let registration: { bumpRevision(): void; dispose(): void } | undefined;
+  try {
+    await files.init();
+    await files.configure({ homeDirectory: home, homeWorkspaceId: null, tasksDirectory: 'tasks' });
+    const created = await files.create({ title: '归档验证', code: 'T12' });
+
+    const dshClient = createDshControlClient({ dshHome });
+    const fake = createFakeSidecarApp();
+    registration = registerTaskmdSidecar(fake.app, {
+      files,
+      ls: { async listConversations() { return []; }, async getConversation() { return undefined; } },
+      dsh: dshClient,
+      revealPath: async targetPath => { revealedPaths.push(targetPath); },
+    });
+
+    const recap = await fake.invokeApi<DshSessionRecap>('/api/dsh/preview', {
+      profile: 'web',
+      sessionId: 'ses-9',
+      turns: 3,
+    }, 'POST');
+
+    assert.equal(recap.title, '归档方案评估');
+    assert.deepEqual(recap.touchedFiles, ['src/core/files.ts']);
+    assert.equal(recap.turns.length, 1);
+    assert.equal(recap.turns[0]?.assistantText, '已核实编号扫描范围。');
+    assert.equal(recap.hasMore, false);
+    assert.ok(requestedPaths.some(p => p.includes('/v1/sessions/ses-9/messages') && p.includes('n=4') && p.includes('view=compact')));
+
+    const revealed = await fake.invokeApi<{ revealed: boolean; path: string }>(
+      '/api/tasks/reveal',
+      { id: created.task.id },
+      'POST',
+    );
+    assert.equal(revealed.revealed, true);
+    assert.equal(revealed.path, created.path);
+    assert.deepEqual(revealedPaths, [created.path]);
+  } finally {
+    registration?.dispose();
+    files.close();
+    await stopWeb();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('AgyOutlinePane supports task right-click collab menu and restrained DSH session recap', async () => {
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const task: Task = {
+    id: taskId,
+    title: '任务物理归档与编号稳定性',
+    code: 'T8',
+    parent: null,
+    order: 0,
+    archived: false,
+    body: '正文内容',
+  };
+  const record: TaskRecord = { task, version: 'v1', path: '/tmp/tasks/T8' };
+  const state: State = {
+    settings: { homeDirectory: '/tmp', homeWorkspaceId: null, tasksDirectory: 'tasks' },
+    tasks: [record],
+    diagnostics: [],
+  };
+
+  const archivedCalls: Array<{ id: string; changes: TaskChanges }> = [];
+  const revealedIds: string[] = [];
+  const port: TaskPort = {
+    async getState() { return state; },
+    async configure() { return state; },
+    async readTask() { return record; },
+    async createTask() { return record; },
+    async updateTask(id, changes) {
+      archivedCalls.push({ id, changes });
+      return { ...record, task: { ...record.task, ...changes } };
+    },
+    async deleteTask() { return [taskId]; },
+    async readAttachment() { throw new Error('unused'); },
+    subscribe() { return () => {}; },
+  };
+  const sessions: SessionCapability = {
+    async list() { return []; },
+    statuses() { return { get: () => new Map(), subscribe: () => () => {} }; },
+    async open() {},
+    async bind() {},
+    async unbind() {},
+    async workspaces() { return []; },
+  };
+
+  const insertedTexts: string[] = [];
+  const previewCalls: Array<{ profile: string; sessionId: string; turns?: number }> = [];
+  const snapshot: DshSnapshot = {
+    online: true,
+    profiles: [{ profile: 'web', online: true }],
+    checkedAt: Date.now(),
+    sessions: [
+      {
+        key: 'dsh:web:ses-done',
+        profile: 'web',
+        sessionId: 'ses-done',
+        taskId,
+        title: '兼容性分析',
+        model: 'openai/gpt-6.3-astra',
+        live: true,
+        running: true,
+        state: 'running',
+        updatedAt: Date.now() - 45_000,
+      },
+    ],
+  };
+
+  const dsh: DshCapability = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    async refresh() {},
+    async open() { return { opened: false, message: '请切到 DSH Web' }; },
+    async preview(profile, sessionId, turns) {
+      previewCalls.push({ profile, sessionId, turns });
+      return {
+        profile,
+        sessionId,
+        title: '兼容性分析',
+        model: 'openai/gpt-6.3-astra',
+        touchedFiles: ['src/core/files.ts', 'src/core/codes.ts'],
+        turns: [
+          { userText: '先看下扫描边界', assistantText: '旧目录扫描会跳过普通归档。', toolCount: 2, lastSeq: 4 },
+          { userText: '给出最终迁移结论', assistantText: '结论：保留 `.task.json` UUID，并在 `codes.ts` 保留已归档代号。', toolCount: 3, lastSeq: 9 },
+        ],
+        requestedTurns: turns ?? 3,
+        hasMore: (turns ?? 3) <= 3,
+      };
+    },
+    async insertReference(text) {
+      insertedTexts.push(text);
+      return { inserted: true };
+    },
+  };
+
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    await act(async () => {
+      renderer = create(createElement(AgyOutlinePane, {
+        port,
+        sessions,
+        dsh,
+        revealTask: async id => {
+          revealedIds.push(id);
+          return { revealed: true, path: record.path };
+        },
+      }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+
+    const textOf = (node: ReactTestInstance): string =>
+      node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
+
+    // 1. Trigger right-click context menu on the task row.
+    const row = renderer!.root.find(node =>
+      node.type === 'div' && typeof node.props.className === 'string' && node.props.className.includes('taskmd-outline-row'),
+    );
+    await act(async () => {
+      row.props.onContextMenu({ preventDefault() {}, clientX: 40, clientY: 60 });
+    });
+
+    const menuText = textOf(renderer!.root);
+    assert.match(menuText, /与 DSH 协作/);
+    assert.match(menuText, /双方独立出方案/);
+    assert.match(menuText, /委派 DSH 实现/);
+
+    const dualDesignBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).trim() === '双方独立出方案');
+    assert.ok(dualDesignBtn);
+    await act(async () => {
+      dualDesignBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.equal(insertedTexts.length, 1);
+    assert.match(insertedTexts[0]!, /使用 dsh-collab 技能.*T8（任务物理归档与编号稳定性）/);
+    assert.equal(renderer!.root.findAll(node => node.props.role === 'status').length, 0);
+
+    // Re-open menu and test Finder reveal + Archive.
+    await act(async () => {
+      row.props.onContextMenu({ preventDefault() {}, clientX: 40, clientY: 60 });
+    });
+    const revealBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).includes('显示'));
+    assert.ok(revealBtn);
+    await act(async () => {
+      revealBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.deepEqual(revealedIds, [taskId]);
+
+    await act(async () => {
+      row.props.onContextMenu({ preventDefault() {}, clientX: 40, clientY: 60 });
+    });
+    const archiveBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).trim() === '归档');
+    assert.ok(archiveBtn);
+    await act(async () => {
+      archiveBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.deepEqual(archivedCalls, [{ id: taskId, changes: { archived: true } }]);
+    assert.equal(renderer!.root.findAll(node => node.props.role === 'status').length, 0);
+
+    // 2. Click the DSH session row to open the restrained recap panel.
+    const dshSessionBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).includes('兼容性分析'));
+    assert.ok(dshSessionBtn);
+    await act(async () => {
+      dshSessionBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+
+    assert.equal(previewCalls.length, 1);
+    assert.deepEqual(previewCalls[0], { profile: 'web', sessionId: 'ses-done', turns: 3 });
+
+    const recapText = textOf(renderer!.root);
+    assert.match(recapText, /改动文件 · 2/);
+    assert.match(recapText, /保留.*UUID/);
+    assert.match(recapText, /更早对话 · 1 轮/);
+    assert.match(recapText, /加载更早对话/);
+
+    // Verify scroll container exists with recap-open layout.
+    const recapShell = renderer!.root.find(node =>
+      node.type === 'div' && typeof node.props.className === 'string' && node.props.className.includes('is-recap-open'),
+    );
+    assert.ok(recapShell);
+    const scrollArea = renderer!.root.find(node =>
+      node.type === 'div' && typeof node.props.className === 'string' && node.props.className.includes('taskmd-recap-scroll'),
+    );
+    assert.ok(scrollArea);
+
+    // Load more turns & reference session from recap footer.
+    const loadMoreBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).trim() === '加载更早对话');
+    assert.ok(loadMoreBtn);
+    await act(async () => {
+      loadMoreBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.equal(previewCalls.length, 2);
+    assert.equal(previewCalls[1]?.turns, 8);
+
+    const refSessionBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).trim() === '引用会话');
+    assert.ok(refSessionBtn);
+    await act(async () => {
+      refSessionBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.equal(insertedTexts.at(-1), '@dsh-session(web, ses-done, "兼容性分析")');
+
+    // Return to outline.
+    const backBtn = renderer!.root.findAllByType('button').find(btn => textOf(btn).includes('← 返回'));
+    assert.ok(backBtn);
+    await act(async () => {
+      backBtn!.props.onClick();
+    });
+    assert.match(textOf(renderer!.root), /任务物理归档与编号稳定性/);
+  } finally {
+    renderer?.unmount();
   }
 });
