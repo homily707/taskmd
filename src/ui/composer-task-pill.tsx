@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import type { State, TaskRecord, TaskSessionBinding } from '../types.js';
 import type { SessionCapability, TaskPort } from './port.js';
 import { initialPrompt } from '../core/prompt.js';
-import { resolveTaskCodes } from '../core/codes.js';
 import { failure, isTransientTransportError } from './shared.js';
+import { outlineRows } from './outline-model.js';
 
 interface DraftSpan { start: number; end: number; draftRev: number }
 /** The composer actions this picker needs; the Session supplies the real ones. */
@@ -56,22 +56,11 @@ export async function bindTaskToSession(
   return 'prompt-inserted';
 }
 
-/** Depth of one Task inside the outline, clamped for display indentation. */
-function depthsOf(tasks: TaskRecord[]): Map<string, number> {
-  const parents = new Map(tasks.map(item => [item.task.id, item.task.parent]));
-  const depths = new Map<string, number>();
-  for (const { task } of tasks) {
-    let depth = 0;
-    let current = task.parent;
-    const seen = new Set([task.id]);
-    while (current && !seen.has(current) && depth < 8) {
-      seen.add(current);
-      depth += 1;
-      current = parents.get(current) ?? null;
-    }
-    depths.set(task.id, depth);
-  }
-  return depths;
+/** Task picker order: outline tree order, with summary included in search. */
+export function taskPickerRows(records: TaskRecord[], query = '') {
+  const needle = query.trim().toLocaleLowerCase();
+  return outlineRows(records, new Set(), false, query, (task, code) =>
+    `${code} ${task.title} ${task.summary ?? ''}`.toLocaleLowerCase().includes(needle));
 }
 
 const css = `
@@ -284,13 +273,11 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
     }
   };
 
-  const tasks = (state?.tasks ?? []).filter(item => !item.task.archived);
-  const codes = resolveTaskCodes((state?.tasks ?? []).map(item => item.task));
+  const allTasks = state?.tasks ?? [];
+  const tasks = allTasks.filter(item => !item.task.archived);
   const needle = query.trim().toLocaleLowerCase();
-  const matches = needle
-    ? tasks.filter(item => `${codes.get(item.task.id) ?? ''} ${item.task.title} ${item.task.summary ?? ''}`.toLocaleLowerCase().includes(needle))
-    : tasks;
-  const depths = depthsOf(tasks);
+  const rows = taskPickerRows(allTasks, query);
+  const recordsById = new Map(allTasks.map(item => [item.task.id, item]));
   const hasExact = !!needle && tasks.some(item => item.task.title.toLocaleLowerCase() === needle);
   const homeReady = !!state?.settings.homeDirectory;
 
@@ -317,20 +304,21 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
             onClick={() => void create()}>
             <span className="tm-ctp-item-title">+ 新建任务文件夹「{query.trim()}」并关联</span>
           </button>}
-          {matches.map(record => {
-            const current = record.task.id === boundId;
-            const depth = Math.min(depths.get(record.task.id) ?? 0, 4);
-            return <button key={record.task.id} type="button" disabled={busy}
+          {rows.map(({ task, code: taskCode, depth }) => {
+            const record = recordsById.get(task.id)!;
+            const current = task.id === boundId;
+            const cappedDepth = Math.min(depth, 4);
+            return <button key={task.id} type="button" disabled={busy}
               className={`tm-ctp-item${current ? ' is-current' : ''}`}
-              style={depth ? { paddingLeft: 8 + depth * 12 } : undefined}
-              title={record.task.summary || record.path}
-              onClick={() => void bind(record.task.id, blank)}>
-              {codes.get(record.task.id) && <span className="tm-ctp-code">{codes.get(record.task.id)}</span>}
-              <span className="tm-ctp-item-title">{record.task.title}</span>
+              style={cappedDepth ? { paddingLeft: 8 + cappedDepth * 12 } : undefined}
+              title={task.summary || record.path}
+              onClick={() => void bind(task.id, blank)}>
+              {taskCode && <span className="tm-ctp-code">{taskCode}</span>}
+              <span className="tm-ctp-item-title">{task.title}</span>
               {current && <span className="tm-ctp-item-hint">当前</span>}
             </button>;
           })}
-          {!loading && !matches.length && <p className="tm-ctp-muted">
+          {!loading && !rows.length && <p className="tm-ctp-muted">
             {!homeReady ? '尚未配置 Home。请先在任务面板选择 Home。' : tasks.length ? '无匹配任务。' : '还没有任务，输入标题即可新建。'}
           </p>}
           {loading && !state && <p className="tm-ctp-muted">正在读取任务…</p>}

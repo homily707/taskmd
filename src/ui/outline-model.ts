@@ -3,7 +3,13 @@ import { resolveTaskCodes } from '../core/codes.js';
 import { compareTasks } from './shared.js';
 
 /** Archived ancestors hide their whole branch, including during search. */
-export function outlineRows(records: TaskRecord[], collapsed = new Set<string>(), showArchived = false, query = '') {
+export function outlineRows(
+  records: TaskRecord[],
+  collapsed = new Set<string>(),
+  showArchived = false,
+  query = '',
+  matcher?: (task: Task, code: string) => boolean,
+) {
   const tasks = records.map(record => record.task);
   const codes = resolveTaskCodes(tasks);
   const byId = new Map(tasks.map(task => [task.id, task]));
@@ -18,7 +24,8 @@ export function outlineRows(records: TaskRecord[], collapsed = new Set<string>()
   });
   const matching = new Set<string>();
   const needle = query.trim().toLocaleLowerCase();
-  for (const task of visible) if (`${codes.get(task.id) ?? ''} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle)) {
+  const matches = matcher ?? ((task: Task) => `${codes.get(task.id) ?? ''} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle));
+  for (const task of visible) if (matches(task, codes.get(task.id) ?? '')) {
     let cursor: Task | undefined = task;
     while (cursor && !matching.has(cursor.id)) { matching.add(cursor.id); cursor = cursor.parent ? byId.get(cursor.parent) : undefined; }
   }

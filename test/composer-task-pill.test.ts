@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TaskRecord, TaskSessionBinding } from '../src/types.js';
-import { bindTaskToSession, type DraftActions } from '../src/ui/composer-task-pill.js';
+import { bindTaskToSession, taskPickerRows, type DraftActions } from '../src/ui/composer-task-pill.js';
 
 function record(id = 'task-1'): TaskRecord {
   return {
@@ -75,6 +75,25 @@ test('selected text is never replaced by a prompt', async () => {
   assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', 'user selection', { prompt: true }), 'draft-changed');
   assert.equal(f.calls.includes('insert'), false);
   assert.equal(f.bound.length, 1);
+});
+
+test('composer task picker lists each parent with its own children in outline order', () => {
+  const task = (id: string, title: string, parent: string | null, order: number, summary?: string): TaskRecord => ({
+    task: { id, title, parent, order, archived: false, body: '', code: id.toUpperCase(), summary },
+    version: 'v1',
+    path: `/home/tasks/${id}`,
+  });
+  const records = [
+    task('ob', 'OB', null, 0), task('t1', 'T1', null, 0),
+    task('t1.1', 'T1.1', 't1', 0), task('ob.1', 'OB.1', 'ob', 0),
+    task('t1.2', 'T1.2', 't1', 1), task('ob.2', 'OB.2', 'ob', 1),
+    task('ob.3', 'OB.3', 'ob', 2), task('t1.3', 'T1.3', 't1', 2),
+  ];
+  assert.deepEqual(taskPickerRows(records).map(row => row.task.id), [
+    'ob', 'ob.1', 'ob.2', 'ob.3', 't1', 't1.1', 't1.2', 't1.3',
+  ]);
+  assert.deepEqual(taskPickerRows(records, 'T1.2').map(row => row.task.id), ['t1', 't1.2']);
+  assert.deepEqual(taskPickerRows([task('a', 'A', null, 0, 'find me')], 'find me').map(row => row.task.id), ['a']);
 });
 
 test('pill shows the bound task title and falls back to the picker label', async () => {

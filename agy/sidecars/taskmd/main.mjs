@@ -2780,7 +2780,7 @@ var import_react = __toESM(require_react(), 1);
 var compareTasks = /* @__PURE__ */ __name((a, b) => a.order - b.order || a.id.localeCompare(b.id), "compareTasks");
 
 // src/ui/outline-model.ts
-function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "") {
+function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", matcher) {
   const tasks = records.map((record) => record.task);
   const codes = resolveTaskCodes(tasks);
   const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -2796,7 +2796,8 @@ function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchive
   });
   const matching = /* @__PURE__ */ new Set();
   const needle = query.trim().toLocaleLowerCase();
-  for (const task of visible) if (`${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle)) {
+  const matches = matcher ?? ((task) => `${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle));
+  for (const task of visible) if (matches(task, codes.get(task.id) ?? "")) {
     let cursor = task;
     while (cursor && !matching.has(cursor.id)) {
       matching.add(cursor.id);
