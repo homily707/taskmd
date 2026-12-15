@@ -16664,8 +16664,7 @@
     port,
     sessions,
     onChanged,
-    workspaceLabel = "DSH \u5DE5\u4F5C\u533A",
-    showInboxHint = true
+    workspaceLabel = "DSH \u5DE5\u4F5C\u533A"
   }) {
     const [workspaceId, setWorkspaceId] = (0, import_react7.useState)(settings.homeWorkspaceId ?? (settings.homeDirectory || ""));
     const [directory, setDirectory] = (0, import_react7.useState)(settings.tasksDirectory);
@@ -16712,14 +16711,6 @@
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
-      ] }),
-      showInboxHint && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("p", { className: "taskmd-muted", children: [
-        "\u5C06 JSON \u4F1A\u8BDD\u8BF7\u6C42\u653E\u5165 ",
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("code", { children: [
-          directory.trim() || "tasks",
-          "/inbox/"
-        ] }),
-        "\uFF0C\u4F1A\u81EA\u52A8\u521B\u5EFA\u4E00\u4E2A Session\uFF08\u53EF\u6307\u5B9A\u4ED3\u5E93\u3001Agent preset\u3001\u6A21\u578B\u3001\u521D\u59CB Prompt \u548C\u53EF\u9009\u4EFB\u52A1\u7ED1\u5B9A\uFF09\u3002"
       ] }),
       (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
       workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
@@ -17485,8 +17476,7 @@
             port,
             sessions,
             onChanged: refresh,
-            workspaceLabel: "\u5DE5\u4F5C\u533A",
-            showInboxHint: false
+            workspaceLabel: "\u5DE5\u4F5C\u533A"
           }
         ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-outline-only", children: [
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
@@ -17511,8 +17501,7 @@
               port,
               sessions,
               onChanged: refresh,
-              workspaceLabel: "\u5DE5\u4F5C\u533A",
-              showInboxHint: false
+              workspaceLabel: "\u5DE5\u4F5C\u533A"
             },
             `${state.settings.homeDirectory}:${state.settings.tasksDirectory}`
           ),

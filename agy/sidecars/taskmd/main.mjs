@@ -117,8 +117,8 @@ var require_react_production = __commonJS({
       return ReactElement(oldElement.type, newKey, oldElement.props);
     }
     __name(cloneAndReplaceKey, "cloneAndReplaceKey");
-    function isValidElement(object3) {
-      return "object" === typeof object3 && null !== object3 && object3.$$typeof === REACT_ELEMENT_TYPE;
+    function isValidElement(object2) {
+      return "object" === typeof object2 && null !== object2 && object2.$$typeof === REACT_ELEMENT_TYPE;
     }
     __name(isValidElement, "isValidElement");
     function escape(key) {
@@ -733,8 +733,8 @@ var require_react_development = __commonJS({
         isValidElement(node) ? node._store && (node._store.validated = 1) : "object" === typeof node && null !== node && node.$$typeof === REACT_LAZY_TYPE && ("fulfilled" === node._payload.status ? isValidElement(node._payload.value) && node._payload.value._store && (node._payload.value._store.validated = 1) : node._store && (node._store.validated = 1));
       }
       __name(validateChildKeys, "validateChildKeys");
-      function isValidElement(object3) {
-        return "object" === typeof object3 && null !== object3 && object3.$$typeof === REACT_ELEMENT_TYPE;
+      function isValidElement(object2) {
+        return "object" === typeof object2 && null !== object2 && object2.$$typeof === REACT_ELEMENT_TYPE;
       }
       __name(isValidElement, "isValidElement");
       function escape(key) {
@@ -1542,13 +1542,13 @@ var require_react = __commonJS({
 // src/agy/sidecar.ts
 import { existsSync as existsSync3, readFileSync as readFileSync3, realpathSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { dirname as dirname3, join as join5 } from "node:path";
+import { dirname as dirname3, join as join4 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // src/core/files.ts
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir as readdir2, realpath, rename, stat as stat2, unlink } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute as isAbsolute2, join as join2, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 
 // src/types.ts
@@ -1711,103 +1711,6 @@ function validateChanges(changes) {
 }
 __name(validateChanges, "validateChanges");
 
-// src/core/session-inbox.ts
-import { readFile, readdir, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-var MAX_REQUEST = 256 * 1024;
-var FIELDS = /* @__PURE__ */ new Set(["version", "workspaceId", "cwd", "agentPreset", "model", "taskId", "prompt"]);
-var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-var messageOf = /* @__PURE__ */ __name((error) => error instanceof Error ? error.message : String(error), "messageOf");
-function object(value) {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-__name(object, "object");
-function invalid2(message) {
-  throw new TaskError("invalid_request", message);
-}
-__name(invalid2, "invalid");
-function nonEmpty(value, name) {
-  if (typeof value !== "string" || !value.trim()) invalid2(`"${name}" must be a nonempty string.`);
-  return value;
-}
-__name(nonEmpty, "nonEmpty");
-function optionalString(value, name) {
-  if (value === void 0) return void 0;
-  return nonEmpty(value, name);
-}
-__name(optionalString, "optionalString");
-function parseModel(value) {
-  if (!object(value)) invalid2('"model" must be an object.');
-  for (const key of Object.keys(value)) if (!["provider", "model", "reasoningEffort"].includes(key)) invalid2(`Unknown model field: ${key}.`);
-  return {
-    provider: nonEmpty(value.provider, "model.provider"),
-    model: nonEmpty(value.model, "model.model"),
-    ...value.reasoningEffort !== void 0 ? { reasoningEffort: nonEmpty(value.reasoningEffort, "model.reasoningEffort") } : {}
-  };
-}
-__name(parseModel, "parseModel");
-function parseSessionRequest(content) {
-  let data;
-  try {
-    data = JSON.parse(content);
-  } catch {
-    invalid2("Request must be valid JSON.");
-  }
-  if (!object(data)) invalid2("Request must be a JSON object.");
-  for (const key of Object.keys(data)) if (!FIELDS.has(key)) invalid2(`Unknown field: ${key}.`);
-  if (data.version !== 1) invalid2('"version" must be 1.');
-  const workspaceId = optionalString(data.workspaceId, "workspaceId");
-  const cwd = optionalString(data.cwd, "cwd");
-  if (cwd !== void 0 && (!isAbsolute(cwd) || cwd.includes("\0"))) invalid2('"cwd" must be an absolute path.');
-  if (workspaceId === void 0 === (cwd === void 0)) invalid2('Provide exactly one of "workspaceId" or "cwd".');
-  const taskId = data.taskId === void 0 ? void 0 : nonEmpty(data.taskId, "taskId");
-  if (taskId !== void 0 && !UUID.test(taskId)) invalid2('"taskId" must be a task UUID.');
-  const prompt = data.prompt === void 0 ? void 0 : data.prompt;
-  if (prompt !== void 0 && typeof prompt !== "string") invalid2('"prompt" must be a string.');
-  return {
-    version: 1,
-    ...workspaceId !== void 0 ? { workspaceId } : {},
-    ...cwd !== void 0 ? { cwd } : {},
-    ...data.agentPreset !== void 0 ? { agentPreset: nonEmpty(data.agentPreset, "agentPreset") } : {},
-    ...data.model !== void 0 ? { model: parseModel(data.model) } : {},
-    ...taskId !== void 0 ? { taskId } : {},
-    ...prompt !== void 0 && prompt !== "" ? { prompt } : {}
-  };
-}
-__name(parseSessionRequest, "parseSessionRequest");
-async function scanSessionInbox(directory) {
-  const result = { entries: [], diagnostics: [] };
-  if (!directory) return result;
-  let names;
-  try {
-    names = (await readdir(directory)).sort();
-  } catch (error) {
-    if (error.code === "ENOENT") return result;
-    throw error;
-  }
-  for (const name of names) {
-    if (!name.endsWith(".json") || name.startsWith(".")) continue;
-    const path = join(directory, name);
-    try {
-      const info = await stat(path);
-      if (!info.isFile()) continue;
-      if (info.size > MAX_REQUEST) throw new TaskError("file_too_large", `Request exceeds ${MAX_REQUEST} bytes.`);
-      let content;
-      try {
-        content = utf8.decode(await readFile(path));
-      } catch (error) {
-        if (error instanceof TypeError) throw new TaskError("invalid_encoding", "Request must contain UTF-8 text.");
-        throw error;
-      }
-      result.entries.push({ name, path, content, version: hash(content), request: parseSessionRequest(content) });
-    } catch (error) {
-      result.diagnostics.push({ path, message: messageOf(error) });
-    }
-  }
-  return result;
-}
-__name(scanSessionInbox, "scanSessionInbox");
-
 // src/core/files.ts
 var defaults = { homeDirectory: "", homeWorkspaceId: null, tasksDirectory: "tasks" };
 var INBOX_DIRECTORY = "inbox";
@@ -1818,7 +1721,7 @@ var TASK_META_CONFLICT = /^\.task(?:\s*\(\d+\)|\s+\([^)]*conflict[^)]*\)|\.sync-
 var MAX_LOCAL = 4 * 1024 * 1024;
 var MAX_DOCUMENT = 1024 * 1024;
 var MAX_ATTACHMENT = 8 * 1024 * 1024;
-var utf82 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 var pending = Promise.resolve();
 function serialized(operation) {
   const result = pending.then(operation, operation);
@@ -1833,7 +1736,7 @@ function code(error) {
 __name(code, "code");
 function within(root, target) {
   const suffix = relative(root, target);
-  return suffix === "" || !isAbsolute2(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
+  return suffix === "" || !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
 }
 __name(within, "within");
 var ID_LENGTHS = [8, 12, 16, 20, 32, 36];
@@ -1860,16 +1763,16 @@ function taskFolderName(title, id, idLength = 8) {
   return id ? `${base}--${id.slice(0, idLength)}` : base;
 }
 __name(taskFolderName, "taskFolderName");
-function object2(value) {
+function object(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-__name(object2, "object");
+__name(object, "object");
 function settingsOf(value) {
-  if (!object2(value) || typeof value.homeDirectory !== "string" || value.homeDirectory !== "" && (!isAbsolute2(value.homeDirectory) || value.homeDirectory.includes("\0")) || !(value.homeWorkspaceId === null || typeof value.homeWorkspaceId === "string")) {
+  if (!object(value) || typeof value.homeDirectory !== "string" || value.homeDirectory !== "" && (!isAbsolute(value.homeDirectory) || value.homeDirectory.includes("\0")) || !(value.homeWorkspaceId === null || typeof value.homeWorkspaceId === "string")) {
     throw new TaskError("invalid_settings", "Home must be an absolute workspace directory.");
   }
   const tasksDirectory = value.tasksDirectory ?? "tasks";
-  if (typeof tasksDirectory !== "string" || !tasksDirectory.trim() || isAbsolute2(tasksDirectory) || /[\\\0:]/.test(tasksDirectory) || tasksDirectory.split("/").some((part) => part === ".." || part === ".")) {
+  if (typeof tasksDirectory !== "string" || !tasksDirectory.trim() || isAbsolute(tasksDirectory) || /[\\\0:]/.test(tasksDirectory) || tasksDirectory.split("/").some((part) => part === ".." || part === ".")) {
     throw new TaskError("invalid_settings", "Tasks directory must be a relative directory within Home.");
   }
   return {
@@ -1911,7 +1814,7 @@ async function bytes(path, limit) {
 __name(bytes, "bytes");
 async function text(path, limit) {
   try {
-    return utf82.decode(await bytes(path, limit));
+    return utf8.decode(await bytes(path, limit));
   } catch (error) {
     if (error instanceof TypeError) throw new TaskError("invalid_encoding", "File must contain UTF-8 text.");
     throw error;
@@ -1929,7 +1832,7 @@ async function json(path) {
 }
 __name(json, "json");
 async function atomicWrite(path, content, beforeCommit) {
-  const temp = join2(dirname(path), `.taskmd-${randomUUID()}.tmp`);
+  const temp = join(dirname(path), `.taskmd-${randomUUID()}.tmp`);
   try {
     const file = await open(temp, "wx", 384);
     try {
@@ -1970,7 +1873,7 @@ function parseMeta(raw, title) {
   } catch {
     throw new TaskError("invalid_document", "Invalid .task.json metadata.");
   }
-  if (!object2(data)) throw new TaskError("invalid_document", ".task.json must be a JSON object.");
+  if (!object(data)) throw new TaskError("invalid_document", ".task.json must be a JSON object.");
   const rawCode = data.code;
   const parsedCode = typeof rawCode === "string" ? rawCode.trim() ? normalizeTaskCode(rawCode) : void 0 : rawCode;
   const meta = {
@@ -2019,14 +1922,13 @@ var TaskFiles = class {
   settings = { ...defaults };
   home = "";
   directory = "";
-  inbox = "";
   listeners = /* @__PURE__ */ new Set();
   timer;
   fingerprint;
   polling = false;
   closed = false;
   constructor(options) {
-    if (!options.localDirectory || !isAbsolute2(options.localDirectory)) throw new TaskError("invalid_settings", "Local directory must be absolute.");
+    if (!options.localDirectory || !isAbsolute(options.localDirectory)) throw new TaskError("invalid_settings", "Local directory must be absolute.");
     this.localDirectory = resolve(options.localDirectory);
     this.pollIntervalMs = Math.max(250, Math.round(options.pollIntervalMs ?? 2e3));
   }
@@ -2086,53 +1988,39 @@ var TaskFiles = class {
   }
   async prepare() {
     await mkdir(this.localDirectory, { recursive: true, mode: 448 });
-    this.settings = settingsOf(await json(join2(this.localDirectory, "settings.json")) ?? defaults);
+    this.settings = settingsOf(await json(join(this.localDirectory, "settings.json")) ?? defaults);
     const paths = await this.paths(this.settings);
     this.home = paths.home;
     this.directory = paths.directory;
-    this.inbox = paths.inbox;
   }
   async paths(settings) {
-    if (!settings.homeDirectory) return { home: "", directory: "", inbox: "" };
+    if (!settings.homeDirectory) return { home: "", directory: "" };
     const home = await realpath(settings.homeDirectory);
-    if (!(await stat2(home)).isDirectory()) throw new TaskError("invalid_settings", "Home must be a directory.");
+    if (!(await stat(home)).isDirectory()) throw new TaskError("invalid_settings", "Home must be a directory.");
     let directory = home;
     for (const part of settings.tasksDirectory.split("/").filter(Boolean)) {
-      const candidate = join2(directory, part);
+      const candidate = join(directory, part);
       try {
         await mkdir(candidate);
       } catch (error) {
         if (code(error) !== "EEXIST") throw error;
       }
       directory = await realpath(candidate);
-      if (!within(home, directory) || directory === home || !(await stat2(directory)).isDirectory()) {
+      if (!within(home, directory) || directory === home || !(await stat(directory)).isDirectory()) {
         throw new TaskError("path_outside_home", "Tasks directory must resolve within Home.");
       }
     }
     if (directory === home) throw new TaskError("invalid_settings", "Tasks directory must be below Home.");
-    let inbox = directory;
-    for (const part of INBOX_DIRECTORY.split("/")) {
-      const candidate = join2(inbox, part);
-      try {
-        await mkdir(candidate);
-      } catch (error) {
-        if (code(error) !== "EEXIST") throw error;
-      }
-      inbox = await realpath(candidate);
-      if (!within(directory, inbox) || inbox === directory || !(await stat2(inbox)).isDirectory()) {
-        throw new TaskError("path_outside_home", "Inbox directory must resolve within the tasks directory.");
-      }
-    }
     const local = await realpath(this.localDirectory);
     if (within(directory, local) || within(local, directory)) throw new TaskError("invalid_settings", "Tasks and local settings directories must be separate.");
-    return { home, directory, inbox };
+    return { home, directory };
   }
   configured() {
     if (!this.directory) throw new TaskError("not_configured", "Choose a Home workspace first.");
   }
   async assertDirectory() {
     const paths = await this.paths(this.settings);
-    if (paths.home !== this.home || paths.directory !== this.directory || paths.inbox !== this.inbox) throw new TaskError("path_changed", "Home or tasks directory changed during the operation.");
+    if (paths.home !== this.home || paths.directory !== this.directory) throw new TaskError("path_changed", "Home or tasks directory changed during the operation.");
   }
   /**
    * Visit task folders. A task lives directly below the tasks directory, or
@@ -2143,7 +2031,7 @@ var TaskFiles = class {
   async walkSubdirs(dirPath, topLevel, visit) {
     let entries;
     try {
-      entries = await readdir2(dirPath, { withFileTypes: true });
+      entries = await readdir(dirPath, { withFileTypes: true });
     } catch (error) {
       if (code(error) === "ENOENT") return;
       throw error;
@@ -2152,7 +2040,7 @@ var TaskFiles = class {
     for (const entry of entries) {
       if (!entry.isDirectory() || !isTaskDirectoryName(entry.name)) continue;
       if (topLevel && (entry.name === INBOX_DIRECTORY || entry.name === DELETED_DIRECTORY)) continue;
-      const childPath = join2(dirPath, entry.name);
+      const childPath = join(dirPath, entry.name);
       if (await visit(childPath, entry.name, topLevel)) await this.walkSubdirs(childPath, false, visit);
     }
   }
@@ -2162,7 +2050,7 @@ var TaskFiles = class {
   /** Detect cloud-sync conflict copies of `.task.json` (e.g. `.task (1).json`). */
   async findMetaConflict(dirPath) {
     try {
-      const names = await readdir2(dirPath);
+      const names = await readdir(dirPath);
       names.sort((a, b) => a.localeCompare(b));
       return names.find((name) => TASK_META_CONFLICT.test(name));
     } catch {
@@ -2171,7 +2059,7 @@ var TaskFiles = class {
   }
   async readOptionalReadme(dirPath) {
     try {
-      return await text(join2(dirPath, TASK_README_FILE), MAX_DOCUMENT);
+      return await text(join(dirPath, TASK_README_FILE), MAX_DOCUMENT);
     } catch (error) {
       if (code(error) === "ENOENT") return "";
       throw error;
@@ -2179,7 +2067,7 @@ var TaskFiles = class {
   }
   async readFolderRecord(dirPath) {
     const title = basename(dirPath);
-    const rawMeta = await text(join2(dirPath, TASK_META_FILE), MAX_LOCAL);
+    const rawMeta = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
     const meta = parseMeta(rawMeta, title);
     const body = await this.readOptionalReadme(dirPath);
     const task = {
@@ -2199,7 +2087,7 @@ var TaskFiles = class {
     };
   }
   async scan() {
-    const state = { settings: { ...this.settings }, tasks: [], diagnostics: [], inbox: { directory: INBOX_DIRECTORY, pending: 0, diagnostics: [] } };
+    const state = { settings: { ...this.settings }, tasks: [], diagnostics: [] };
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = /* @__PURE__ */ new Map();
@@ -2221,7 +2109,7 @@ var TaskFiles = class {
           message: `Cloud sync conflict copy ${conflict} exists; resolve the conflict copy before editing ${TASK_META_FILE}.`
         });
       }
-      if (!await exists(join2(dirPath, TASK_META_FILE))) {
+      if (!await exists(join(dirPath, TASK_META_FILE))) {
         return false;
       }
       let record;
@@ -2252,39 +2140,13 @@ var TaskFiles = class {
     }
     return state;
   }
-  async statePrepared() {
-    const state = await this.scan();
-    const inbox = await scanSessionInbox(this.inbox);
-    state.inbox = { directory: INBOX_DIRECTORY, pending: inbox.entries.length, diagnostics: inbox.diagnostics };
-    return state;
-  }
   async snapshotFingerprint() {
-    const inbox = await scanSessionInbox(this.inbox);
-    return hash(JSON.stringify([
-      await this.scan(),
-      await this.bindingData(),
-      inbox.entries.map((entry) => [entry.name, entry.version]),
-      inbox.diagnostics.map((item) => [item.path, item.message])
-    ]));
-  }
-  /** Valid JSON Session requests waiting in the inbox; malformed files stay there with diagnostics. */
-  sessionInbox() {
-    return serialized(async () => {
-      await this.prepare();
-      return scanSessionInbox(this.inbox);
-    });
-  }
-  /** Absolute inbox path (empty when Home is not configured). */
-  inboxPath() {
-    return serialized(async () => {
-      await this.prepare();
-      return this.inbox;
-    });
+    return hash(JSON.stringify([await this.scan(), await this.bindingData()]));
   }
   state() {
     return serialized(async () => {
       await this.prepare();
-      return this.statePrepared();
+      return this.scan();
     });
   }
   configure(settings) {
@@ -2292,12 +2154,11 @@ var TaskFiles = class {
       await this.prepareLocal();
       const next = settingsOf(settings);
       const paths = await this.paths(next);
-      await writeJson(join2(this.localDirectory, "settings.json"), next);
+      await writeJson(join(this.localDirectory, "settings.json"), next);
       this.settings = next;
       this.home = paths.home;
       this.directory = paths.directory;
-      this.inbox = paths.inbox;
-      const state = await this.statePrepared();
+      const state = await this.scan();
       this.notify();
       return state;
     });
@@ -2310,9 +2171,9 @@ var TaskFiles = class {
     const short = id.slice(0, 8);
     const matches = [];
     await this.walkTaskDirs(async (dirPath, name, topLevel) => {
-      if (!topLevel && !await exists(join2(dirPath, TASK_META_FILE))) return false;
+      if (!topLevel && !await exists(join(dirPath, TASK_META_FILE))) return false;
       try {
-        if (parseMeta(await text(join2(dirPath, TASK_META_FILE), MAX_LOCAL), name).id === id) matches.push({ path: dirPath, name });
+        if (parseMeta(await text(join(dirPath, TASK_META_FILE), MAX_LOCAL), name).id === id) matches.push({ path: dirPath, name });
         return true;
       } catch {
         return false;
@@ -2363,7 +2224,7 @@ var TaskFiles = class {
     return serialized(async () => {
       await this.prepare();
       this.configured();
-      if (!object2(input) || Object.keys(input).some((key) => !["title", "parent", "body", "summary", "code"].includes(key))) throw new TaskError("invalid_document", "Invalid create input.");
+      if (!object(input) || Object.keys(input).some((key) => !["title", "parent", "body", "summary", "code"].includes(key))) throw new TaskError("invalid_document", "Invalid create input.");
       if (input.code !== void 0 && typeof input.code !== "string") throw new TaskError("invalid_document", "Task code must be a string.");
       const state = await this.scan();
       const parent = input.parent ?? null;
@@ -2396,9 +2257,9 @@ var TaskFiles = class {
         ...task.summary !== void 0 ? { summary: task.summary } : {}
       };
       const rawMeta = serializeMeta(meta);
-      await atomicWrite(join2(dirPath, TASK_META_FILE), rawMeta);
+      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
       if (body.length > 0) {
-        await atomicWrite(join2(dirPath, TASK_README_FILE), body);
+        await atomicWrite(join(dirPath, TASK_README_FILE), body);
       }
       const created = {
         task: { ...task, title: basename(dirPath) },
@@ -2419,7 +2280,7 @@ var TaskFiles = class {
   async createFolder(title, id, baseDir) {
     const candidates = [taskFolderName(title), ...ID_LENGTHS.map((length) => taskFolderName(title, id, length))];
     for (const folder of candidates) {
-      const dirPath = join2(baseDir, folder);
+      const dirPath = join(baseDir, folder);
       try {
         await mkdir(dirPath, { mode: 493 });
         return dirPath;
@@ -2441,7 +2302,7 @@ var TaskFiles = class {
     if (within(currentPath, baseDir)) throw new TaskError("invalid_parent", "A task folder cannot move inside itself.");
     const candidates = [taskFolderName(title), ...ID_LENGTHS.map((length) => taskFolderName(title, id, length))];
     for (const folder of candidates) {
-      const target = join2(baseDir, folder);
+      const target = join(baseDir, folder);
       if (target === currentPath) return currentPath;
       try {
         await lstat(target);
@@ -2503,10 +2364,10 @@ var TaskFiles = class {
         ...nextTask.summary !== void 0 ? { summary: nextTask.summary } : {}
       };
       const rawMeta = serializeMeta(meta);
-      await atomicWrite(join2(dirPath, TASK_META_FILE), rawMeta);
+      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
       const body = nextTask.body;
       if (changes.body !== void 0) {
-        const readmePath = join2(dirPath, TASK_README_FILE);
+        const readmePath = join(dirPath, TASK_README_FILE);
         if (body.length === 0) {
           await unlink(readmePath).catch((error) => {
             if (code(error) !== "ENOENT") throw error;
@@ -2536,7 +2397,7 @@ var TaskFiles = class {
         const data2 = await this.bindingData();
         const key2 = this.bindingKey();
         data2[key2] = (data2[key2] ?? []).filter((binding) => binding.taskId !== id);
-        await writeJson(join2(this.localDirectory, "bindings.json"), data2);
+        await writeJson(join(this.localDirectory, "bindings.json"), data2);
         this.notify();
         return [id];
       }
@@ -2569,14 +2430,14 @@ var TaskFiles = class {
       await this.checkVersion(id, expectedVersion);
       const trash = await this.trashRoot();
       for (const record of roots) await this.moveToTrash(record, trash);
-      await writeJson(join2(this.localDirectory, "bindings.json"), data);
+      await writeJson(join(this.localDirectory, "bindings.json"), data);
       this.notify();
       return [...doomed];
     });
   }
   /** The trash lives next to the task folders so a move stays on the same filesystem. */
   async trashRoot() {
-    const root = join2(this.directory, DELETED_DIRECTORY);
+    const root = join(this.directory, DELETED_DIRECTORY);
     await mkdir(root, { recursive: true, mode: 448 });
     return root;
   }
@@ -2585,7 +2446,7 @@ var TaskFiles = class {
     const name = basename(record.path);
     const candidates = [name, `${name}--${record.task.id.slice(0, 8)}`, `${name}--${record.task.id.slice(0, 8)}-${randomUUID().slice(0, 4)}`];
     for (const candidate of candidates) {
-      const target = join2(trash, candidate);
+      const target = join(trash, candidate);
       try {
         await lstat(target);
         continue;
@@ -2605,10 +2466,10 @@ var TaskFiles = class {
     return hash(this.directory);
   }
   async bindingData() {
-    const data = await json(join2(this.localDirectory, "bindings.json")) ?? {};
-    if (!object2(data)) throw new TaskError("invalid_local_data", "Bindings must be a JSON object.");
+    const data = await json(join(this.localDirectory, "bindings.json")) ?? {};
+    if (!object(data)) throw new TaskError("invalid_local_data", "Bindings must be a JSON object.");
     for (const [key, items] of Object.entries(data)) {
-      if (!/^[a-f0-9]{64}$/.test(key) || !Array.isArray(items) || items.some((item) => !object2(item) || typeof item.taskId !== "string" || !UUID.test(item.taskId) || typeof item.sessionId !== "string" || !item.sessionId.trim() || typeof item.createdAt !== "string" || item.lastOpenedAt !== void 0 && typeof item.lastOpenedAt !== "string")) {
+      if (!/^[a-f0-9]{64}$/.test(key) || !Array.isArray(items) || items.some((item) => !object(item) || typeof item.taskId !== "string" || !UUID.test(item.taskId) || typeof item.sessionId !== "string" || !item.sessionId.trim() || typeof item.createdAt !== "string" || item.lastOpenedAt !== void 0 && typeof item.lastOpenedAt !== "string")) {
         throw new TaskError("invalid_local_data", "Invalid session bindings.");
       }
     }
@@ -2642,7 +2503,7 @@ var TaskFiles = class {
       const previous = items.find((item) => item.sessionId === id);
       if (previous?.taskId === taskId) return;
       data[key] = [...items.filter((item) => item.sessionId !== id), { taskId, sessionId: id, createdAt: (/* @__PURE__ */ new Date()).toISOString() }];
-      await writeJson(join2(this.localDirectory, "bindings.json"), data);
+      await writeJson(join(this.localDirectory, "bindings.json"), data);
       this.notify();
     });
   }
@@ -2655,7 +2516,7 @@ var TaskFiles = class {
       const data = await this.bindingData();
       const key = this.bindingKey();
       data[key] = (data[key] ?? []).filter((item) => item.taskId !== taskId || item.sessionId !== id);
-      await writeJson(join2(this.localDirectory, "bindings.json"), data);
+      await writeJson(join(this.localDirectory, "bindings.json"), data);
       this.notify();
     });
   }
@@ -2668,7 +2529,7 @@ var TaskFiles = class {
       const binding = (data[this.bindingKey()] ?? []).find((item) => item.sessionId === id);
       if (!binding) return false;
       binding.lastOpenedAt = (/* @__PURE__ */ new Date()).toISOString();
-      await writeJson(join2(this.localDirectory, "bindings.json"), data);
+      await writeJson(join(this.localDirectory, "bindings.json"), data);
       this.notify();
       return true;
     });
@@ -2684,7 +2545,7 @@ var TaskFiles = class {
       } catch {
         throw new TaskError("invalid_attachment", "Invalid attachment path encoding.");
       }
-      if (!pathname || isAbsolute2(pathname) || /^[a-z][a-z0-9+.-]*:/i.test(pathname) || /[\\\0]/.test(pathname)) {
+      if (!pathname || isAbsolute(pathname) || /^[a-z][a-z0-9+.-]*:/i.test(pathname) || /[\\\0]/.test(pathname)) {
         throw new TaskError("invalid_attachment", "Attachment must be a relative path.");
       }
       const candidate = resolve(task.path, pathname);
@@ -2701,7 +2562,7 @@ var TaskFiles = class {
       if (images[extension]) return { path, mime, dataUrl: `data:${mime};base64,${data.toString("base64")}` };
       let content;
       try {
-        content = utf82.decode(data);
+        content = utf8.decode(data);
       } catch {
         throw new TaskError("invalid_encoding", "Text attachment must contain UTF-8.");
       }
@@ -2713,7 +2574,7 @@ var TaskFiles = class {
 // src/agy/cdp-composer.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { join as join4 } from "node:path";
+import { join as join3 } from "node:path";
 
 // src/core/prompt.ts
 function initialPrompt(record) {
@@ -3879,7 +3740,7 @@ __name(buildComposerInjectionScript, "buildComposerInjectionScript");
 
 // src/agy/prefs.ts
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join3 } from "node:path";
+import { dirname as dirname2, join as join2 } from "node:path";
 var DEFAULT_AGY_PREFS = {
   autoOpenSidePanel: false
 };
@@ -3892,7 +3753,7 @@ function normalizeAgyPrefs(raw, fallback = DEFAULT_AGY_PREFS) {
 }
 __name(normalizeAgyPrefs, "normalizeAgyPrefs");
 function createAgyPrefsStore(dataDir) {
-  const filePath = dataDir ? join3(dataDir, "agy-prefs.json") : void 0;
+  const filePath = dataDir ? join2(dataDir, "agy-prefs.json") : void 0;
   let current = { ...DEFAULT_AGY_PREFS };
   if (filePath && existsSync(filePath)) {
     try {
@@ -3922,8 +3783,8 @@ __name(createAgyPrefsStore, "createAgyPrefsStore");
 // src/agy/cdp-composer.ts
 function resolveDevToolsPortFile(env = process.env) {
   if (env.ANTIGRAVITY_CDP_PORT_FILE) return env.ANTIGRAVITY_CDP_PORT_FILE;
-  const userDataDir = env.ANTIGRAVITY_USER_DATA_DIR || (process.platform === "darwin" ? join4(homedir(), "Library", "Application Support", "Antigravity") : process.platform === "win32" ? join4(env.APPDATA || join4(homedir(), "AppData", "Roaming"), "Antigravity") : join4(env.XDG_CONFIG_HOME || join4(homedir(), ".config"), "Antigravity"));
-  return join4(userDataDir, "DevToolsActivePort");
+  const userDataDir = env.ANTIGRAVITY_USER_DATA_DIR || (process.platform === "darwin" ? join3(homedir(), "Library", "Application Support", "Antigravity") : process.platform === "win32" ? join3(env.APPDATA || join3(homedir(), "AppData", "Roaming"), "Antigravity") : join3(env.XDG_CONFIG_HOME || join3(homedir(), ".config"), "Antigravity"));
+  return join3(userDataDir, "DevToolsActivePort");
 }
 __name(resolveDevToolsPortFile, "resolveDevToolsPortFile");
 function readDevToolsPort(portFile = resolveDevToolsPortFile()) {
@@ -4520,8 +4381,8 @@ function registerTaskmdSidecar(app, options) {
 __name(registerTaskmdSidecar, "registerTaskmdSidecar");
 async function loadSidecarSdk() {
   const candidates = [
-    process.env.ANTIGRAVITY_APP_DATA_DIR && join5(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
-    join5(homedir2(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
+    process.env.ANTIGRAVITY_APP_DATA_DIR && join4(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
+    join4(homedir2(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
   ].filter((item) => Boolean(item));
   for (const candidate of candidates) {
     if (existsSync3(candidate)) {
@@ -4535,7 +4396,7 @@ __name(loadSidecarSdk, "loadSidecarSdk");
 async function startTaskmdSidecar() {
   const { SidecarApp } = await loadSidecarSdk();
   const app = new SidecarApp();
-  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join5(homedir2(), ".gemini", "antigravity", "plugin_data", "taskmd");
+  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join4(homedir2(), ".gemini", "antigravity", "plugin_data", "taskmd");
   const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 1e4 });
   await files.init();
   const prefs = createAgyPrefsStore(dataDir);
@@ -4546,7 +4407,7 @@ async function startTaskmdSidecar() {
     files,
     ls,
     projectId: process.env.ANTIGRAVITY_PROJECT_ID || void 0,
-    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join5(sidecarDir, rel)), "readAsset"),
+    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join4(sidecarDir, rel)), "readAsset"),
     prefs,
     onPrefsChanged: /* @__PURE__ */ __name((next) => notifyPrefs?.(next), "onPrefsChanged")
   });

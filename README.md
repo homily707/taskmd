@@ -4,14 +4,14 @@ DSH Home 中的任务大纲与关联会话。点击有会话的任务直接进�
 
 ## 安装与更新
 
-在 DSH 插件管理器中按 npm 包名 `@homily/taskmd` 安装，更新也在插件管理器里检查版本。也支持 `github:homily707/taskmd` 直装，但不会自动切换成 Registry 更新。需要 DSH `>=0.2.2-rc.3 <0.3.0`、Node.js 22+。
+在 DSH 插件管理器中按 npm 包名 `@homily/taskmd` 安装，更新也在插件管理器里检查版本。也支持 `github:homily707/taskmd` 直装，但不会自动切换成 Registry 更新。需要 DSH `>=0.3.0-0 <0.4.0`、Node.js 22+。会话接口已在 `0.3.0-rc.2` 上验证。
 
 ## 使用
 
 1. 启用 taskmd，在任务面板选一个 DSH Workspace 作为 Home，任务目录默认 `./tasks`。
 2. 用插件 UI 或 `taskmd` Agent 工具创建任务；任务就是一个文件夹。
 3. 任务正文是文件夹里的 `README.md`，可用编辑器或文件工具直接改；UI 会监听变化、保留草稿，冲突时显示磁盘上的最新正文。
-4. 把 JSON 会话请求放进 `<tasksDirectory>/inbox/` 会自动创建一个 Session（一次性领取，重启不重复）；格式见下文「会话收件箱」。
+4. 用 `dshctl` 从本机命令行创建、跟进或读取 DSH 会话，见下文。
 5. 任务关联在输入框工具行里完成：权限选择右边的「关联任务」按钮打开任务列表，可搜索、选择、改绑或解除关联，会话开始后同样可用。新会话选择任务时还会把三行任务 Prompt（标题、任务目录、「请先阅读该目录下的 README.md 与其中的材料」）填入原生输入框供编辑，不自动发送、不创建第二个 Session；已有内容的输入框不会被覆盖。已有其他关联时可直接改绑。
 
 ## 任务文件
@@ -51,26 +51,48 @@ tasks/
 
 Home 设置与 Session 绑定保存在当前 DSH profile 的 `data/taskmd/` 本机 JSON。更新/删除需 `expectedVersion`，冲突后重读并合并。
 
-## 会话收件箱
+## 本机会话 CLI
 
-在 `<Home>/<tasksDirectory>/inbox/` 放一个 `*.json` 文件，会创建一个**会话**。处理完的请求移入 `done/` 或 `failed/`，并写同名 `<名字>.result.json` 记录 `sessionId`、`applied` 阶段和错误。
+从 0.13 起停止消费 `tasks/inbox/*.json`。旧目录保留，历史请求和结果均不移动。原有调用方改用 `dshctl create`，将 `taskId` 换成 `--task`，`cwd` 或 `workspaceId` 换成 `--cwd` 或 `--workspace-id`，用 `--prompt-file -` 从标准输入读取原始提示文本。DSH 需要正在运行。
 
-```json
-{
-  "version": 1,
-  "workspaceId": "工作区 ID",
-  "agentPreset": "可选 preset",
-  "model": { "provider": "magpie", "model": "workbuddy/deepseek-v4.1-flash", "reasoningEffort": "high" },
-  "taskId": "可选：创建后绑定到该任务",
-  "prompt": "可选：初始消息"
-}
+插件管理器安装后，终端仍需配置 CLI。可在已安装的 profile（示例为 web）下链接同版入口。源码安装时把链接目标换成仓库的 `$PWD/lib/dshctl.js`。AGY 的 `dsh-collab` 技能由全局技能目录单独管理。
+
+```sh
+mkdir -p ~/.local/bin
+ln -s ~/.dsh/profiles/web/node_modules/@homily/taskmd/lib/dshctl.js ~/.local/bin/dshctl
+export PATH="$HOME/.local/bin:$PATH"
+dshctl --help
 ```
 
-- `workspaceId` 与 `cwd`（绝对路径）二选一；也可给 `cwd` 直接指定目录。
-- `taskId` 不存在时直接失败、不创建会话；`prompt` 省略得到空白会话。
-- 会话标题由 DSH 自动生成；收件箱不接受 `title` 字段，也不调用重命名。
-- `inbox/` 只认 `*.json`；旧的 `*.md` 不再自动导入，会原样留在原地。
-- 进程中断时，`processing/` 中的请求标为结果不明并移入 `failed/`，不会重复创建。
+以下示例用 `jq` 读取回执。等待返回 `2` 或 `124` 时先处理待办或继续等待，保留本次派发的游标。
+
+```sh
+export DSH_PROFILE=web
+dshctl meta --json
+task_dir=$(dshctl sessions --task T7 --json | jq -er .task.path)
+first=$(dshctl create --cwd "$PWD" --task T7 --prompt "只读梳理 $task_dir/README.md 中的任务约束" --json)
+sid=$(printf '%s' "$first" | jq -er .sessionId)
+base=$(printf '%s' "$first" | jq -er .baseSeq)
+if dshctl wait "$sid" --after-seq "$base" --timeout 300 --json; then
+  dshctl read "$sid" --after-seq "$base" --view compact
+fi
+```
+
+核对首轮结果后，可向同一个会话追问。
+
+```sh
+next=$(dshctl send "$sid" --prompt '请列出尚未验证的假设' --json)
+base=$(printf '%s' "$next" | jq -er .baseSeq)
+if dshctl wait "$sid" --after-seq "$base" --timeout 300 --json; then
+  dshctl read "$sid" --after-seq "$base"
+fi
+```
+
+- `--profile` 优先于 `DSH_PROFILE`，两者均未指定时依次尝试 desktop、web。多步协作建议固定 profile。仅使用当前系统用户可访问的 Unix socket `<profile>/data/taskmd/control.sock`（0600），同一系统账户下的本地进程有权读会话、发送消息和中断回合。不要转发该接口。
+- `create` 支持 `--agent-preset`、`--model provider/name` 和 `--reasoning-effort`，按 `meta` 中的可选值填写。省略提示词会创建空白会话。`bind <任务> <sid>` 可改绑，`unbind <任务> <sid>` 解除关联。任务可用 UUID、代号或目录路径，单段目录用 `./` 前缀。绑定不会自动注入任务正文。`fork <sid>` 复制至最近完成的回合并继承关联，`cancel <sid>` 中断当前回合。
+- 创建和发送可用 `--request-id`。插件仅在本次加载期间保留最近 1024 条带标识的回执，重试会返回原游标。DSH 另按会话持久去重消息。丢失创建响应时应先查会话，部分成功的错误会带上 `sessionId`。请求体上限 1 MiB。
+- `wait` 使用 Host 原生等待，`--after-seq` 限定摘要范围。退出码 `0` 表示已空闲，`2` 表示等审批、提问或评审，`124` 表示超时，等待结束不会取消会话。其他错误返回 `1`。加 `--json` 时结果写标准输出，错误写标准错误。
+- `read` 默认读取全部对话。`--last` 只看最后一次最终回复，`--last-turn` 和 `--tail N` 按回合截取，`--after-seq N` 不含 N，`--seq N` 或 `--seq N..M` 包含端点。`--view compact` 加入工具摘要和已知文件，冷会话可能缺少仅由 shell 修改的文件。`--view full` 保留未截断事件，默认过滤思考块。`--include-thinking` 仅适用于 full。工具原文可能含敏感数据。无任务过滤的 `sessions` 对冷会话返回缓存游标（`cached`），精确增量同步使用 `read` 返回的 `lastSeq`。
 
 ## Agent 工具
 
@@ -99,4 +121,4 @@ pnpm test
 pnpm peers check
 ```
 
-构建生成 `lib/index.js`（Host）和 `lib/client.js`（Client），随仓库分发；改源码后必须构建。Host 的 Cordis、DSH 协议与工具包，以及 Client 的 React、client-store 由宿主提供。发布流程见 [docs/publishing.md](docs/publishing.md)。
+构建生成 `lib/index.js`（Host）、`lib/dshctl.js`（CLI）和 `lib/client.js`（Client），随仓库分发；改源码后必须构建。Host 的 Cordis、DSH 协议与工具包，以及 Client 的 React、client-store 由宿主提供。发布流程见 [docs/publishing.md](docs/publishing.md)。

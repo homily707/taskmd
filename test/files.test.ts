@@ -34,7 +34,7 @@ test('unconfigured Home has empty state; settings persist and custom directory s
   await files.configure({ homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' });
   assert.deepEqual(await files.state(), {
     settings: { homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' },
-    tasks: [], diagnostics: [], inbox: { directory: 'inbox', pending: 0, diagnostics: [] },
+    tasks: [], diagnostics: [],
   });
   await assert.rejects(files.create({ title: 'No Home' }), errorCode('not_configured'));
   await files.configure({ ...settings, tasksDirectory: 'notes/work' });
@@ -471,29 +471,17 @@ test('duplicate titles remain distinct and identity survives a folder rename', a
   assert.equal(basename((await files.create({ title: 'inbox' })).path), '_inbox');
 });
 
-test('session inbox scans JSON requests and diagnoses malformed files', async t => {
+test('the retired inbox is never created, scanned or modified', async t => {
   const { files, home } = await fixture(t);
   const inbox = join(home, 'tasks', 'inbox');
-  await writeFile(join(inbox, 'request.json'), JSON.stringify({ version: 1, workspaceId: 'home-ws', prompt: 'hi' }));
+  await assert.rejects(lstat(inbox), { code: 'ENOENT' });
+  await mkdir(inbox);
   await writeFile(join(inbox, 'bad.json'), '{ not json');
-  await writeFile(join(inbox, 'ignored.md'), '# old task');
-  const snapshot = await files.sessionInbox();
-  assert.equal(snapshot.entries.length, 1);
-  assert.equal(snapshot.entries[0]!.request.prompt, 'hi');
-  assert.equal(snapshot.diagnostics.length, 1);
-  assert.equal((await files.state()).inbox.pending, 1);
-});
-
-test('external session inbox additions notify subscribers', async t => {
-  const { files, home } = await fixture(t);
-  await files.init();
-  const notification = new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => { unsubscribe(); reject(new Error('No session-inbox notification')); }, 4000);
-    const unsubscribe = files.subscribe(() => { clearTimeout(timeout); unsubscribe(); resolve(); });
-  });
-  await writeFile(join(home, 'tasks', 'inbox', 'notify.json'), JSON.stringify({ version: 1, cwd: home }));
-  await notification;
-  assert.equal((await files.sessionInbox()).entries.length, 1);
+  await writeMeta(inbox, { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false });
+  const state = await files.state();
+  assert.deepEqual(state.tasks, []);
+  assert.deepEqual(state.diagnostics, []);
+  assert.equal(await readFile(join(inbox, 'bad.json'), 'utf8'), '{ not json');
 });
 
 

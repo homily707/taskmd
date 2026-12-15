@@ -106,7 +106,6 @@ test('pill shows the bound task title and falls back to the picker label', async
     settings: { homeDirectory: '/home', homeWorkspaceId: 'home', tasksDirectory: 'tasks' },
     tasks: [record('a')],
     diagnostics: [],
-    inbox: { directory: 'inbox', pending: 0, diagnostics: [] },
   };
   const port = { getState: async () => state, readTask: async () => record(), createTask: async () => record(), subscribe: () => () => {} };
   const mount = async (bindings: TaskSessionBinding[]) => {

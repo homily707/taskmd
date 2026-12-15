@@ -2,14 +2,13 @@ import { constants, type Dirent } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { TaskError, type Attachment, type CreateTaskInput, type Diagnostic, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding, type SessionInboxEntry } from '../types.js';
+import { TaskError, type Attachment, type CreateTaskInput, type HomeSettings, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding } from '../types.js';
 import { allocateCodeForCreate, assertUniqueExplicitCode, normalizeTaskCode, taskCodeKey, validateTaskCode } from './codes.js';
 import { hash, UUID, validateChanges, validateId, validateTask } from './document.js';
-import { scanSessionInbox } from './session-inbox.js';
 
 const defaults: HomeSettings = { homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' };
-/** Only files placed in this directory below the task directory trigger import and Session launch. */
-export const INBOX_DIRECTORY = 'inbox';
+// Never reinterpret historical requests or receipts as task folders.
+const INBOX_DIRECTORY = 'inbox';
 /** Deleted task folders move here, inside the tasks directory, instead of being removed. */
 export const DELETED_DIRECTORY = 'deleted';
 export const TASK_META_FILE = '.task.json';
@@ -200,7 +199,6 @@ export class TaskFiles {
   private settings: HomeSettings = { ...defaults };
   private home = '';
   private directory = '';
-  private inbox = '';
   private listeners = new Set<() => void>();
   private timer?: ReturnType<typeof setInterval>;
   private fingerprint?: string;
@@ -250,10 +248,9 @@ export class TaskFiles {
     const paths = await this.paths(this.settings);
     this.home = paths.home;
     this.directory = paths.directory;
-    this.inbox = paths.inbox;
   }
-  private async paths(settings: HomeSettings): Promise<{ home: string; directory: string; inbox: string }> {
-    if (!settings.homeDirectory) return { home: '', directory: '', inbox: '' };
+  private async paths(settings: HomeSettings): Promise<{ home: string; directory: string }> {
+    if (!settings.homeDirectory) return { home: '', directory: '' };
     const home = await realpath(settings.homeDirectory);
     if (!(await stat(home)).isDirectory()) throw new TaskError('invalid_settings', 'Home must be a directory.');
     let directory = home;
@@ -267,26 +264,16 @@ export class TaskFiles {
       }
     }
     if (directory === home) throw new TaskError('invalid_settings', 'Tasks directory must be below Home.');
-    let inbox = directory;
-    for (const part of INBOX_DIRECTORY.split('/')) {
-      const candidate = join(inbox, part);
-      try { await mkdir(candidate); }
-      catch (error) { if (code(error) !== 'EEXIST') throw error; }
-      inbox = await realpath(candidate);
-      if (!within(directory, inbox) || inbox === directory || !(await stat(inbox)).isDirectory()) {
-        throw new TaskError('path_outside_home', 'Inbox directory must resolve within the tasks directory.');
-      }
-    }
     const local = await realpath(this.localDirectory);
     if (within(directory, local) || within(local, directory)) throw new TaskError('invalid_settings', 'Tasks and local settings directories must be separate.');
-    return { home, directory, inbox };
+    return { home, directory };
   }
   private configured(): void {
     if (!this.directory) throw new TaskError('not_configured', 'Choose a Home workspace first.');
   }
   private async assertDirectory(): Promise<void> {
     const paths = await this.paths(this.settings);
-    if (paths.home !== this.home || paths.directory !== this.directory || paths.inbox !== this.inbox) throw new TaskError('path_changed', 'Home or tasks directory changed during the operation.');
+    if (paths.home !== this.home || paths.directory !== this.directory) throw new TaskError('path_changed', 'Home or tasks directory changed during the operation.');
   }
   /**
    * Visit task folders. A task lives directly below the tasks directory, or
@@ -352,7 +339,7 @@ export class TaskFiles {
     };
   }
   private async scan(): Promise<State> {
-    const state: State = { settings: { ...this.settings }, tasks: [], diagnostics: [], inbox: { directory: INBOX_DIRECTORY, pending: 0, diagnostics: [] } };
+    const state: State = { settings: { ...this.settings }, tasks: [], diagnostics: [] };
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = new Map<string, string>();
@@ -404,38 +391,18 @@ export class TaskFiles {
     }
     return state;
   }
-  private async statePrepared(): Promise<State> {
-    const state = await this.scan();
-    const inbox = await scanSessionInbox(this.inbox);
-    state.inbox = { directory: INBOX_DIRECTORY, pending: inbox.entries.length, diagnostics: inbox.diagnostics };
-    return state;
-  }
   private async snapshotFingerprint(): Promise<string> {
-    const inbox = await scanSessionInbox(this.inbox);
-    return hash(JSON.stringify([
-      await this.scan(),
-      await this.bindingData(),
-      inbox.entries.map(entry => [entry.name, entry.version]),
-      inbox.diagnostics.map(item => [item.path, item.message]),
-    ]));
+    return hash(JSON.stringify([await this.scan(), await this.bindingData()]));
   }
-  /** Valid JSON Session requests waiting in the inbox; malformed files stay there with diagnostics. */
-  sessionInbox(): Promise<{ entries: SessionInboxEntry[]; diagnostics: Diagnostic[] }> {
-    return serialized(async () => { await this.prepare(); return scanSessionInbox(this.inbox); });
-  }
-  /** Absolute inbox path (empty when Home is not configured). */
-  inboxPath(): Promise<string> {
-    return serialized(async () => { await this.prepare(); return this.inbox; });
-  }
-  state(): Promise<State> { return serialized(async () => { await this.prepare(); return this.statePrepared(); }); }
+  state(): Promise<State> { return serialized(async () => { await this.prepare(); return this.scan(); }); }
   configure(settings: HomeSettings): Promise<State> {
     return serialized(async () => {
       await this.prepareLocal();
       const next = settingsOf(settings);
       const paths = await this.paths(next);
       await writeJson(join(this.localDirectory, 'settings.json'), next);
-      this.settings = next; this.home = paths.home; this.directory = paths.directory; this.inbox = paths.inbox;
-      const state = await this.statePrepared(); this.notify(); return state;
+      this.settings = next; this.home = paths.home; this.directory = paths.directory;
+      const state = await this.scan(); this.notify(); return state;
     });
   }
   private async prepareLocal(): Promise<void> { await mkdir(this.localDirectory, { recursive: true, mode: 0o700 }); }

@@ -32,7 +32,6 @@ const state = z.strictObject({
   settings: settingsSchema,
   tasks: z.array(record),
   diagnostics: z.array(z.strictObject({ path: z.string(), message: z.string() })),
-  inbox: z.strictObject({ directory: z.string(), pending: z.number(), diagnostics: z.array(z.strictObject({ path: z.string(), message: z.string() })) }),
 });
 const binding = z.strictObject({ taskId: z.string(), sessionId: z.string(), createdAt: z.string(), lastOpenedAt: z.string().optional() });
 function codec(name: string, schema: z.ZodType): TypertRemoteCodecSpec { return { mode: 'strict', typeSymbol: `taskmd#${name}`, create: () => schema }; }

@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { isRemoteJsonValue, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
@@ -6,7 +6,8 @@ import type {} from '@deepseek-ai/dsh-api-gateway';
 import type {} from '@deepseek-ai/dsh-api-remote-access';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import { TaskFiles } from '../core/files.js';
-import { SessionInboxLauncher, type SessionInboxController } from './auto-launch.js';
+import { controlHandler, type Controller, type Services } from './control.js';
+import { startControlServer } from './control-server.js';
 import { TaskError, type Attachment, type CreateTaskInput, type HomeSettings, type State, type TaskChanges, type TaskRecord, type TaskSessionBinding } from '../types.js';
 import type { TaskmdChange, TaskmdRemote, TaskmdFileError } from './remote.js';
 import { registerTaskTools } from './tools.js';
@@ -32,15 +33,43 @@ function attachFailedChildId(error: unknown): string | undefined {
   return typeof sessionId === 'string' ? sessionId : undefined;
 }
 
+// DSH reports plan reviews as ordinary pending questions. Observe the intent
+// only for the lifetime of the request, always passing decisions down the chain.
+function observeInteractions(ctx: Context) {
+  type Interaction = { kind: string; summary: string };
+  type Request = { agent?: { id: string }; toolName?: string; reason?: string;
+    questions?: { question: string; intent?: { kind: string } }[] };
+  const current = new Map<string, Interaction[]>();
+  const events = ctx as unknown as { on(name: string, listener: (req: Request, next: () => Promise<unknown>) => Promise<unknown>, options: { prepend: boolean }): void };
+  for (const event of ['approval/request', 'user-questions/request']) {
+    events.on(event, async (req, next) => {
+      const id = req.agent?.id;
+      if (!id) return next();
+      const question = req.questions?.[0];
+      const entry = {
+        kind: question?.intent?.kind ?? (question ? 'question' : 'approval'),
+        summary: (question?.question ?? [req.toolName, req.reason].filter(Boolean).join(' ')).slice(0, 500),
+      };
+      const stack = current.get(id) ?? [];
+      stack.push(entry);
+      current.set(id, stack);
+      try { return await next(); }
+      finally {
+        stack.splice(stack.indexOf(entry), 1);
+        if (!stack.length) current.delete(id);
+      }
+    }, { prepend: true });
+  }
+  return current;
+}
+
 export default class TaskmdHost extends TypertRemoteService implements TaskmdRemote {
   static inject = ['typertGateway', 'remoteAccess', 'profileContext'];
   static Config = z.object({});
   private readonly files: TaskFiles;
-  private readonly launcher: SessionInboxLauncher;
   private readonly initialized: PromiseLike<unknown>;
   private readonly lifetime = new AbortController();
   private readonly pending = new Set<Promise<unknown>>();
-  private sessionController?: SessionInboxController;
 
   constructor(ctx: Context) {
     super(ctx, 'taskmd');
@@ -48,27 +77,43 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
     const profile = ctx.get('profileContext') as { dir: string };
     const localDirectory = join(profile.dir, 'data', 'taskmd');
     this.files = new TaskFiles({ localDirectory });
-    this.launcher = new SessionInboxLauncher(
-      this.files,
-      () => this.sessionController,
-      () => (ctx.get('modelController') as { catalog?(): Promise<{ groups: { id: string; models: { id: string; reasoning?: { efforts: { id: string }[] } }[] }[] }> } | undefined)?.catalog?.(),
-    );
     this.initialized = ctx.effect(async () => {
-      try { await this.files.init(); this.launcher.start(); } catch (error) { this.files.close(); throw error; }
+      try { await this.files.init(); } catch (error) { this.files.close(); throw error; }
       return async () => {
         this.lifetime.abort();
-        this.launcher.close();
         await Promise.allSettled([...this.pending]);
         this.files.close();
       };
     }, 'taskmd: files and change stream');
     registerTaskTools(ctx, this);
     this.watchForks(ctx);
-    ctx.inject(['sessionController'], scope => {
-      this.sessionController = scope.get('sessionController') as SessionInboxController | undefined;
-      this.launcher.kick();
-      return () => { this.sessionController = undefined; };
-    });
+    if (process.platform !== 'win32') ctx.inject(['sessionController'], scope => scope.effect(async () => {
+      await this.initialized;
+      const controller = scope.get('sessionController') as Controller;
+      const interactions = observeInteractions(scope);
+      const handle = controlHandler(this.files, {
+        profile: basename(profile.dir), controller,
+        interaction: id => interactions.get(id)?.at(-1),
+        async models() {
+          const service = scope.get('modelController') as { catalog(): Promise<{ groups: { id: string; models: { id: string; reasoning?: { efforts: { id: string }[] } }[] }[] }> } | undefined;
+          if (!service) throw new TaskError('service_unavailable', 'Model catalog unavailable.');
+          return (await service.catalog()).groups.flatMap(group => group.models.map(m => ({
+            provider: group.id, model: m.id, efforts: m.reasoning?.efforts.map(e => e.id) ?? [],
+          })));
+        },
+        validateModel: model => (scope.get('llm') as { resolveCallConfig: Services['validateModel'] }).resolveCallConfig(model),
+        workspaces() {
+          const registry = scope.get('workspaceRegistry') as { list(): { id: string; path: string; title: string }[] } | undefined;
+          return registry?.list().map(({ id, path, title }) => ({ id, cwd: path, title })) ?? [];
+        },
+        changes(id, seq) {
+          const changes = scope.get('workspaceChanges') as { summary(id: string, seq: number): { files: { path: string }[] } | undefined } | undefined;
+          return changes?.summary(id, seq)?.files;
+        },
+      });
+      try { return await startControlServer(localDirectory, handle); }
+      catch (error) { console.warn('taskmd: dshctl unavailable', error); return () => {}; }
+    }, 'taskmd: local session control'));
   }
 
   /**
@@ -127,7 +172,7 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
   state(): Promise<State> { return this.run(() => this.files.state()); }
   @Remote('configure')
   configure(settings: HomeSettings): Promise<State> {
-    return this.run(() => this.files.configure(settings).finally(() => this.launcher.kick()));
+    return this.run(() => this.files.configure(settings));
   }
   @Remote('read')
   read(taskId: string): Promise<TaskRecord> { return this.run(() => this.files.read(taskId)); }

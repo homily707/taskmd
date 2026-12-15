@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { readFile } from 'node:fs/promises';
+import { chmod, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -26,6 +26,17 @@ await build({
   external: ['@deepseek-ai/*'],
   banner: { js: "import { createRequire as __taskmdCreateRequire } from 'node:module'; const require = __taskmdCreateRequire(import.meta.url);" },
 });
+
+await build({
+  ...common,
+  entryPoints: ['src/cli.ts'],
+  outfile: 'lib/dshctl.js',
+  platform: 'node',
+  target: 'node22',
+  format: 'esm',
+  banner: { js: '#!/usr/bin/env node' },
+});
+await chmod(new URL('../lib/dshctl.js', import.meta.url), 0o755);
 
 // DSH Client modules register a lazy CommonJS factory, not an ESM entry.
 // React and the platform store must be the exact instances supplied by DSH.

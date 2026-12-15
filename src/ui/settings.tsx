@@ -9,14 +9,12 @@ export function HomeConfiguration({
   sessions,
   onChanged,
   workspaceLabel = 'DSH 工作区',
-  showInboxHint = true,
 }: {
   settings: HomeSettings;
   port: TaskPort;
   sessions?: SessionCapability;
   onChanged(): Promise<void>;
   workspaceLabel?: string;
-  showInboxHint?: boolean;
 }) {
   const [workspaceId, setWorkspaceId] = useState(settings.homeWorkspaceId ?? (settings.homeDirectory || ''));
   const [directory, setDirectory] = useState(settings.tasksDirectory);
@@ -50,7 +48,6 @@ export function HomeConfiguration({
       <label htmlFor={`${id}-directory`}>Home 内的任务目录</label><input id={`${id}-directory`} value={directory} required onChange={event => setDirectory(event.target.value)} />
       <button disabled={busy || !workspaceId}>保存 Home 设置</button>
     </form>
-    {showInboxHint && <p className="taskmd-muted">将 JSON 会话请求放入 <code>{directory.trim() || 'tasks'}/inbox/</code>，会自动创建一个 Session（可指定仓库、Agent preset、模型、初始 Prompt 和可选任务绑定）。</p>}
     {(error || workspaces.error) && <p role="alert" className="taskmd-error">{error || workspaces.error}</p>}
     {workspaces.error && <button onClick={workspaces.refresh}>重试读取工作区</button>}
   </details>;

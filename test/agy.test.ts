@@ -359,7 +359,6 @@ test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, 
       makeRecord('33333333-3333-4333-8333-333333333333', 'Archived Task', { archived: true }),
     ],
     diagnostics: [],
-    inbox: { directory: 'inbox', pending: 0, diagnostics: [] },
   };
   const listeners = new Set<() => void>();
   const emit = () => { for (const listener of listeners) listener(); };

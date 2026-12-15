@@ -189,7 +189,6 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
                 sessions={sessions}
                 onChanged={refresh}
                 workspaceLabel="工作区"
-                showInboxHint={false}
               />
             ) : (
               <p>正在读取任务…</p>
@@ -215,7 +214,6 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
                 sessions={sessions}
                 onChanged={refresh}
                 workspaceLabel="工作区"
-                showInboxHint={false}
               />
               {prefsLoaded && updatePrefs && (
                 <div className="taskmd-agy-prefs">

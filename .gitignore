@@ -2,8 +2,9 @@ node_modules/
 *.tsbuildinfo
 
 # 构建产物入库：DSH 从 GitHub 安装后直接可用，无需本地构建。
-# 只提交 Host 与 Client bundle，sourcemap 仅用于本地调试。
+# 提交 Host、Client 和 CLI，sourcemap 仅用于本地调试。
 lib/*
 !lib/index.js
 !lib/client.js
+!lib/dshctl.js
 agy/**/*.map
