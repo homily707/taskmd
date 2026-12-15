@@ -9,6 +9,7 @@ import {
   type TaskSessionBinding,
 } from '../types.js';
 import type { AgyPrefs } from './prefs.js';
+import { EMPTY_DSH_SNAPSHOT, type DshSnapshot } from './dsh-ref.js';
 import type {
   SessionCapability,
   SessionStatus,
@@ -76,13 +77,39 @@ async function requestJson<T>(
   return parsed as T;
 }
 
+export interface DshCapability {
+  get(): DshSnapshot;
+  subscribe(listener: () => void): () => void;
+  refresh(): Promise<void>;
+  open(profile: string, sessionId: string): Promise<{ opened: boolean; app?: string; message?: string }>;
+  insertReference(text: string): Promise<{ inserted: boolean; alreadyPresent?: boolean; reason?: string }>;
+}
+
 export interface AgyAdapters {
   port: TaskPort;
   sessions: SessionCapability;
+  dsh: DshCapability;
   sessionId?: string;
   getPrefs(): Promise<AgyPrefs>;
   updatePrefs(patch: Partial<AgyPrefs>): Promise<AgyPrefs>;
   dispose(): void;
+}
+
+const ACTIVE_STATUS_POLL_MS = 4000;
+const IDLE_STATUS_POLL_MS = 15000;
+
+function normalizeDshSnapshot(raw: unknown): DshSnapshot {
+  if (!raw || typeof raw !== 'object') return EMPTY_DSH_SNAPSHOT;
+  const candidate = raw as Partial<DshSnapshot>;
+  if (!Array.isArray(candidate.sessions) || !Array.isArray(candidate.profiles)) {
+    return EMPTY_DSH_SNAPSHOT;
+  }
+  return {
+    online: Boolean(candidate.online),
+    profiles: candidate.profiles,
+    sessions: candidate.sessions,
+    checkedAt: typeof candidate.checkedAt === 'number' ? candidate.checkedAt : Date.now(),
+  };
 }
 
 export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindowSidecar()): AgyAdapters {
@@ -91,14 +118,27 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
 
   const taskListeners = new Set<() => void>();
   const statusListeners = new Set<() => void>();
+  const dshListeners = new Set<() => void>();
   let statusMap = new Map<string, SessionStatus>();
+  let dshSnapshot: DshSnapshot = EMPTY_DSH_SNAPSHOT;
   let lastRevision = '';
+  let disposed = false;
 
   const notifyTasks = () => {
     for (const listener of taskListeners) listener();
   };
   const notifyStatuses = () => {
     for (const listener of statusListeners) listener();
+  };
+  const notifyDsh = () => {
+    for (const listener of dshListeners) listener();
+  };
+
+  const hasActiveSessions = () => {
+    for (const status of statusMap.values()) {
+      if (status.running || status.pending) return true;
+    }
+    return dshSnapshot.sessions.some(session => session.running || session.pending);
   };
 
   const pollRevision = async () => {
@@ -119,7 +159,9 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     try {
       const { statuses } = await requestJson<{ statuses: SessionStatus[] }>(fetcher, '/api/sessions/statuses', { method: 'GET' });
       const next = new Map<string, SessionStatus>();
-      for (const item of statuses) next.set(item.sessionId, item);
+      if (Array.isArray(statuses)) {
+        for (const item of statuses) next.set(item.sessionId, item);
+      }
       statusMap = next;
       notifyStatuses();
     } catch {
@@ -127,13 +169,49 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     }
   };
 
+  const refreshDsh = async () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    try {
+      const raw = await requestJson<unknown>(fetcher, '/api/dsh/sessions', { method: 'GET' });
+      dshSnapshot = normalizeDshSnapshot(raw);
+      notifyDsh();
+    } catch {
+      // Keep last known DSH snapshot on transient errors.
+    }
+  };
+
   let revisionTimer: ReturnType<typeof setInterval> | undefined;
-  let statusTimer: ReturnType<typeof setInterval> | undefined;
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const stopStatusTimer = () => {
+    if (statusTimer) {
+      clearTimeout(statusTimer);
+      statusTimer = undefined;
+    }
+  };
+
+  const scheduleNextStatusPoll = () => {
+    stopStatusTimer();
+    if (disposed || (statusListeners.size === 0 && dshListeners.size === 0)) return;
+    const delay = hasActiveSessions() ? ACTIVE_STATUS_POLL_MS : IDLE_STATUS_POLL_MS;
+    statusTimer = setTimeout(() => {
+      statusTimer = undefined;
+      void pollAllStatuses();
+    }, delay);
+  };
+
+  const pollAllStatuses = async () => {
+    const work: Promise<void>[] = [];
+    if (statusListeners.size > 0) work.push(refreshStatuses());
+    if (dshListeners.size > 0) work.push(refreshDsh());
+    if (work.length > 0) await Promise.all(work);
+    scheduleNextStatusPoll();
+  };
 
   const onVisibilityChange = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (taskListeners.size > 0) void pollRevision();
-    if (statusListeners.size > 0) void refreshStatuses();
+    if (statusListeners.size > 0 || dshListeners.size > 0) void pollAllStatuses();
   };
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -151,15 +229,13 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
     }
   };
 
-  const ensureStatusTimer = () => {
-    if (statusTimer || statusListeners.size === 0) return;
-    void refreshStatuses();
-    statusTimer = setInterval(() => { void refreshStatuses(); }, 15000);
+  const ensureStatusTimer = (triggerStatuses: boolean, triggerDsh: boolean) => {
+    if (triggerStatuses) void refreshStatuses().then(() => scheduleNextStatusPoll());
+    if (triggerDsh) void refreshDsh().then(() => scheduleNextStatusPoll());
   };
   const maybeStopStatusTimer = () => {
-    if (statusListeners.size === 0 && statusTimer) {
-      clearInterval(statusTimer);
-      statusTimer = undefined;
+    if (statusListeners.size === 0 && dshListeners.size === 0) {
+      stopStatusTimer();
     }
   };
 
@@ -201,13 +277,41 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
   const statusSource: SessionStatusSource = {
     get: () => statusMap,
     subscribe: listener => {
+      const had = statusListeners.size > 0;
       statusListeners.add(listener);
-      ensureStatusTimer();
+      if (!had) ensureStatusTimer(true, false);
       return () => {
         statusListeners.delete(listener);
         maybeStopStatusTimer();
       };
     },
+  };
+
+  const sessionId = sidecar?.conversationId?.trim() || undefined;
+
+  const dsh: DshCapability = {
+    get: () => dshSnapshot,
+    subscribe: listener => {
+      const had = dshListeners.size > 0;
+      dshListeners.add(listener);
+      if (!had) ensureStatusTimer(false, true);
+      return () => {
+        dshListeners.delete(listener);
+        maybeStopStatusTimer();
+      };
+    },
+    refresh: async () => {
+      await refreshDsh();
+      scheduleNextStatusPoll();
+    },
+    open: (profile, targetSessionId) =>
+      requestJson<{ opened: boolean; app?: string; message?: string }>(fetcher, '/api/dsh/open', {
+        body: { profile, sessionId: targetSessionId },
+      }),
+    insertReference: text =>
+      requestJson<{ inserted: boolean; alreadyPresent?: boolean; reason?: string }>(fetcher, '/api/agy/composer/insert', {
+        body: { text, ...(sessionId ? { conversationId: sessionId } : {}) },
+      }),
   };
 
   const sessions: SessionCapability = {
@@ -256,17 +360,20 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
   return {
     port,
     sessions,
-    sessionId: sidecar?.conversationId?.trim() || undefined,
+    dsh,
+    sessionId,
     getPrefs: () => requestJson<AgyPrefs>(fetcher, '/api/agy/prefs', { method: 'GET' }),
     updatePrefs: patch => requestJson<AgyPrefs>(fetcher, '/api/agy/prefs', { body: patch }),
     dispose() {
+      disposed = true;
       if (revisionTimer) clearInterval(revisionTimer);
-      if (statusTimer) clearInterval(statusTimer);
+      stopStatusTimer();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       taskListeners.clear();
       statusListeners.clear();
+      dshListeners.clear();
     },
   };
 }

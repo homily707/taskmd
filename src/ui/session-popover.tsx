@@ -178,10 +178,12 @@ export function SessionPopover({
   sessionTitle,
   onOpen,
   onOpenTask,
+  onReference,
   onClose,
   onEnter,
   onLeave,
   onSessionMenu,
+  showSourceBadges = false,
   placement = 'side',
 }: {
   taskTitle: string;
@@ -192,10 +194,12 @@ export function SessionPopover({
   sessionTitle(sessionId: string, status?: SessionStatus): string;
   onOpen(sessionId: string): void;
   onOpenTask?(): void;
+  onReference?(sessionId: string, status?: SessionStatus): void;
   onClose(restoreFocus?: boolean): void;
   onEnter(): void;
   onLeave(): void;
   onSessionMenu?: SessionMenuOpener;
+  showSourceBadges?: boolean;
   placement?: SessionPopoverPlacement;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -301,6 +305,62 @@ export function SessionPopover({
         const status = statuses.get(binding.sessionId);
         const level = status ? levelOf(status) : 'idle';
         const archived = !!status?.archived;
+        const isDsh = status?.source === 'dsh';
+        const statusText = archived
+          ? '已归档'
+          : status?.pending === 'approval'
+            ? '等待审批'
+            : status?.pending === 'plan-review'
+              ? '等待评审'
+              : status?.pending === 'question'
+                ? '等待回答'
+                : status
+                  ? levelLabels[level]
+                  : '读取中…';
+        const sourceTag = showSourceBadges || isDsh ? (
+          <span
+            className={`taskmd-source-tag is-${isDsh ? 'dsh' : 'agy'}`}
+            title={isDsh && status?.profile ? `DSH · ${status.profile}` : isDsh ? 'DSH' : 'AGY'}
+          >
+            {isDsh ? 'DSH' : 'AGY'}
+          </span>
+        ) : null;
+        if (isDsh && onReference) {
+          return (
+            <div key={binding.sessionId} className="taskmd-session-popover-row">
+              <button
+                type="button"
+                data-session-item
+                className="taskmd-session-popover-item"
+                title={status?.interactionSummary
+                  ? `${statusText}：${status.interactionSummary}`
+                  : (status?.profile ? `DSH · ${status.profile} · 点击前往处理` : binding.sessionId)}
+                onClick={() => onOpen(binding.sessionId)}
+              >
+                <span className={`taskmd-session-dot is-${level}`} aria-hidden="true" />
+                {sourceTag}
+                <span className="taskmd-session-popover-name">
+                  {sessionTitle(binding.sessionId, status)}
+                </span>
+                <span className={`taskmd-session-popover-meta taskmd-status-text is-${level}`}>
+                  {statusText}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-session-item
+                className="taskmd-session-popover-ref"
+                title="引用该 DSH 会话到当前 AGY 输入框"
+                onClick={event => {
+                  event.stopPropagation();
+                  onReference(binding.sessionId, status);
+                }}
+              >
+                引用
+              </button>
+            </div>
+          );
+        }
         return (
           <button
             type="button"
@@ -330,11 +390,12 @@ export function SessionPopover({
             }}
           >
             <span className={`taskmd-session-dot is-${level}`} aria-hidden="true" />
+            {sourceTag}
             <span className="taskmd-session-popover-name">
               {sessionTitle(binding.sessionId, status)}
             </span>
             <span className={`taskmd-session-popover-meta taskmd-status-text is-${level}`}>
-              {archived ? '已归档' : status ? levelLabels[level] : '读取中…'}
+              {statusText}
             </span>
           </button>
         );

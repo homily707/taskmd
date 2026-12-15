@@ -15227,6 +15227,45 @@
     }
   };
 
+  // src/agy/dsh-ref.ts
+  var EMPTY_DSH_SNAPSHOT = {
+    online: false,
+    profiles: [],
+    sessions: [],
+    checkedAt: 0
+  };
+  function normalizeDshPendingKind(raw) {
+    if (!raw) return void 0;
+    const normalized = raw.trim().toLowerCase().replaceAll("_", "-");
+    if (!normalized) return void 0;
+    if (normalized === "approval" || normalized.includes("approv")) return "approval";
+    if (normalized === "plan-review" || normalized.includes("plan")) return "plan-review";
+    return "question";
+  }
+  __name(normalizeDshPendingKind, "normalizeDshPendingKind");
+  function pendingKindLabel(kind) {
+    const normalized = normalizeDshPendingKind(kind);
+    if (normalized === "approval") return "\u7B49\u5F85\u5BA1\u6279";
+    if (normalized === "plan-review") return "\u7B49\u5F85\u8BC4\u5BA1";
+    if (normalized === "question") return "\u7B49\u5F85\u56DE\u7B54";
+    return "\u7B49\u4F60\u5904\u7406";
+  }
+  __name(pendingKindLabel, "pendingKindLabel");
+  function sanitizeReferenceTitle(title) {
+    if (!title) return "";
+    const cleaned = title.replace(/[\r\n\t]+/g, " ").replace(/["\\]/g, "").replace(/\s+/g, " ").trim();
+    if (!cleaned) return "";
+    return cleaned.length > 48 ? `${cleaned.slice(0, 47).trimEnd()}\u2026` : cleaned;
+  }
+  __name(sanitizeReferenceTitle, "sanitizeReferenceTitle");
+  function formatDshSessionReference(input) {
+    const profile = input.profile.trim();
+    const sessionId = input.sessionId.trim();
+    const title = sanitizeReferenceTitle(input.title);
+    return title ? `@dsh-session(${profile}, ${sessionId}, "${title}")` : `@dsh-session(${profile}, ${sessionId})`;
+  }
+  __name(formatDshSessionReference, "formatDshSessionReference");
+
   // src/agy/adapter.ts
   function getWindowSidecar() {
     return globalThis.window?.sidecar;
@@ -15272,18 +15311,46 @@
     return parsed;
   }
   __name(requestJson, "requestJson");
+  var ACTIVE_STATUS_POLL_MS = 4e3;
+  var IDLE_STATUS_POLL_MS = 15e3;
+  function normalizeDshSnapshot(raw) {
+    if (!raw || typeof raw !== "object") return EMPTY_DSH_SNAPSHOT;
+    const candidate = raw;
+    if (!Array.isArray(candidate.sessions) || !Array.isArray(candidate.profiles)) {
+      return EMPTY_DSH_SNAPSHOT;
+    }
+    return {
+      online: Boolean(candidate.online),
+      profiles: candidate.profiles,
+      sessions: candidate.sessions,
+      checkedAt: typeof candidate.checkedAt === "number" ? candidate.checkedAt : Date.now()
+    };
+  }
+  __name(normalizeDshSnapshot, "normalizeDshSnapshot");
   function createAgyAdapters(sidecar = getWindowSidecar()) {
     const fetcher = sidecar?.fetch ? sidecar.fetch.bind(sidecar) : fetch.bind(globalThis);
     const taskListeners = /* @__PURE__ */ new Set();
     const statusListeners = /* @__PURE__ */ new Set();
+    const dshListeners = /* @__PURE__ */ new Set();
     let statusMap = /* @__PURE__ */ new Map();
+    let dshSnapshot = EMPTY_DSH_SNAPSHOT;
     let lastRevision = "";
+    let disposed = false;
     const notifyTasks = /* @__PURE__ */ __name(() => {
       for (const listener of taskListeners) listener();
     }, "notifyTasks");
     const notifyStatuses = /* @__PURE__ */ __name(() => {
       for (const listener of statusListeners) listener();
     }, "notifyStatuses");
+    const notifyDsh = /* @__PURE__ */ __name(() => {
+      for (const listener of dshListeners) listener();
+    }, "notifyDsh");
+    const hasActiveSessions = /* @__PURE__ */ __name(() => {
+      for (const status of statusMap.values()) {
+        if (status.running || status.pending) return true;
+      }
+      return dshSnapshot.sessions.some((session) => session.running || session.pending);
+    }, "hasActiveSessions");
     const pollRevision = /* @__PURE__ */ __name(async () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       try {
@@ -15300,18 +15367,51 @@
       try {
         const { statuses } = await requestJson(fetcher, "/api/sessions/statuses", { method: "GET" });
         const next = /* @__PURE__ */ new Map();
-        for (const item of statuses) next.set(item.sessionId, item);
+        if (Array.isArray(statuses)) {
+          for (const item of statuses) next.set(item.sessionId, item);
+        }
         statusMap = next;
         notifyStatuses();
       } catch {
       }
     }, "refreshStatuses");
+    const refreshDsh = /* @__PURE__ */ __name(async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      try {
+        const raw = await requestJson(fetcher, "/api/dsh/sessions", { method: "GET" });
+        dshSnapshot = normalizeDshSnapshot(raw);
+        notifyDsh();
+      } catch {
+      }
+    }, "refreshDsh");
     let revisionTimer;
     let statusTimer;
+    const stopStatusTimer = /* @__PURE__ */ __name(() => {
+      if (statusTimer) {
+        clearTimeout(statusTimer);
+        statusTimer = void 0;
+      }
+    }, "stopStatusTimer");
+    const scheduleNextStatusPoll = /* @__PURE__ */ __name(() => {
+      stopStatusTimer();
+      if (disposed || statusListeners.size === 0 && dshListeners.size === 0) return;
+      const delay = hasActiveSessions() ? ACTIVE_STATUS_POLL_MS : IDLE_STATUS_POLL_MS;
+      statusTimer = setTimeout(() => {
+        statusTimer = void 0;
+        void pollAllStatuses();
+      }, delay);
+    }, "scheduleNextStatusPoll");
+    const pollAllStatuses = /* @__PURE__ */ __name(async () => {
+      const work = [];
+      if (statusListeners.size > 0) work.push(refreshStatuses());
+      if (dshListeners.size > 0) work.push(refreshDsh());
+      if (work.length > 0) await Promise.all(work);
+      scheduleNextStatusPoll();
+    }, "pollAllStatuses");
     const onVisibilityChange = /* @__PURE__ */ __name(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (taskListeners.size > 0) void pollRevision();
-      if (statusListeners.size > 0) void refreshStatuses();
+      if (statusListeners.size > 0 || dshListeners.size > 0) void pollAllStatuses();
     }, "onVisibilityChange");
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityChange);
@@ -15329,17 +15429,13 @@
         revisionTimer = void 0;
       }
     }, "maybeStopRevisionTimer");
-    const ensureStatusTimer = /* @__PURE__ */ __name(() => {
-      if (statusTimer || statusListeners.size === 0) return;
-      void refreshStatuses();
-      statusTimer = setInterval(() => {
-        void refreshStatuses();
-      }, 15e3);
+    const ensureStatusTimer = /* @__PURE__ */ __name((triggerStatuses, triggerDsh) => {
+      if (triggerStatuses) void refreshStatuses().then(() => scheduleNextStatusPoll());
+      if (triggerDsh) void refreshDsh().then(() => scheduleNextStatusPoll());
     }, "ensureStatusTimer");
     const maybeStopStatusTimer = /* @__PURE__ */ __name(() => {
-      if (statusListeners.size === 0 && statusTimer) {
-        clearInterval(statusTimer);
-        statusTimer = void 0;
+      if (statusListeners.size === 0 && dshListeners.size === 0) {
+        stopStatusTimer();
       }
     }, "maybeStopStatusTimer");
     const port = {
@@ -15378,13 +15474,37 @@
     const statusSource = {
       get: /* @__PURE__ */ __name(() => statusMap, "get"),
       subscribe: /* @__PURE__ */ __name((listener) => {
+        const had = statusListeners.size > 0;
         statusListeners.add(listener);
-        ensureStatusTimer();
+        if (!had) ensureStatusTimer(true, false);
         return () => {
           statusListeners.delete(listener);
           maybeStopStatusTimer();
         };
       }, "subscribe")
+    };
+    const sessionId = sidecar?.conversationId?.trim() || void 0;
+    const dsh = {
+      get: /* @__PURE__ */ __name(() => dshSnapshot, "get"),
+      subscribe: /* @__PURE__ */ __name((listener) => {
+        const had = dshListeners.size > 0;
+        dshListeners.add(listener);
+        if (!had) ensureStatusTimer(false, true);
+        return () => {
+          dshListeners.delete(listener);
+          maybeStopStatusTimer();
+        };
+      }, "subscribe"),
+      refresh: /* @__PURE__ */ __name(async () => {
+        await refreshDsh();
+        scheduleNextStatusPoll();
+      }, "refresh"),
+      open: /* @__PURE__ */ __name((profile, targetSessionId) => requestJson(fetcher, "/api/dsh/open", {
+        body: { profile, sessionId: targetSessionId }
+      }), "open"),
+      insertReference: /* @__PURE__ */ __name((text) => requestJson(fetcher, "/api/agy/composer/insert", {
+        body: { text, ...sessionId ? { conversationId: sessionId } : {} }
+      }), "insertReference")
     };
     const sessions = {
       list: /* @__PURE__ */ __name(async (taskId, signal) => {
@@ -15395,24 +15515,24 @@
         return bindings;
       }, "list"),
       statuses: /* @__PURE__ */ __name(() => statusSource, "statuses"),
-      title: /* @__PURE__ */ __name((sessionId) => statusMap.get(sessionId)?.title, "title"),
-      open: /* @__PURE__ */ __name(async (sessionId) => {
-        if (statusMap.get(sessionId)?.archived) {
+      title: /* @__PURE__ */ __name((sessionId2) => statusMap.get(sessionId2)?.title, "title"),
+      open: /* @__PURE__ */ __name(async (sessionId2) => {
+        if (statusMap.get(sessionId2)?.archived) {
           throw new Error("\u8BE5 Session \u5DF2\u5F52\u6863\uFF0C\u8BF7\u5148\u5728\u4F1A\u8BDD\u5217\u8868\u4E2D\u6062\u590D\u3002");
         }
         if (!sidecar?.ui?.toggleConversation) {
           throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u8DF3\u8F6C\u5230\u4F1A\u8BDD\uFF08\u7F3A\u5C11 window.sidecar.ui.toggleConversation\uFF09\u3002");
         }
-        sidecar.ui.toggleConversation(sessionId);
-        void requestJson(fetcher, "/api/touch", { body: { sessionId } }).then(() => notifyTasks()).catch(() => {
+        sidecar.ui.toggleConversation(sessionId2);
+        void requestJson(fetcher, "/api/touch", { body: { sessionId: sessionId2 } }).then(() => notifyTasks()).catch(() => {
         });
       }, "open"),
-      bind: /* @__PURE__ */ __name(async (taskId, sessionId) => {
-        await requestJson(fetcher, "/api/bind", { body: { taskId, sessionId } });
+      bind: /* @__PURE__ */ __name(async (taskId, sessionId2) => {
+        await requestJson(fetcher, "/api/bind", { body: { taskId, sessionId: sessionId2 } });
         notifyTasks();
       }, "bind"),
-      unbind: /* @__PURE__ */ __name(async (taskId, sessionId) => {
-        await requestJson(fetcher, "/api/unbind", { body: { taskId, sessionId } });
+      unbind: /* @__PURE__ */ __name(async (taskId, sessionId2) => {
+        await requestJson(fetcher, "/api/unbind", { body: { taskId, sessionId: sessionId2 } });
         notifyTasks();
       }, "unbind"),
       subscribeTargets: /* @__PURE__ */ __name((listener) => sidecar?.onWorkspaceChange ? sidecar.onWorkspaceChange(() => listener()) : () => {
@@ -15433,17 +15553,20 @@
     return {
       port,
       sessions,
-      sessionId: sidecar?.conversationId?.trim() || void 0,
+      dsh,
+      sessionId,
       getPrefs: /* @__PURE__ */ __name(() => requestJson(fetcher, "/api/agy/prefs", { method: "GET" }), "getPrefs"),
       updatePrefs: /* @__PURE__ */ __name((patch) => requestJson(fetcher, "/api/agy/prefs", { body: patch }), "updatePrefs"),
       dispose() {
+        disposed = true;
         if (revisionTimer) clearInterval(revisionTimer);
-        if (statusTimer) clearInterval(statusTimer);
+        stopStatusTimer();
         if (typeof document !== "undefined") {
           document.removeEventListener("visibilitychange", onVisibilityChange);
         }
         taskListeners.clear();
         statusListeners.clear();
+        dshListeners.clear();
       }
     };
   }
@@ -15451,65 +15574,6 @@
 
   // src/agy/outline-pane.tsx
   var import_react9 = __toESM(require_react(), 1);
-
-  // src/ui/task-outline.tsx
-  var import_react3 = __toESM(require_react(), 1);
-  var import_react_dom = __toESM(require_react_dom(), 1);
-
-  // src/ui/agent-status.ts
-  var levelRank = {
-    attention: 0,
-    running: 1,
-    fresh: 2,
-    idle: 3,
-    blank: 4,
-    archived: 5,
-    missing: 6
-  };
-  var levelLabels = {
-    attention: "\u7B49\u4F60\u5904\u7406",
-    running: "\u8FD0\u884C\u4E2D",
-    fresh: "\u6709\u65B0\u7ED3\u679C",
-    idle: "\u7A7A\u95F2",
-    blank: "\u672A\u5F00\u59CB\u5BF9\u8BDD",
-    archived: "\u5DF2\u5F52\u6863",
-    missing: "\u4E0D\u5B58\u5728"
-  };
-  function levelOf(status) {
-    if (status.pending) return "attention";
-    if (status.running) return "running";
-    if (status.fresh) return "fresh";
-    if (status.archived) return "archived";
-    if (status.missing) return "missing";
-    if (status.blank) return "blank";
-    return "idle";
-  }
-  __name(levelOf, "levelOf");
-  function agentView(statuses) {
-    const sorted = [...statuses].sort((a, b) => {
-      const rank = levelRank[levelOf(a)] - levelRank[levelOf(b)];
-      return rank !== 0 ? rank : (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-    });
-    const levels = sorted.map(levelOf);
-    const count = /* @__PURE__ */ __name((level) => levels.filter((item) => item === level).length, "count");
-    return {
-      level: sorted.length ? levels[0] : "idle",
-      statuses: sorted,
-      attention: count("attention"),
-      running: count("running"),
-      fresh: count("fresh"),
-      active: count("attention") + count("running") + count("fresh")
-    };
-  }
-  __name(agentView, "agentView");
-  function chipLabel(view, sessionCount) {
-    if (view.attention > 0) return view.attention > 1 ? `\u26A0 ${view.attention} \u7B49\u5904\u7406` : "\u26A0 \u7B49\u4F60\u5904\u7406";
-    if (view.running > 0) return view.running > 1 ? `\u25CF ${view.running} \u8FD0\u884C` : "\u25CF \u8FD0\u884C\u4E2D";
-    if (view.fresh > 0) return view.fresh > 1 ? `\u2713 ${view.fresh} \u65B0\u7ED3\u679C` : "\u2713 \u65B0\u7ED3\u679C";
-    if (sessionCount > 1) return `${sessionCount} \u4F1A\u8BDD`;
-    return void 0;
-  }
-  __name(chipLabel, "chipLabel");
 
   // src/core/codes.ts
   var TASK_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/;
@@ -15590,6 +15654,75 @@
     return resolved;
   }
   __name(resolveTaskCodes, "resolveTaskCodes");
+
+  // src/ui/agent-status.ts
+  var levelRank = {
+    attention: 0,
+    running: 1,
+    fresh: 2,
+    idle: 3,
+    blank: 4,
+    archived: 5,
+    missing: 6
+  };
+  var levelLabels = {
+    attention: "\u7B49\u4F60\u5904\u7406",
+    running: "\u8FD0\u884C\u4E2D",
+    fresh: "\u6709\u65B0\u7ED3\u679C",
+    idle: "\u7A7A\u95F2",
+    blank: "\u672A\u5F00\u59CB\u5BF9\u8BDD",
+    archived: "\u5DF2\u5F52\u6863",
+    missing: "\u4E0D\u5B58\u5728"
+  };
+  function levelOf(status) {
+    if (status.pending) return "attention";
+    if (status.running) return "running";
+    if (status.fresh) return "fresh";
+    if (status.archived) return "archived";
+    if (status.missing) return "missing";
+    if (status.blank) return "blank";
+    return "idle";
+  }
+  __name(levelOf, "levelOf");
+  function agentView(statuses) {
+    const sorted = [...statuses].sort((a, b) => {
+      const rank = levelRank[levelOf(a)] - levelRank[levelOf(b)];
+      return rank !== 0 ? rank : (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    });
+    const levels = sorted.map(levelOf);
+    const count = /* @__PURE__ */ __name((level) => levels.filter((item) => item === level).length, "count");
+    return {
+      level: sorted.length ? levels[0] : "idle",
+      statuses: sorted,
+      attention: count("attention"),
+      running: count("running"),
+      fresh: count("fresh"),
+      active: count("attention") + count("running") + count("fresh")
+    };
+  }
+  __name(agentView, "agentView");
+  function formatDuration(ms) {
+    const minutes = Math.max(0, Math.round(ms / 6e4));
+    if (minutes < 1) return "\u521A\u521A";
+    if (minutes < 60) return `${minutes} \u5206\u949F`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours} \u5C0F\u65F6`;
+    const days = Math.round(hours / 24);
+    if (days < 30) return `${days} \u5929`;
+    return `${Math.round(days / 30)} \u4E2A\u6708`;
+  }
+  __name(formatDuration, "formatDuration");
+  function chipLabel(view, sessionCount) {
+    if (view.attention > 0) return view.attention > 1 ? `\u26A0 ${view.attention} \u7B49\u5904\u7406` : "\u26A0 \u7B49\u4F60\u5904\u7406";
+    if (view.running > 0) return view.running > 1 ? `\u25CF ${view.running} \u8FD0\u884C` : "\u25CF \u8FD0\u884C\u4E2D";
+    if (view.fresh > 0) return view.fresh > 1 ? `\u2713 ${view.fresh} \u65B0\u7ED3\u679C` : "\u2713 \u65B0\u7ED3\u679C";
+    if (sessionCount > 1) return `${sessionCount} \u4F1A\u8BDD`;
+    return void 0;
+  }
+  __name(chipLabel, "chipLabel");
+
+  // src/ui/settings.tsx
+  var import_react2 = __toESM(require_react(), 1);
 
   // src/ui/shared.ts
   var import_react = __toESM(require_react(), 1);
@@ -15771,894 +15904,8 @@
   }
   __name(subtreeViews, "subtreeViews");
 
-  // src/ui/outline-model.ts
-  function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", matcher) {
-    const tasks = records.map((record) => record.task);
-    const codes = resolveTaskCodes(tasks);
-    const byId = new Map(tasks.map((task) => [task.id, task]));
-    const visible = tasks.filter((task) => {
-      const seen = /* @__PURE__ */ new Set();
-      let cursor = task;
-      while (cursor && !seen.has(cursor.id)) {
-        if (!showArchived && cursor.archived) return false;
-        seen.add(cursor.id);
-        cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
-      }
-      return true;
-    });
-    const matching = /* @__PURE__ */ new Set();
-    const needle = query.trim().toLocaleLowerCase();
-    const matches = matcher ?? ((task) => `${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle));
-    for (const task of visible) if (matches(task, codes.get(task.id) ?? "")) {
-      let cursor = task;
-      while (cursor && !matching.has(cursor.id)) {
-        matching.add(cursor.id);
-        cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
-      }
-    }
-    const children = /* @__PURE__ */ new Map();
-    for (const task of visible) if (matching.has(task.id)) {
-      const parent = task.parent && byId.has(task.parent) ? task.parent : null;
-      children.set(parent, [...children.get(parent) ?? [], task]);
-    }
-    const rows = [];
-    const visited = /* @__PURE__ */ new Set();
-    const visit = /* @__PURE__ */ __name((parent, depth) => {
-      for (const task of (children.get(parent) ?? []).sort(compareTasks)) {
-        if (visited.has(task.id)) continue;
-        visited.add(task.id);
-        rows.push({ task, code: codes.get(task.id) ?? "", depth, hasChildren: !!children.get(task.id)?.length });
-        if (query || !collapsed.has(task.id)) visit(task.id, depth + 1);
-      }
-    }, "visit");
-    visit(null, 0);
-    return rows;
-  }
-  __name(outlineRows, "outlineRows");
-  function movedOrder(tasks, id, direction) {
-    const current = tasks.find((task) => task.id === id);
-    if (!current) return;
-    const siblings = tasks.filter((task) => task.parent === current.parent).sort(compareTasks);
-    const index = siblings.findIndex((task) => task.id === id);
-    const target = index + direction;
-    if (target < 0 || target >= siblings.length) return;
-    const adjacent = siblings[target];
-    const outer = siblings[target + direction];
-    if (!outer) return adjacent.order + direction;
-    const value = adjacent.order + (outer.order - adjacent.order) / 2;
-    if (value === adjacent.order || value === outer.order) throw new Error("\u76F8\u90BB\u4EFB\u52A1\u6392\u5E8F\u503C\u91CD\u5408\uFF0C\u8BF7\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u8C03\u6574\u6392\u5E8F\u503C\u3002");
-    return value;
-  }
-  __name(movedOrder, "movedOrder");
-
-  // src/ui/session-popover.tsx
-  var import_react2 = __toESM(require_react(), 1);
-  var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
-  function sessionBadge(statuses, count) {
-    const levels = statuses.map(levelOf);
-    if (levels.includes("attention")) return { text: `\u26A0 ${count}`, level: "attention" };
-    if (levels.includes("running")) return { text: `\u25CF ${count}`, level: "running" };
-    if (levels.includes("fresh")) return { text: `\u2713 ${count}`, level: "fresh" };
-    return { text: String(count), level: "idle" };
-  }
-  __name(sessionBadge, "sessionBadge");
-  function sessionContextMenu(event, id, title, open) {
-    if (open?.(id, title, { x: event.clientX, y: event.clientY })) event.preventDefault();
-  }
-  __name(sessionContextMenu, "sessionContextMenu");
-  function sessionContextKey(event, id, title, open) {
-    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (open?.(id, title, { x: rect.left + 16, y: rect.bottom })) event.preventDefault();
-  }
-  __name(sessionContextKey, "sessionContextKey");
-  function useSessionPicker() {
-    const [picker, setPicker] = (0, import_react2.useState)();
-    const hoverOpen = (0, import_react2.useRef)(void 0);
-    const hoverClose = (0, import_react2.useRef)(void 0);
-    const clearHover = (0, import_react2.useCallback)(() => {
-      if (hoverOpen.current !== void 0) {
-        window.clearTimeout(hoverOpen.current);
-        hoverOpen.current = void 0;
-      }
-      if (hoverClose.current !== void 0) {
-        window.clearTimeout(hoverClose.current);
-        hoverClose.current = void 0;
-      }
-    }, []);
-    const closePicker = (0, import_react2.useCallback)((restoreFocus = false) => {
-      clearHover();
-      setPicker((current) => {
-        if (restoreFocus) current?.anchor.focus();
-        return void 0;
-      });
-    }, [clearHover]);
-    (0, import_react2.useEffect)(() => clearHover, [clearHover]);
-    const scheduleClose = (0, import_react2.useCallback)(() => {
-      if (hoverOpen.current !== void 0) {
-        window.clearTimeout(hoverOpen.current);
-        hoverOpen.current = void 0;
-      }
-      if (hoverClose.current !== void 0) window.clearTimeout(hoverClose.current);
-      hoverClose.current = window.setTimeout(() => {
-        setPicker((current) => current && !current.pinned ? void 0 : current);
-        hoverClose.current = void 0;
-      }, 180);
-    }, []);
-    const cancelClose = (0, import_react2.useCallback)(() => {
-      if (hoverClose.current !== void 0) {
-        window.clearTimeout(hoverClose.current);
-        hoverClose.current = void 0;
-      }
-    }, []);
-    const openPicker = (0, import_react2.useCallback)((taskId, anchor, pinned) => {
-      clearHover();
-      setPicker(
-        (current) => current?.taskId === taskId && current.pinned === pinned && pinned ? void 0 : { taskId, anchor, pinned }
-      );
-    }, [clearHover]);
-    const hoverPicker = (0, import_react2.useCallback)((taskId, anchor, delay = 300) => {
-      cancelClose();
-      if (hoverOpen.current !== void 0) window.clearTimeout(hoverOpen.current);
-      hoverOpen.current = window.setTimeout(() => {
-        setPicker((current) => current?.pinned ? current : { taskId, anchor, pinned: false });
-        hoverOpen.current = void 0;
-      }, delay);
-    }, [cancelClose]);
-    return {
-      picker,
-      setPicker,
-      clearHover,
-      closePicker,
-      scheduleClose,
-      cancelClose,
-      openPicker,
-      hoverPicker
-    };
-  }
-  __name(useSessionPicker, "useSessionPicker");
-  function popoverPosition(anchor, placement) {
-    const rect = anchor.getBoundingClientRect();
-    const maxHeight = Math.min(320, Math.max(120, window.innerHeight - 16));
-    if (placement === "below") {
-      const width2 = Math.min(300, Math.max(180, window.innerWidth - 16));
-      const left2 = Math.max(8, Math.min(rect.left, window.innerWidth - width2 - 8));
-      const spaceBelow = window.innerHeight - rect.bottom - 12;
-      const spaceAbove = rect.top - 12;
-      if (spaceBelow < 160 && spaceAbove > spaceBelow) {
-        const clampedHeight = Math.min(maxHeight, spaceAbove);
-        return {
-          left: left2,
-          top: Math.max(8, rect.top - clampedHeight - 4),
-          width: width2,
-          maxHeight: clampedHeight
-        };
-      }
-      return {
-        left: left2,
-        top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 128)),
-        width: width2,
-        maxHeight: Math.min(maxHeight, Math.max(120, spaceBelow))
-      };
-    }
-    const width = 272;
-    let left = rect.right + 8;
-    if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - 8);
-    let top = rect.top - 2;
-    if (top + maxHeight > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - maxHeight);
-    return { left, top, width, maxHeight };
-  }
-  __name(popoverPosition, "popoverPosition");
-  function SessionPopover({
-    taskTitle,
-    anchor,
-    pinned,
-    bindings,
-    statuses,
-    sessionTitle,
-    onOpen,
-    onOpenTask,
-    onClose,
-    onEnter,
-    onLeave,
-    onSessionMenu,
-    placement = "side"
-  }) {
-    const root = (0, import_react2.useRef)(null);
-    const [position, setPosition] = (0, import_react2.useState)(() => popoverPosition(anchor, placement));
-    (0, import_react2.useEffect)(() => {
-      const update = /* @__PURE__ */ __name(() => setPosition(popoverPosition(anchor, placement)), "update");
-      update();
-      window.addEventListener("resize", update);
-      window.addEventListener("scroll", update, true);
-      return () => {
-        window.removeEventListener("resize", update);
-        window.removeEventListener("scroll", update, true);
-      };
-    }, [anchor, placement]);
-    (0, import_react2.useEffect)(() => {
-      const element = root.current;
-      if (!element) return;
-      element.setAttribute("popover", "auto");
-      const native = typeof element.showPopover === "function";
-      if (native) {
-        try {
-          element.showPopover();
-        } catch {
-        }
-      }
-      const toggle = /* @__PURE__ */ __name((event) => {
-        if (event.newState === "closed") onClose();
-      }, "toggle");
-      const escape = /* @__PURE__ */ __name((event) => {
-        if (event.key !== "Escape") return;
-        event.preventDefault();
-        event.stopPropagation();
-        onClose(true);
-      }, "escape");
-      const outside = /* @__PURE__ */ __name((event) => {
-        const target = event.target;
-        if (!target || root.current?.contains(target) || anchor.contains(target)) return;
-        onClose(false);
-      }, "outside");
-      element.addEventListener("toggle", toggle);
-      document.addEventListener("keydown", escape, true);
-      if (!native) document.addEventListener("pointerdown", outside, true);
-      return () => {
-        element.removeEventListener("toggle", toggle);
-        document.removeEventListener("keydown", escape, true);
-        if (!native) document.removeEventListener("pointerdown", outside, true);
-        if (native) {
-          try {
-            element.hidePopover();
-          } catch {
-          }
-        }
-      };
-    }, [anchor, onClose]);
-    (0, import_react2.useEffect)(() => {
-      if (!pinned) return;
-      const frame = requestAnimationFrame(
-        () => root.current?.querySelector("[data-session-item]:not(:disabled)")?.focus()
-      );
-      return () => cancelAnimationFrame(frame);
-    }, [pinned]);
-    const move = /* @__PURE__ */ __name((direction) => {
-      const items = [
-        ...root.current?.querySelectorAll("[data-session-item]:not(:disabled)") ?? []
-      ];
-      if (!items.length) return;
-      const index = items.indexOf(document.activeElement);
-      items[(index + direction + items.length) % items.length].focus();
-    }, "move");
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-      "div",
-      {
-        ref: root,
-        className: "taskmd-session-popover",
-        role: "dialog",
-        "aria-label": `\u9009\u62E9\u4F1A\u8BDD\uFF1A${taskTitle}`,
-        style: {
-          left: position.left,
-          top: position.top,
-          width: position.width,
-          maxHeight: position.maxHeight
-        },
-        onMouseEnter: onEnter,
-        onMouseLeave: onLeave,
-        onKeyDown: (event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            move(1);
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            move(-1);
-          }
-        },
-        children: [
-          bindings.map((binding) => {
-            const status = statuses.get(binding.sessionId);
-            const level = status ? levelOf(status) : "idle";
-            const archived = !!status?.archived;
-            return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-              "button",
-              {
-                type: "button",
-                "data-session-item": true,
-                className: "taskmd-session-popover-item",
-                "aria-disabled": archived || void 0,
-                title: archived ? "\u8BE5 Session \u5DF2\u5F52\u6863\uFF0C\u8BF7\u5148\u5728\u4F1A\u8BDD\u5217\u8868\u4E2D\u6062\u590D" : binding.sessionId,
-                onContextMenu: (event) => sessionContextMenu(
-                  event,
-                  binding.sessionId,
-                  sessionTitle(binding.sessionId, status),
-                  onSessionMenu
-                ),
-                onKeyDown: (event) => sessionContextKey(
-                  event,
-                  binding.sessionId,
-                  sessionTitle(binding.sessionId, status),
-                  onSessionMenu
-                ),
-                onClick: () => {
-                  if (!archived) onOpen(binding.sessionId);
-                },
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-session-popover-name", children: sessionTitle(binding.sessionId, status) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `taskmd-session-popover-meta taskmd-status-text is-${level}`, children: archived ? "\u5DF2\u5F52\u6863" : status ? levelLabels[level] : "\u8BFB\u53D6\u4E2D\u2026" })
-                ]
-              },
-              binding.sessionId
-            );
-          }),
-          !bindings.length && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "taskmd-session-popover-empty", children: "\u8BE5\u4EFB\u52A1\u8FD8\u6CA1\u6709\u5173\u8054\u4F1A\u8BDD\u3002" }),
-          onOpenTask && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "taskmd-session-popover-actions", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "button",
-            {
-              type: "button",
-              "data-session-item": true,
-              className: "taskmd-session-popover-item",
-              onClick: onOpenTask,
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-session-popover-name", children: "\u67E5\u770B\u4EFB\u52A1\u6B63\u6587\u4E0E\u8BBE\u7F6E" }),
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "taskmd-session-popover-meta", children: "\u2197" })
-              ]
-            }
-          ) })
-        ]
-      }
-    );
-  }
-  __name(SessionPopover, "SessionPopover");
-
-  // src/ui/task-outline.tsx
-  var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
-  function TaskOutline({
-    state,
-    port,
-    selected,
-    onSelect,
-    onChanged,
-    agent,
-    sessions,
-    onOpenSession,
-    onOpenTask,
-    popoverPlacement = "below"
-  }) {
-    const [collapsed, setCollapsed] = (0, import_react3.useState)(/* @__PURE__ */ new Set());
-    const [query, setQuery] = (0, import_react3.useState)("");
-    const [archived, setArchived] = (0, import_react3.useState)(false);
-    const [title, setTitle] = (0, import_react3.useState)("");
-    const [code, setCode] = (0, import_react3.useState)("");
-    const [parent, setParent] = (0, import_react3.useState)("");
-    const [busy, setBusy] = (0, import_react3.useState)(false);
-    const [error, setError] = (0, import_react3.useState)("");
-    const ids = (0, import_react3.useId)();
-    const {
-      picker,
-      setPicker,
-      clearHover,
-      closePicker,
-      scheduleClose,
-      cancelClose,
-      openPicker,
-      hoverPicker
-    } = useSessionPicker();
-    const rows = outlineRows(state.tasks, collapsed, archived, query);
-    const subtree = (0, import_react3.useMemo)(() => subtreeViews(state.tasks.map((record) => record.task), agent.views), [state, agent.views]);
-    const pickerTask = picker ? state.tasks.find((record) => record.task.id === picker.taskId) : void 0;
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("nav", { "aria-label": "\u4EFB\u52A1\u5927\u7EB2", className: "taskmd-outline", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "taskmd-filters", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: "taskmd-check", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
-          "\u542B\u5F52\u6863"
-        ] })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("details", { className: "taskmd-create", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("summary", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { "aria-hidden": "true", children: "\uFF0B" }),
-          " \u65B0\u5EFA\u4EFB\u52A1"
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("form", { onSubmit: (event) => {
-          event.preventDefault();
-          if (busy || !title.trim()) return;
-          setBusy(true);
-          setError("");
-          void port.createTask({ title: title.trim(), parent: parent || null, ...code.trim() ? { code: code.trim() } : {} }).then(async (record) => {
-            setTitle("");
-            setCode("");
-            await onChanged();
-            onSelect(record.task.id);
-          }).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
-        }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-code`, children: "\u4EE3\u53F7\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u81EA\u52A8\u5206\u914D\uFF09" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { id: `${ids}-code`, "aria-label": "\u4EFB\u52A1\u4EE3\u53F7", placeholder: "\u5982 AM0 \u6216 AM0.1", value: code, onChange: (event) => setCode(event.target.value) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
-            state.tasks.filter((record) => !record.task.archived).map(({ task }) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: task.id, children: task.title }, task.id))
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { disabled: busy || !title.trim() || !state.settings.homeDirectory, children: "\u521B\u5EFA\u4EFB\u52A1" })
-        ] })
-      ] }),
-      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, code: taskCode, depth, hasChildren }) => {
-        const bindings = agent.bindingsByTask.get(task.id) ?? [];
-        const boundStatuses = bindings.map((binding) => agent.statuses.get(binding.sessionId)).filter((status) => !!status);
-        const badge = onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : void 0;
-        const view = subtree.get(task.id);
-        const chip = view ? chipLabel(view, view.statuses.length) : void 0;
-        return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("li", { style: { "--task-depth": depth }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-          "div",
-          {
-            className: `taskmd-outline-row${selected === task.id ? " is-selected" : ""}${task.archived ? " is-archived" : ""}`,
-            onMouseEnter: (event) => {
-              if (onOpenSession && bindings.length) hoverPicker(task.id, event.currentTarget);
-            },
-            onMouseLeave: () => {
-              if (onOpenSession) scheduleClose();
-            },
-            children: [
-              hasChildren ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "taskmd-fold", "aria-label": `${collapsed.has(task.id) ? "\u5C55\u5F00" : "\u6536\u8D77"} ${task.title}`, "aria-expanded": !collapsed.has(task.id), onClick: () => setCollapsed((previous) => {
-                const next = new Set(previous);
-                if (next.has(task.id)) next.delete(task.id);
-                else next.add(task.id);
-                return next;
-              }), children: collapsed.has(task.id) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
-              taskCode && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${taskCode}`, children: taskCode }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "taskmd-outline-label", "aria-current": selected === task.id ? "page" : void 0, onClick: () => {
-                clearHover();
-                setPicker(void 0);
-                onSelect(task.id);
-              }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("strong", { children: task.title }),
-                task.archived && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: "\u5DF2\u5F52\u6863" })
-              ] }),
-              badge ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: `taskmd-session-badge is-${badge.level}`,
-                  "aria-label": `${task.title} \u7684 ${bindings.length} \u4E2A\u4F1A\u8BDD${chip ? `\uFF0C${chip}` : ""}`,
-                  title: chip ? `${chip} \xB7 ${bindings.length} \u4E2A\u4F1A\u8BDD` : `${bindings.length} \u4E2A\u4F1A\u8BDD`,
-                  "aria-expanded": picker?.taskId === task.id,
-                  onClick: (event) => {
-                    event.stopPropagation();
-                    openPicker(task.id, event.currentTarget, true);
-                  },
-                  children: badge.text
-                }
-              ) : chip && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-agent-chip is-${view.level}`, title: chip, children: chip })
-            ]
-          }
-        ) }, task.id);
-      }) }),
-      !rows.length && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "taskmd-empty-inline", children: query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1\u3002" : "\u4ECE\u65B0\u5EFA\u4EFB\u52A1\u5F00\u59CB\uFF0C\u6B63\u6587\u4FDD\u5B58\u5728 Home\u3002" }),
-      onOpenSession && picker && pickerTask && typeof document !== "undefined" && (0, import_react_dom.createPortal)(
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          SessionPopover,
-          {
-            taskTitle: pickerTask.task.title,
-            anchor: picker.anchor,
-            pinned: picker.pinned,
-            bindings: agent.bindingsByTask.get(picker.taskId) ?? [],
-            statuses: agent.statuses,
-            sessionTitle: (sessionId, status) => sessions ? sessionLabel(sessions, sessionId, status) : status?.title || sessionId,
-            onOpen: (sessionId) => {
-              setPicker(void 0);
-              onOpenSession(picker.taskId, sessionId);
-            },
-            onOpenTask: onOpenTask ? () => {
-              setPicker(void 0);
-              onOpenTask(picker.taskId);
-            } : void 0,
-            onEnter: cancelClose,
-            onLeave: scheduleClose,
-            onClose: closePicker,
-            placement: popoverPlacement
-          }
-        ),
-        document.body
-      )
-    ] });
-  }
-  __name(TaskOutline, "TaskOutline");
-
-  // src/ui/taskmd-app.tsx
-  var import_react8 = __toESM(require_react(), 1);
-
-  // src/ui/task-editor.tsx
-  var import_react5 = __toESM(require_react(), 1);
-
-  // src/ui/markdown-preview.tsx
-  var import_react4 = __toESM(require_react(), 1);
-  var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
-  function AttachmentView({ href, label, image, taskId, port }) {
-    const [attachment, setAttachment] = (0, import_react4.useState)();
-    const [error, setError] = (0, import_react4.useState)("");
-    const [opened, setOpened] = (0, import_react4.useState)(image);
-    (0, import_react4.useEffect)(() => {
-      if (!opened) return;
-      let active = true;
-      void port.readAttachment(taskId, href).then((value) => {
-        if (active) setAttachment(value);
-      }, (cause) => {
-        if (active) setError(failure(cause));
-      });
-      return () => {
-        active = false;
-      };
-    }, [port, taskId, href, opened]);
-    const content = attachment?.dataUrl ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("img", { src: attachment.dataUrl, alt: label, loading: "lazy" }) : attachment?.content !== void 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { className: "taskmd-attachment-text", tabIndex: 0, role: "region", "aria-label": label, children: attachment.content }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: error || "\u6B63\u5728\u8BFB\u53D6\u9644\u4EF6\u2026" });
-    return image ? content : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "taskmd-attachment", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: () => setOpened((value) => !value), "aria-expanded": opened, children: label }),
-      opened && content
-    ] });
-  }
-  __name(AttachmentView, "AttachmentView");
-  function MarkdownPreview({ text, taskId, port }) {
-    const lines = text.replace(/\r\n?/g, "\n").split("\n");
-    const blocks = [];
-    let index = 0;
-    let key = 0;
-    const inline = /* @__PURE__ */ __name((value) => {
-      const result = [];
-      const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\([^)]+\))/g;
-      let cursor = 0;
-      for (const match of value.matchAll(pattern)) {
-        if (match.index > cursor) result.push(value.slice(cursor, match.index));
-        const token = match[0];
-        if (token.startsWith("`")) result.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { children: token.slice(1, -1) }, `c${key++}`));
-        else if (token.startsWith("**")) result.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: token.slice(2, -2) }, `b${key++}`));
-        else {
-          const link = /^(!?)\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
-          const href = link?.[3]?.trim() ?? "";
-          const image = link?.[1] === "!";
-          const label = link?.[2] ?? token;
-          const relative = !!href && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href);
-          if (/^https?:\/\//i.test(href)) result.push(image ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("img", { src: href, alt: label, loading: "lazy" }, `i${key++}`) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("a", { href, target: "_blank", rel: "noreferrer", children: label }, `l${key++}`));
-          else if (relative && taskId && port) result.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(AttachmentView, { href, label, image, taskId, port }, `${taskId}:${href}:${key++}`));
-          else result.push(label);
-        }
-        cursor = match.index + token.length;
-      }
-      if (cursor < value.length) result.push(value.slice(cursor));
-      return result;
-    }, "inline");
-    while (index < lines.length) {
-      const line = lines[index];
-      if (!line.trim()) {
-        index += 1;
-        continue;
-      }
-      const fence = /^```/.exec(line);
-      if (fence) {
-        const body = [];
-        index += 1;
-        while (index < lines.length && !/^```/.test(lines[index])) body.push(lines[index++]);
-        index += 1;
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("pre", { tabIndex: 0, role: "region", "aria-label": "\u4EE3\u7801\u5757", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { children: body.join("\n") }) }, `f${key++}`));
-        continue;
-      }
-      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-      if (heading) {
-        const level = Math.min(heading[1].length, 4);
-        const Tag = `h${level}`;
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Tag, { children: inline(heading[2]) }, `h${key++}`));
-        index += 1;
-        continue;
-      }
-      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
-      if (bullet) {
-        const items = [];
-        while (index < lines.length) {
-          const next = /^\s*[-*+]\s+(.*)$/.exec(lines[index]);
-          if (!next) break;
-          items.push(next[1]);
-          index += 1;
-        }
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ul", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { children: inline(item) }, itemIndex)) }, `u${key++}`));
-        continue;
-      }
-      const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-      if (ordered) {
-        const items = [];
-        while (index < lines.length) {
-          const next = /^\s*\d+[.)]\s+(.*)$/.exec(lines[index]);
-          if (!next) break;
-          items.push(next[1]);
-          index += 1;
-        }
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ol", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { children: inline(item) }, itemIndex)) }, `o${key++}`));
-        continue;
-      }
-      const paragraph = [line];
-      index += 1;
-      while (index < lines.length) {
-        const next = lines[index];
-        if (!next.trim() || /^(#{1,6})\s+|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^```/.test(next)) break;
-        paragraph.push(next);
-        index += 1;
-      }
-      blocks.push(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: inline(paragraph.join(" ")) }, `p${key++}`));
-    }
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "taskmd-md", children: blocks.length ? blocks : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-muted", children: "\u65E0\u6B63\u6587" }) });
-  }
-  __name(MarkdownPreview, "MarkdownPreview");
-
-  // src/ui/task-editing.ts
-  var memory = /* @__PURE__ */ new Map();
-  var listeners = /* @__PURE__ */ new Map();
-  function subscribeLocal(key, listener) {
-    const bucket = listeners.get(key) ?? /* @__PURE__ */ new Set();
-    bucket.add(listener);
-    listeners.set(key, bucket);
-    return () => {
-      bucket.delete(listener);
-      if (!bucket.size) listeners.delete(key);
-    };
-  }
-  __name(subscribeLocal, "subscribeLocal");
-  var draftKey = /* @__PURE__ */ __name((record) => `taskmd:0.3:draft:${record.task.id}`, "draftKey");
-  function loadLocal(key) {
-    if (memory.has(key)) return memory.get(key);
-    try {
-      const raw = globalThis.sessionStorage?.getItem(key);
-      return raw ? JSON.parse(raw) : void 0;
-    } catch {
-      return;
-    }
-  }
-  __name(loadLocal, "loadLocal");
-  function storeLocal(key, value) {
-    memory.set(key, value);
-    const notify = /* @__PURE__ */ __name(() => {
-      for (const listener of listeners.get(key) ?? []) listener();
-    }, "notify");
-    try {
-      if (typeof sessionStorage === "undefined") return false;
-      if (value === void 0) sessionStorage.removeItem(key);
-      else sessionStorage.setItem(key, JSON.stringify(value));
-      return true;
-    } catch {
-      return false;
-    } finally {
-      notify();
-    }
-  }
-  __name(storeLocal, "storeLocal");
-  function readDraft(record) {
-    const value = loadLocal(draftKey(record));
-    return value && typeof value.body === "string" && typeof value.baseBody === "string" && typeof value.version === "string" ? value : void 0;
-  }
-  __name(readDraft, "readDraft");
-  var isVersionConflict = /* @__PURE__ */ __name((cause) => !!cause && typeof cause === "object" && "code" in cause && cause.code === "version_conflict", "isVersionConflict");
-
-  // src/ui/task-editor.tsx
-  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
-  function useBodyDraft(record, port, onChanged) {
-    const [draft, setDraft] = (0, import_react5.useState)(() => readDraft(record));
-    const current = (0, import_react5.useRef)(draft);
-    const [latest, setLatest] = (0, import_react5.useState)(record);
-    const latestRef = (0, import_react5.useRef)(record);
-    const [busy, setBusy] = (0, import_react5.useState)(false);
-    const locked = (0, import_react5.useRef)(false);
-    const [error, setError] = (0, import_react5.useState)("");
-    const [storageWarning, setStorageWarning] = (0, import_react5.useState)(false);
-    (0, import_react5.useEffect)(() => {
-      setLatest(record);
-      latestRef.current = record;
-    }, [record]);
-    (0, import_react5.useEffect)(() => subscribeLocal(draftKey(record), () => {
-      const next = readDraft(record);
-      current.current = next;
-      setDraft(next);
-    }), [record.task.id]);
-    const persist = /* @__PURE__ */ __name((value) => {
-      current.current = value;
-      setDraft(value);
-      setStorageWarning(!storeLocal(draftKey(record), value));
-    }, "persist");
-    const dirty = !!draft;
-    const conflict = !!draft && latest.task.body !== draft.baseBody && latest.version !== draft.version;
-    (0, import_react5.useEffect)(() => {
-      if (!dirty || typeof window === "undefined") return;
-      const prevent = /* @__PURE__ */ __name((event) => {
-        event.preventDefault();
-        event.returnValue = "";
-      }, "prevent");
-      window.addEventListener("beforeunload", prevent);
-      return () => window.removeEventListener("beforeunload", prevent);
-    }, [dirty]);
-    const change = /* @__PURE__ */ __name((body) => {
-      const base = current.current ?? { body: latestRef.current.task.body, baseBody: latestRef.current.task.body, version: latestRef.current.version };
-      const changedBase = latestRef.current.task.body !== base.baseBody;
-      persist(!locked.current && !changedBase && body === base.baseBody ? void 0 : { ...base, body });
-    }, "change");
-    const save = /* @__PURE__ */ __name(async () => {
-      if (locked.current) throw new Error("\u6B63\u6587\u6B63\u5728\u4FDD\u5B58\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
-      const snapshot = current.current;
-      if (!snapshot) return latestRef.current;
-      const base = latestRef.current;
-      if (base.task.body !== snapshot.baseBody && base.version !== snapshot.version) throw new Error("\u6B63\u6587\u5DF2\u88AB\u5916\u90E8\u4FEE\u6539\uFF0C\u8BF7\u5148\u6838\u5BF9\u51B2\u7A81\uFF1B\u8349\u7A3F\u5DF2\u4FDD\u7559\u3002");
-      locked.current = true;
-      setBusy(true);
-      setError("");
-      try {
-        const saved = await port.updateTask(record.task.id, { body: snapshot.body }, base.version);
-        latestRef.current = saved;
-        setLatest(saved);
-        const pending = readDraft(record);
-        if (pending?.body === snapshot.body) persist(void 0);
-        else if (pending) persist({ ...pending, baseBody: saved.task.body, version: saved.version });
-        await onChanged();
-        return saved;
-      } catch (cause) {
-        setError(failure(cause));
-        if (isVersionConflict(cause)) {
-          try {
-            const next = await port.readTask(record.task.id);
-            latestRef.current = next;
-            setLatest(next);
-          } catch {
-          }
-        }
-        throw cause;
-      } finally {
-        locked.current = false;
-        setBusy(false);
-      }
-    }, "save");
-    return {
-      body: draft?.body ?? latest.task.body,
-      dirty,
-      conflict,
-      busy,
-      error,
-      storageWarning,
-      latest,
-      change,
-      save,
-      rebase: /* @__PURE__ */ __name(() => {
-        if (current.current) persist({ ...current.current, baseBody: latest.task.body, version: latest.version });
-        setError("");
-      }, "rebase"),
-      discard: /* @__PURE__ */ __name(() => {
-        persist(void 0);
-        setError("");
-      }, "discard")
-    };
-  }
-  __name(useBodyDraft, "useBodyDraft");
-  function TaskEditor({ editor, port, record }) {
-    const [editing, setEditing] = (0, import_react5.useState)(editor.dirty);
-    const id = (0, import_react5.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("section", { className: "taskmd-body", "aria-label": "\u4EFB\u52A1\u6B63\u6587", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-toolbar taskmd-editor-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-editor-tabs", role: "group", "aria-label": "\u6B63\u6587\u89C6\u56FE", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", "aria-pressed": !editing, onClick: () => setEditing(false), children: "\u9605\u8BFB" }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", "aria-pressed": editing, onClick: () => setEditing(true), children: "\u7F16\u8F91\u6B63\u6587" })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: `taskmd-save-indicator${editor.dirty ? " is-dirty" : ""}`, role: "status", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-save-dot", "aria-hidden": "true" }),
-          editor.busy ? "\u6B63\u5728\u4FDD\u5B58\u2026" : editor.dirty ? "\u8349\u7A3F\u672A\u4FDD\u5B58" : "\u5DF2\u4FDD\u5B58"
-        ] }),
-        editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", className: "taskmd-save-button", disabled: editor.busy || editor.conflict, onClick: () => void editor.save().catch(() => {
-        }), children: "\u4FDD\u5B58\u6B63\u6587" })
-      ] }),
-      editor.storageWarning && editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-muted", children: "\u8349\u7A3F\u6682\u5B58\u5728\u5F53\u524D\u9875\u9762\u5185\u5B58\u4E2D\uFF1B\u5173\u95ED\u9875\u9762\u524D\u8BF7\u4FDD\u5B58\u3002" }),
-      editor.error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { role: "alert", className: "taskmd-error", children: editor.error }),
-      editor.conflict && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-conflict", role: "alert", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: "\u6587\u4EF6\u6B63\u6587\u5DF2\u53D8\u5316\u3002\u4F60\u7684\u8349\u7A3F\u4FDD\u7559\u5728\u4E0B\u65B9\uFF0C\u8BF7\u6838\u5BF9\u6700\u65B0\u6B63\u6587\u5E76\u5408\u5E76\u540E\u4FDD\u5B58\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("summary", { children: "\u67E5\u770B\u78C1\u76D8\u4E0A\u7684\u6700\u65B0\u6B63\u6587" }),
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("pre", { tabIndex: 0, "aria-label": "\u6700\u65B0\u6B63\u6587", children: editor.latest.task.body })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { onClick: editor.rebase, children: "\u5DF2\u6838\u5BF9\uFF0C\u4EE5\u6700\u65B0\u7248\u672C\u4E3A\u57FA\u7840\u4FDD\u7559\u8349\u7A3F" })
-      ] }),
-      editing ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { htmlFor: id, children: "Markdown \u6B63\u6587" }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("textarea", { id, "aria-label": "Markdown \u6B63\u6587", value: editor.body, onChange: (event) => editor.change(event.target.value), spellCheck: false })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(MarkdownPreview, { text: editor.body, taskId: record.task.id, port }),
-      editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("summary", { children: "\u8349\u7A3F\u64CD\u4F5C" }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { disabled: editor.busy, onClick: editor.discard, children: "\u4E22\u5F03\u8349\u7A3F\uFF0C\u4F7F\u7528\u5DF2\u4FDD\u5B58\u6B63\u6587" })
-      ] })
-    ] });
-  }
-  __name(TaskEditor, "TaskEditor");
-
-  // src/ui/task-properties.tsx
-  var import_react6 = __toESM(require_react(), 1);
-  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
-  function TaskProperties({ record, state, port, onChanged }) {
-    const task = record.task;
-    const [title, setTitle] = (0, import_react6.useState)(task.title);
-    const [code, setCode] = (0, import_react6.useState)(task.code ?? "");
-    const [parent, setParent] = (0, import_react6.useState)(task.parent ?? "");
-    const [order, setOrder] = (0, import_react6.useState)(String(task.order));
-    const previous = (0, import_react6.useRef)(task);
-    (0, import_react6.useEffect)(() => {
-      const before = previous.current;
-      setTitle((value) => value === before.title ? task.title : value);
-      setCode((value) => value === (before.code ?? "") ? task.code ?? "" : value);
-      setParent((value) => value === (before.parent ?? "") ? task.parent ?? "" : value);
-      setOrder((value) => value === String(before.order) ? String(task.order) : value);
-      previous.current = task;
-    }, [task]);
-    const [busy, setBusy] = (0, import_react6.useState)(false);
-    const [error, setError] = (0, import_react6.useState)("");
-    const id = (0, import_react6.useId)();
-    const tasks = state.tasks.map((item) => item.task);
-    const effectiveCode = (0, import_react6.useMemo)(() => resolveTaskCodes(tasks).get(task.id) ?? "", [tasks, task.id]);
-    const excluded = descendants(tasks, task.id);
-    const update = /* @__PURE__ */ __name(async (changes) => {
-      if (busy) return;
-      setBusy(true);
-      setError("");
-      try {
-        const saved = await port.updateTask(task.id, changes, record.version);
-        if (changes.code !== void 0 || !task.code && saved?.task?.code) {
-          setCode(saved?.task?.code ?? "");
-        }
-        await onChanged();
-      } catch (cause) {
-        setError(failure(cause));
-        await onChanged();
-      } finally {
-        setBusy(false);
-      }
-    }, "update");
-    const move = /* @__PURE__ */ __name((direction) => {
-      try {
-        const next = movedOrder(tasks, task.id, direction);
-        if (next !== void 0) void update({ order: next });
-      } catch (cause) {
-        setError(failure(cause));
-      }
-    }, "move");
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { className: "taskmd-properties", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("summary", { children: "\u4EFB\u52A1\u8BBE\u7F6E" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("form", { onSubmit: (event) => {
-        event.preventDefault();
-        if (!title.trim() || !Number.isFinite(Number(order))) return;
-        const changes = {};
-        if (title !== task.title) changes.title = title.trim();
-        if (code.trim() !== (task.code ?? "")) changes.code = code.trim();
-        if ((parent || null) !== task.parent) changes.parent = parent || null;
-        if (Number(order) !== task.order) changes.order = Number(order);
-        if (Object.keys(changes).length) void update(changes);
-      }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u7559\u7A7A\u91CD\u65B0\u81EA\u52A8\u5206\u914D\uFF09" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-code`, value: code, placeholder: effectiveCode ? `\u81EA\u52A8\uFF1A${effectiveCode}` : "\u5982 AM0 \u6216 AM0.1", onChange: (event) => setCode(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
-          tasks.filter((item) => !excluded.has(item.id)).map((item) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("option", { value: item.id, children: item.title }, item.id))
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: `${id}-order`, children: "\u540C\u7EA7\u6392\u5E8F\u503C" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { id: `${id}-order`, type: "number", step: "any", required: true, value: order, onChange: (event) => setOrder(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: busy || !title.trim(), children: "\u4FDD\u5B58\u4EFB\u52A1\u8BBE\u7F6E" })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: busy, onClick: () => move(-1), children: "\u4E0A\u79FB" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: busy, onClick: () => move(1), children: "\u4E0B\u79FB" })
-      ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { role: "alert", className: "taskmd-error", children: error })
-    ] });
-  }
-  __name(TaskProperties, "TaskProperties");
-
   // src/ui/settings.tsx
-  var import_react7 = __toESM(require_react(), 1);
-  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
   function HomeConfiguration({
     settings,
     port,
@@ -16666,12 +15913,12 @@
     onChanged,
     workspaceLabel = "DSH \u5DE5\u4F5C\u533A"
   }) {
-    const [workspaceId, setWorkspaceId] = (0, import_react7.useState)(settings.homeWorkspaceId ?? (settings.homeDirectory || ""));
-    const [directory, setDirectory] = (0, import_react7.useState)(settings.tasksDirectory);
-    const [busy, setBusy] = (0, import_react7.useState)(false);
-    const [error, setError] = (0, import_react7.useState)("");
+    const [workspaceId, setWorkspaceId] = (0, import_react2.useState)(settings.homeWorkspaceId ?? (settings.homeDirectory || ""));
+    const [directory, setDirectory] = (0, import_react2.useState)(settings.tasksDirectory);
+    const [busy, setBusy] = (0, import_react2.useState)(false);
+    const [error, setError] = (0, import_react2.useState)("");
     const workspaces = useWorkspaces(sessions);
-    const id = (0, import_react7.useId)();
+    const id = (0, import_react2.useId)();
     const configuredWorkspaceId = settings.homeWorkspaceId ?? (settings.homeDirectory || "");
     const hasConfiguredOption = !settings.homeDirectory || !configuredWorkspaceId || workspaces.items.some(
       (item) => item.workspaceId === configuredWorkspaceId
@@ -16681,10 +15928,10 @@
       path: settings.homeDirectory,
       title: settings.homeDirectory.split(/[\\/]/).filter(Boolean).pop() || settings.homeDirectory
     }, ...workspaces.items];
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("details", { open: !settings.homeDirectory, className: "taskmd-settings", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("summary", { children: "Home \u8BBE\u7F6E" }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "taskmd-muted", children: "\u4EFB\u52A1\u7EDF\u4E00\u4FDD\u5B58\u5728\u56FA\u5B9A\u7684 Home\uFF1B\u5207\u6362 Session \u4E0D\u4F1A\u5207\u6362 Home\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { onSubmit: (event) => {
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { open: !settings.homeDirectory, className: "taskmd-settings", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", { children: "Home \u8BBE\u7F6E" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: "taskmd-muted", children: "\u4EFB\u52A1\u7EDF\u4E00\u4FDD\u5B58\u5728\u56FA\u5B9A\u7684 Home\uFF1B\u5207\u6362 Session \u4E0D\u4F1A\u5207\u6362 Home\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", { onSubmit: (event) => {
         event.preventDefault();
         if (busy) return;
         const workspace = options.find((item) => item.workspaceId === workspaceId);
@@ -16696,24 +15943,24 @@
         setError("");
         void port.configure({ homeDirectory: workspace.path, homeWorkspaceId: workspace.workspaceId, tasksDirectory: directory.trim() || "tasks" }).then(onChanged).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
       }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-home`, children: "Home \u5DE5\u4F5C\u533A" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("select", { id: `${id}-home`, required: true, value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("option", { value: "", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { htmlFor: `${id}-home`, children: "Home \u5DE5\u4F5C\u533A" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { id: `${id}-home`, required: true, value: workspaceId, onChange: (event) => setWorkspaceId(event.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", { value: "", children: [
             "\u9009\u62E9",
             workspaceLabel
           ] }),
-          options.map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("option", { value: item.workspaceId, children: [
+          options.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", { value: item.workspaceId, children: [
             item.title,
             " \xB7 ",
             item.path
           ] }, item.workspaceId))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { htmlFor: `${id}-directory`, children: "Home \u5185\u7684\u4EFB\u52A1\u76EE\u5F55" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { id: `${id}-directory`, value: directory, required: true, onChange: (event) => setDirectory(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { disabled: busy || !workspaceId, children: "\u4FDD\u5B58 Home \u8BBE\u7F6E" })
       ] }),
-      (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
-      workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
+      (error || workspaces.error) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { role: "alert", className: "taskmd-error", children: error || workspaces.error }),
+      workspaces.error && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: workspaces.refresh, children: "\u91CD\u8BD5\u8BFB\u53D6\u5DE5\u4F5C\u533A" })
     ] });
   }
   __name(HomeConfiguration, "HomeConfiguration");
@@ -17193,6 +16440,949 @@
 }
 `;
 
+  // src/ui/task-outline.tsx
+  var import_react4 = __toESM(require_react(), 1);
+  var import_react_dom = __toESM(require_react_dom(), 1);
+
+  // src/ui/outline-model.ts
+  function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", matcher) {
+    const tasks = records.map((record) => record.task);
+    const codes = resolveTaskCodes(tasks);
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const visible = tasks.filter((task) => {
+      const seen = /* @__PURE__ */ new Set();
+      let cursor = task;
+      while (cursor && !seen.has(cursor.id)) {
+        if (!showArchived && cursor.archived) return false;
+        seen.add(cursor.id);
+        cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
+      }
+      return true;
+    });
+    const matching = /* @__PURE__ */ new Set();
+    const needle = query.trim().toLocaleLowerCase();
+    const matches = matcher ?? ((task) => `${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle));
+    for (const task of visible) if (matches(task, codes.get(task.id) ?? "")) {
+      let cursor = task;
+      while (cursor && !matching.has(cursor.id)) {
+        matching.add(cursor.id);
+        cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
+      }
+    }
+    const children = /* @__PURE__ */ new Map();
+    for (const task of visible) if (matching.has(task.id)) {
+      const parent = task.parent && byId.has(task.parent) ? task.parent : null;
+      children.set(parent, [...children.get(parent) ?? [], task]);
+    }
+    const rows = [];
+    const visited = /* @__PURE__ */ new Set();
+    const visit = /* @__PURE__ */ __name((parent, depth) => {
+      for (const task of (children.get(parent) ?? []).sort(compareTasks)) {
+        if (visited.has(task.id)) continue;
+        visited.add(task.id);
+        rows.push({ task, code: codes.get(task.id) ?? "", depth, hasChildren: !!children.get(task.id)?.length });
+        if (query || !collapsed.has(task.id)) visit(task.id, depth + 1);
+      }
+    }, "visit");
+    visit(null, 0);
+    return rows;
+  }
+  __name(outlineRows, "outlineRows");
+  function movedOrder(tasks, id, direction) {
+    const current = tasks.find((task) => task.id === id);
+    if (!current) return;
+    const siblings = tasks.filter((task) => task.parent === current.parent).sort(compareTasks);
+    const index = siblings.findIndex((task) => task.id === id);
+    const target = index + direction;
+    if (target < 0 || target >= siblings.length) return;
+    const adjacent = siblings[target];
+    const outer = siblings[target + direction];
+    if (!outer) return adjacent.order + direction;
+    const value = adjacent.order + (outer.order - adjacent.order) / 2;
+    if (value === adjacent.order || value === outer.order) throw new Error("\u76F8\u90BB\u4EFB\u52A1\u6392\u5E8F\u503C\u91CD\u5408\uFF0C\u8BF7\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u8C03\u6574\u6392\u5E8F\u503C\u3002");
+    return value;
+  }
+  __name(movedOrder, "movedOrder");
+
+  // src/ui/session-popover.tsx
+  var import_react3 = __toESM(require_react(), 1);
+  var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
+  function sessionBadge(statuses, count) {
+    const levels = statuses.map(levelOf);
+    if (levels.includes("attention")) return { text: `\u26A0 ${count}`, level: "attention" };
+    if (levels.includes("running")) return { text: `\u25CF ${count}`, level: "running" };
+    if (levels.includes("fresh")) return { text: `\u2713 ${count}`, level: "fresh" };
+    return { text: String(count), level: "idle" };
+  }
+  __name(sessionBadge, "sessionBadge");
+  function sessionContextMenu(event, id, title, open) {
+    if (open?.(id, title, { x: event.clientX, y: event.clientY })) event.preventDefault();
+  }
+  __name(sessionContextMenu, "sessionContextMenu");
+  function sessionContextKey(event, id, title, open) {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (open?.(id, title, { x: rect.left + 16, y: rect.bottom })) event.preventDefault();
+  }
+  __name(sessionContextKey, "sessionContextKey");
+  function useSessionPicker() {
+    const [picker, setPicker] = (0, import_react3.useState)();
+    const hoverOpen = (0, import_react3.useRef)(void 0);
+    const hoverClose = (0, import_react3.useRef)(void 0);
+    const clearHover = (0, import_react3.useCallback)(() => {
+      if (hoverOpen.current !== void 0) {
+        window.clearTimeout(hoverOpen.current);
+        hoverOpen.current = void 0;
+      }
+      if (hoverClose.current !== void 0) {
+        window.clearTimeout(hoverClose.current);
+        hoverClose.current = void 0;
+      }
+    }, []);
+    const closePicker = (0, import_react3.useCallback)((restoreFocus = false) => {
+      clearHover();
+      setPicker((current) => {
+        if (restoreFocus) current?.anchor.focus();
+        return void 0;
+      });
+    }, [clearHover]);
+    (0, import_react3.useEffect)(() => clearHover, [clearHover]);
+    const scheduleClose = (0, import_react3.useCallback)(() => {
+      if (hoverOpen.current !== void 0) {
+        window.clearTimeout(hoverOpen.current);
+        hoverOpen.current = void 0;
+      }
+      if (hoverClose.current !== void 0) window.clearTimeout(hoverClose.current);
+      hoverClose.current = window.setTimeout(() => {
+        setPicker((current) => current && !current.pinned ? void 0 : current);
+        hoverClose.current = void 0;
+      }, 180);
+    }, []);
+    const cancelClose = (0, import_react3.useCallback)(() => {
+      if (hoverClose.current !== void 0) {
+        window.clearTimeout(hoverClose.current);
+        hoverClose.current = void 0;
+      }
+    }, []);
+    const openPicker = (0, import_react3.useCallback)((taskId, anchor, pinned) => {
+      clearHover();
+      setPicker(
+        (current) => current?.taskId === taskId && current.pinned === pinned && pinned ? void 0 : { taskId, anchor, pinned }
+      );
+    }, [clearHover]);
+    const hoverPicker = (0, import_react3.useCallback)((taskId, anchor, delay = 300) => {
+      cancelClose();
+      if (hoverOpen.current !== void 0) window.clearTimeout(hoverOpen.current);
+      hoverOpen.current = window.setTimeout(() => {
+        setPicker((current) => current?.pinned ? current : { taskId, anchor, pinned: false });
+        hoverOpen.current = void 0;
+      }, delay);
+    }, [cancelClose]);
+    return {
+      picker,
+      setPicker,
+      clearHover,
+      closePicker,
+      scheduleClose,
+      cancelClose,
+      openPicker,
+      hoverPicker
+    };
+  }
+  __name(useSessionPicker, "useSessionPicker");
+  function popoverPosition(anchor, placement) {
+    const rect = anchor.getBoundingClientRect();
+    const maxHeight = Math.min(320, Math.max(120, window.innerHeight - 16));
+    if (placement === "below") {
+      const width2 = Math.min(300, Math.max(180, window.innerWidth - 16));
+      const left2 = Math.max(8, Math.min(rect.left, window.innerWidth - width2 - 8));
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      if (spaceBelow < 160 && spaceAbove > spaceBelow) {
+        const clampedHeight = Math.min(maxHeight, spaceAbove);
+        return {
+          left: left2,
+          top: Math.max(8, rect.top - clampedHeight - 4),
+          width: width2,
+          maxHeight: clampedHeight
+        };
+      }
+      return {
+        left: left2,
+        top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 128)),
+        width: width2,
+        maxHeight: Math.min(maxHeight, Math.max(120, spaceBelow))
+      };
+    }
+    const width = 272;
+    let left = rect.right + 8;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, rect.left - width - 8);
+    let top = rect.top - 2;
+    if (top + maxHeight > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - maxHeight);
+    return { left, top, width, maxHeight };
+  }
+  __name(popoverPosition, "popoverPosition");
+  function SessionPopover({
+    taskTitle,
+    anchor,
+    pinned,
+    bindings,
+    statuses,
+    sessionTitle,
+    onOpen,
+    onOpenTask,
+    onReference,
+    onClose,
+    onEnter,
+    onLeave,
+    onSessionMenu,
+    showSourceBadges = false,
+    placement = "side"
+  }) {
+    const root = (0, import_react3.useRef)(null);
+    const [position, setPosition] = (0, import_react3.useState)(() => popoverPosition(anchor, placement));
+    (0, import_react3.useEffect)(() => {
+      const update = /* @__PURE__ */ __name(() => setPosition(popoverPosition(anchor, placement)), "update");
+      update();
+      window.addEventListener("resize", update);
+      window.addEventListener("scroll", update, true);
+      return () => {
+        window.removeEventListener("resize", update);
+        window.removeEventListener("scroll", update, true);
+      };
+    }, [anchor, placement]);
+    (0, import_react3.useEffect)(() => {
+      const element = root.current;
+      if (!element) return;
+      element.setAttribute("popover", "auto");
+      const native = typeof element.showPopover === "function";
+      if (native) {
+        try {
+          element.showPopover();
+        } catch {
+        }
+      }
+      const toggle = /* @__PURE__ */ __name((event) => {
+        if (event.newState === "closed") onClose();
+      }, "toggle");
+      const escape = /* @__PURE__ */ __name((event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose(true);
+      }, "escape");
+      const outside = /* @__PURE__ */ __name((event) => {
+        const target = event.target;
+        if (!target || root.current?.contains(target) || anchor.contains(target)) return;
+        onClose(false);
+      }, "outside");
+      element.addEventListener("toggle", toggle);
+      document.addEventListener("keydown", escape, true);
+      if (!native) document.addEventListener("pointerdown", outside, true);
+      return () => {
+        element.removeEventListener("toggle", toggle);
+        document.removeEventListener("keydown", escape, true);
+        if (!native) document.removeEventListener("pointerdown", outside, true);
+        if (native) {
+          try {
+            element.hidePopover();
+          } catch {
+          }
+        }
+      };
+    }, [anchor, onClose]);
+    (0, import_react3.useEffect)(() => {
+      if (!pinned) return;
+      const frame = requestAnimationFrame(
+        () => root.current?.querySelector("[data-session-item]:not(:disabled)")?.focus()
+      );
+      return () => cancelAnimationFrame(frame);
+    }, [pinned]);
+    const move = /* @__PURE__ */ __name((direction) => {
+      const items = [
+        ...root.current?.querySelectorAll("[data-session-item]:not(:disabled)") ?? []
+      ];
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement);
+      items[(index + direction + items.length) % items.length].focus();
+    }, "move");
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+      "div",
+      {
+        ref: root,
+        className: "taskmd-session-popover",
+        role: "dialog",
+        "aria-label": `\u9009\u62E9\u4F1A\u8BDD\uFF1A${taskTitle}`,
+        style: {
+          left: position.left,
+          top: position.top,
+          width: position.width,
+          maxHeight: position.maxHeight
+        },
+        onMouseEnter: onEnter,
+        onMouseLeave: onLeave,
+        onKeyDown: (event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            move(1);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            move(-1);
+          }
+        },
+        children: [
+          bindings.map((binding) => {
+            const status = statuses.get(binding.sessionId);
+            const level = status ? levelOf(status) : "idle";
+            const archived = !!status?.archived;
+            const isDsh = status?.source === "dsh";
+            const statusText = archived ? "\u5DF2\u5F52\u6863" : status?.pending === "approval" ? "\u7B49\u5F85\u5BA1\u6279" : status?.pending === "plan-review" ? "\u7B49\u5F85\u8BC4\u5BA1" : status?.pending === "question" ? "\u7B49\u5F85\u56DE\u7B54" : status ? levelLabels[level] : "\u8BFB\u53D6\u4E2D\u2026";
+            const sourceTag = showSourceBadges || isDsh ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              "span",
+              {
+                className: `taskmd-source-tag is-${isDsh ? "dsh" : "agy"}`,
+                title: isDsh && status?.profile ? `DSH \xB7 ${status.profile}` : isDsh ? "DSH" : "AGY",
+                children: isDsh ? "DSH" : "AGY"
+              }
+            ) : null;
+            if (isDsh && onReference) {
+              return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "taskmd-session-popover-row", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    "data-session-item": true,
+                    className: "taskmd-session-popover-item",
+                    title: status?.interactionSummary ? `${statusText}\uFF1A${status.interactionSummary}` : status?.profile ? `DSH \xB7 ${status.profile} \xB7 \u70B9\u51FB\u524D\u5F80\u5904\u7406` : binding.sessionId,
+                    onClick: () => onOpen(binding.sessionId),
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
+                      sourceTag,
+                      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-session-popover-name", children: sessionTitle(binding.sessionId, status) }),
+                      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-session-popover-meta taskmd-status-text is-${level}`, children: statusText })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    "data-session-item": true,
+                    className: "taskmd-session-popover-ref",
+                    title: "\u5F15\u7528\u8BE5 DSH \u4F1A\u8BDD\u5230\u5F53\u524D AGY \u8F93\u5165\u6846",
+                    onClick: (event) => {
+                      event.stopPropagation();
+                      onReference(binding.sessionId, status);
+                    },
+                    children: "\u5F15\u7528"
+                  }
+                )
+              ] }, binding.sessionId);
+            }
+            return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+              "button",
+              {
+                type: "button",
+                "data-session-item": true,
+                className: "taskmd-session-popover-item",
+                "aria-disabled": archived || void 0,
+                title: archived ? "\u8BE5 Session \u5DF2\u5F52\u6863\uFF0C\u8BF7\u5148\u5728\u4F1A\u8BDD\u5217\u8868\u4E2D\u6062\u590D" : binding.sessionId,
+                onContextMenu: (event) => sessionContextMenu(
+                  event,
+                  binding.sessionId,
+                  sessionTitle(binding.sessionId, status),
+                  onSessionMenu
+                ),
+                onKeyDown: (event) => sessionContextKey(
+                  event,
+                  binding.sessionId,
+                  sessionTitle(binding.sessionId, status),
+                  onSessionMenu
+                ),
+                onClick: () => {
+                  if (!archived) onOpen(binding.sessionId);
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
+                  sourceTag,
+                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-session-popover-name", children: sessionTitle(binding.sessionId, status) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `taskmd-session-popover-meta taskmd-status-text is-${level}`, children: statusText })
+                ]
+              },
+              binding.sessionId
+            );
+          }),
+          !bindings.length && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "taskmd-session-popover-empty", children: "\u8BE5\u4EFB\u52A1\u8FD8\u6CA1\u6709\u5173\u8054\u4F1A\u8BDD\u3002" }),
+          onOpenTask && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "taskmd-session-popover-actions", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+            "button",
+            {
+              type: "button",
+              "data-session-item": true,
+              className: "taskmd-session-popover-item",
+              onClick: onOpenTask,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-session-popover-name", children: "\u67E5\u770B\u4EFB\u52A1\u6B63\u6587\u4E0E\u8BBE\u7F6E" }),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "taskmd-session-popover-meta", children: "\u2197" })
+              ]
+            }
+          ) })
+        ]
+      }
+    );
+  }
+  __name(SessionPopover, "SessionPopover");
+
+  // src/ui/task-outline.tsx
+  var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+  function TaskOutline({
+    state,
+    port,
+    selected,
+    onSelect,
+    onChanged,
+    agent,
+    sessions,
+    onOpenSession,
+    onReferenceSession,
+    onOpenTask,
+    showSourceBadges = false,
+    popoverPlacement = "below"
+  }) {
+    const [collapsed, setCollapsed] = (0, import_react4.useState)(/* @__PURE__ */ new Set());
+    const [query, setQuery] = (0, import_react4.useState)("");
+    const [archived, setArchived] = (0, import_react4.useState)(false);
+    const [title, setTitle] = (0, import_react4.useState)("");
+    const [code, setCode] = (0, import_react4.useState)("");
+    const [parent, setParent] = (0, import_react4.useState)("");
+    const [busy, setBusy] = (0, import_react4.useState)(false);
+    const [error, setError] = (0, import_react4.useState)("");
+    const ids = (0, import_react4.useId)();
+    const {
+      picker,
+      setPicker,
+      clearHover,
+      closePicker,
+      scheduleClose,
+      cancelClose,
+      openPicker,
+      hoverPicker
+    } = useSessionPicker();
+    const rows = outlineRows(state.tasks, collapsed, archived, query);
+    const subtree = (0, import_react4.useMemo)(() => subtreeViews(state.tasks.map((record) => record.task), agent.views), [state, agent.views]);
+    const pickerTask = picker ? state.tasks.find((record) => record.task.id === picker.taskId) : void 0;
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("nav", { "aria-label": "\u4EFB\u52A1\u5927\u7EB2", className: "taskmd-outline", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "taskmd-filters", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("label", { className: "taskmd-check", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
+          "\u542B\u5F52\u6863"
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { className: "taskmd-create", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true", children: "\uFF0B" }),
+          " \u65B0\u5EFA\u4EFB\u52A1"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("form", { onSubmit: (event) => {
+          event.preventDefault();
+          if (busy || !title.trim()) return;
+          setBusy(true);
+          setError("");
+          void port.createTask({ title: title.trim(), parent: parent || null, ...code.trim() ? { code: code.trim() } : {} }).then(async (record) => {
+            setTitle("");
+            setCode("");
+            await onChanged();
+            onSelect(record.task.id);
+          }).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
+        }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${ids}-code`, children: "\u4EE3\u53F7\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u81EA\u52A8\u5206\u914D\uFF09" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${ids}-code`, "aria-label": "\u4EFB\u52A1\u4EE3\u53F7", placeholder: "\u5982 AM0 \u6216 AM0.1", value: code, onChange: (event) => setCode(event.target.value) }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
+            state.tasks.filter((record) => !record.task.archived).map(({ task }) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: task.id, children: task.title }, task.id))
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { disabled: busy || !title.trim() || !state.settings.homeDirectory, children: "\u521B\u5EFA\u4EFB\u52A1" })
+        ] })
+      ] }),
+      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, code: taskCode, depth, hasChildren }) => {
+        const bindings = agent.bindingsByTask.get(task.id) ?? [];
+        const boundStatuses = bindings.map((binding) => agent.statuses.get(binding.sessionId)).filter((status) => !!status);
+        const badge = onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : void 0;
+        const view = subtree.get(task.id);
+        const chip = view ? chipLabel(view, view.statuses.length) : void 0;
+        return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { style: { "--task-depth": depth }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+          "div",
+          {
+            className: `taskmd-outline-row${selected === task.id ? " is-selected" : ""}${task.archived ? " is-archived" : ""}`,
+            onMouseEnter: (event) => {
+              if (onOpenSession && bindings.length) hoverPicker(task.id, event.currentTarget);
+            },
+            onMouseLeave: () => {
+              if (onOpenSession) scheduleClose();
+            },
+            children: [
+              hasChildren ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: "taskmd-fold", "aria-label": `${collapsed.has(task.id) ? "\u5C55\u5F00" : "\u6536\u8D77"} ${task.title}`, "aria-expanded": !collapsed.has(task.id), onClick: () => setCollapsed((previous) => {
+                const next = new Set(previous);
+                if (next.has(task.id)) next.delete(task.id);
+                else next.add(task.id);
+                return next;
+              }), children: collapsed.has(task.id) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
+              taskCode && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${taskCode}`, children: taskCode }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("button", { type: "button", className: "taskmd-outline-label", "aria-current": selected === task.id ? "page" : void 0, onClick: () => {
+                clearHover();
+                setPicker(void 0);
+                onSelect(task.id);
+              }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: task.title }),
+                task.archived && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { children: "\u5DF2\u5F52\u6863" })
+              ] }),
+              badge ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: `taskmd-session-badge is-${badge.level}`,
+                  "aria-label": `${task.title} \u7684 ${bindings.length} \u4E2A\u4F1A\u8BDD${chip ? `\uFF0C${chip}` : ""}`,
+                  title: chip ? `${chip} \xB7 ${bindings.length} \u4E2A\u4F1A\u8BDD` : `${bindings.length} \u4E2A\u4F1A\u8BDD`,
+                  "aria-expanded": picker?.taskId === task.id,
+                  onClick: (event) => {
+                    event.stopPropagation();
+                    openPicker(task.id, event.currentTarget, true);
+                  },
+                  children: badge.text
+                }
+              ) : chip && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `taskmd-agent-chip is-${view.level}`, title: chip, children: chip })
+            ]
+          }
+        ) }, task.id);
+      }) }),
+      !rows.length && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-empty-inline", children: query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1\u3002" : "\u4ECE\u65B0\u5EFA\u4EFB\u52A1\u5F00\u59CB\uFF0C\u6B63\u6587\u4FDD\u5B58\u5728 Home\u3002" }),
+      onOpenSession && picker && pickerTask && typeof document !== "undefined" && (0, import_react_dom.createPortal)(
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          SessionPopover,
+          {
+            taskTitle: pickerTask.task.title,
+            anchor: picker.anchor,
+            pinned: picker.pinned,
+            bindings: agent.bindingsByTask.get(picker.taskId) ?? [],
+            statuses: agent.statuses,
+            sessionTitle: (sessionId, status) => sessions ? sessionLabel(sessions, sessionId, status) : status?.title || sessionId,
+            onOpen: (sessionId) => {
+              setPicker(void 0);
+              onOpenSession(picker.taskId, sessionId);
+            },
+            onReference: onReferenceSession ? (sessionId, status) => {
+              setPicker(void 0);
+              onReferenceSession(picker.taskId, sessionId, status);
+            } : void 0,
+            onOpenTask: onOpenTask ? () => {
+              setPicker(void 0);
+              onOpenTask(picker.taskId);
+            } : void 0,
+            showSourceBadges,
+            onEnter: cancelClose,
+            onLeave: scheduleClose,
+            onClose: closePicker,
+            placement: popoverPlacement
+          }
+        ),
+        document.body
+      )
+    ] });
+  }
+  __name(TaskOutline, "TaskOutline");
+
+  // src/ui/taskmd-app.tsx
+  var import_react8 = __toESM(require_react(), 1);
+
+  // src/ui/task-editor.tsx
+  var import_react6 = __toESM(require_react(), 1);
+
+  // src/ui/markdown-preview.tsx
+  var import_react5 = __toESM(require_react(), 1);
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+  function AttachmentView({ href, label, image, taskId, port }) {
+    const [attachment, setAttachment] = (0, import_react5.useState)();
+    const [error, setError] = (0, import_react5.useState)("");
+    const [opened, setOpened] = (0, import_react5.useState)(image);
+    (0, import_react5.useEffect)(() => {
+      if (!opened) return;
+      let active = true;
+      void port.readAttachment(taskId, href).then((value) => {
+        if (active) setAttachment(value);
+      }, (cause) => {
+        if (active) setError(failure(cause));
+      });
+      return () => {
+        active = false;
+      };
+    }, [port, taskId, href, opened]);
+    const content = attachment?.dataUrl ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("img", { src: attachment.dataUrl, alt: label, loading: "lazy" }) : attachment?.content !== void 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("code", { className: "taskmd-attachment-text", tabIndex: 0, role: "region", "aria-label": label, children: attachment.content }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: error || "\u6B63\u5728\u8BFB\u53D6\u9644\u4EF6\u2026" });
+    return image ? content : /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-attachment", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { onClick: () => setOpened((value) => !value), "aria-expanded": opened, children: label }),
+      opened && content
+    ] });
+  }
+  __name(AttachmentView, "AttachmentView");
+  function MarkdownPreview({ text, taskId, port }) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let index = 0;
+    let key = 0;
+    const inline = /* @__PURE__ */ __name((value) => {
+      const result = [];
+      const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\([^)]+\))/g;
+      let cursor = 0;
+      for (const match of value.matchAll(pattern)) {
+        if (match.index > cursor) result.push(value.slice(cursor, match.index));
+        const token = match[0];
+        if (token.startsWith("`")) result.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("code", { children: token.slice(1, -1) }, `c${key++}`));
+        else if (token.startsWith("**")) result.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("strong", { children: token.slice(2, -2) }, `b${key++}`));
+        else {
+          const link = /^(!?)\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
+          const href = link?.[3]?.trim() ?? "";
+          const image = link?.[1] === "!";
+          const label = link?.[2] ?? token;
+          const relative = !!href && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href);
+          if (/^https?:\/\//i.test(href)) result.push(image ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("img", { src: href, alt: label, loading: "lazy" }, `i${key++}`) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("a", { href, target: "_blank", rel: "noreferrer", children: label }, `l${key++}`));
+          else if (relative && taskId && port) result.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AttachmentView, { href, label, image, taskId, port }, `${taskId}:${href}:${key++}`));
+          else result.push(label);
+        }
+        cursor = match.index + token.length;
+      }
+      if (cursor < value.length) result.push(value.slice(cursor));
+      return result;
+    }, "inline");
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        index += 1;
+        continue;
+      }
+      const fence = /^```/.exec(line);
+      if (fence) {
+        const body = [];
+        index += 1;
+        while (index < lines.length && !/^```/.test(lines[index])) body.push(lines[index++]);
+        index += 1;
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("pre", { tabIndex: 0, role: "region", "aria-label": "\u4EE3\u7801\u5757", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("code", { children: body.join("\n") }) }, `f${key++}`));
+        continue;
+      }
+      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        const level = Math.min(heading[1].length, 4);
+        const Tag = `h${level}`;
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { children: inline(heading[2]) }, `h${key++}`));
+        index += 1;
+        continue;
+      }
+      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) {
+        const items = [];
+        while (index < lines.length) {
+          const next = /^\s*[-*+]\s+(.*)$/.exec(lines[index]);
+          if (!next) break;
+          items.push(next[1]);
+          index += 1;
+        }
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ul", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("li", { children: inline(item) }, itemIndex)) }, `u${key++}`));
+        continue;
+      }
+      const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+      if (ordered) {
+        const items = [];
+        while (index < lines.length) {
+          const next = /^\s*\d+[.)]\s+(.*)$/.exec(lines[index]);
+          if (!next) break;
+          items.push(next[1]);
+          index += 1;
+        }
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ol", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("li", { children: inline(item) }, itemIndex)) }, `o${key++}`));
+        continue;
+      }
+      const paragraph = [line];
+      index += 1;
+      while (index < lines.length) {
+        const next = lines[index];
+        if (!next.trim() || /^(#{1,6})\s+|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^```/.test(next)) break;
+        paragraph.push(next);
+        index += 1;
+      }
+      blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: inline(paragraph.join(" ")) }, `p${key++}`));
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "taskmd-md", children: blocks.length ? blocks : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-muted", children: "\u65E0\u6B63\u6587" }) });
+  }
+  __name(MarkdownPreview, "MarkdownPreview");
+
+  // src/ui/task-editing.ts
+  var memory = /* @__PURE__ */ new Map();
+  var listeners = /* @__PURE__ */ new Map();
+  function subscribeLocal(key, listener) {
+    const bucket = listeners.get(key) ?? /* @__PURE__ */ new Set();
+    bucket.add(listener);
+    listeners.set(key, bucket);
+    return () => {
+      bucket.delete(listener);
+      if (!bucket.size) listeners.delete(key);
+    };
+  }
+  __name(subscribeLocal, "subscribeLocal");
+  var draftKey = /* @__PURE__ */ __name((record) => `taskmd:0.3:draft:${record.task.id}`, "draftKey");
+  function loadLocal(key) {
+    if (memory.has(key)) return memory.get(key);
+    try {
+      const raw = globalThis.sessionStorage?.getItem(key);
+      return raw ? JSON.parse(raw) : void 0;
+    } catch {
+      return;
+    }
+  }
+  __name(loadLocal, "loadLocal");
+  function storeLocal(key, value) {
+    memory.set(key, value);
+    const notify = /* @__PURE__ */ __name(() => {
+      for (const listener of listeners.get(key) ?? []) listener();
+    }, "notify");
+    try {
+      if (typeof sessionStorage === "undefined") return false;
+      if (value === void 0) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    } finally {
+      notify();
+    }
+  }
+  __name(storeLocal, "storeLocal");
+  function readDraft(record) {
+    const value = loadLocal(draftKey(record));
+    return value && typeof value.body === "string" && typeof value.baseBody === "string" && typeof value.version === "string" ? value : void 0;
+  }
+  __name(readDraft, "readDraft");
+  var isVersionConflict = /* @__PURE__ */ __name((cause) => !!cause && typeof cause === "object" && "code" in cause && cause.code === "version_conflict", "isVersionConflict");
+
+  // src/ui/task-editor.tsx
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
+  function useBodyDraft(record, port, onChanged) {
+    const [draft, setDraft] = (0, import_react6.useState)(() => readDraft(record));
+    const current = (0, import_react6.useRef)(draft);
+    const [latest, setLatest] = (0, import_react6.useState)(record);
+    const latestRef = (0, import_react6.useRef)(record);
+    const [busy, setBusy] = (0, import_react6.useState)(false);
+    const locked = (0, import_react6.useRef)(false);
+    const [error, setError] = (0, import_react6.useState)("");
+    const [storageWarning, setStorageWarning] = (0, import_react6.useState)(false);
+    (0, import_react6.useEffect)(() => {
+      setLatest(record);
+      latestRef.current = record;
+    }, [record]);
+    (0, import_react6.useEffect)(() => subscribeLocal(draftKey(record), () => {
+      const next = readDraft(record);
+      current.current = next;
+      setDraft(next);
+    }), [record.task.id]);
+    const persist = /* @__PURE__ */ __name((value) => {
+      current.current = value;
+      setDraft(value);
+      setStorageWarning(!storeLocal(draftKey(record), value));
+    }, "persist");
+    const dirty = !!draft;
+    const conflict = !!draft && latest.task.body !== draft.baseBody && latest.version !== draft.version;
+    (0, import_react6.useEffect)(() => {
+      if (!dirty || typeof window === "undefined") return;
+      const prevent = /* @__PURE__ */ __name((event) => {
+        event.preventDefault();
+        event.returnValue = "";
+      }, "prevent");
+      window.addEventListener("beforeunload", prevent);
+      return () => window.removeEventListener("beforeunload", prevent);
+    }, [dirty]);
+    const change = /* @__PURE__ */ __name((body) => {
+      const base = current.current ?? { body: latestRef.current.task.body, baseBody: latestRef.current.task.body, version: latestRef.current.version };
+      const changedBase = latestRef.current.task.body !== base.baseBody;
+      persist(!locked.current && !changedBase && body === base.baseBody ? void 0 : { ...base, body });
+    }, "change");
+    const save = /* @__PURE__ */ __name(async () => {
+      if (locked.current) throw new Error("\u6B63\u6587\u6B63\u5728\u4FDD\u5B58\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+      const snapshot = current.current;
+      if (!snapshot) return latestRef.current;
+      const base = latestRef.current;
+      if (base.task.body !== snapshot.baseBody && base.version !== snapshot.version) throw new Error("\u6B63\u6587\u5DF2\u88AB\u5916\u90E8\u4FEE\u6539\uFF0C\u8BF7\u5148\u6838\u5BF9\u51B2\u7A81\uFF1B\u8349\u7A3F\u5DF2\u4FDD\u7559\u3002");
+      locked.current = true;
+      setBusy(true);
+      setError("");
+      try {
+        const saved = await port.updateTask(record.task.id, { body: snapshot.body }, base.version);
+        latestRef.current = saved;
+        setLatest(saved);
+        const pending = readDraft(record);
+        if (pending?.body === snapshot.body) persist(void 0);
+        else if (pending) persist({ ...pending, baseBody: saved.task.body, version: saved.version });
+        await onChanged();
+        return saved;
+      } catch (cause) {
+        setError(failure(cause));
+        if (isVersionConflict(cause)) {
+          try {
+            const next = await port.readTask(record.task.id);
+            latestRef.current = next;
+            setLatest(next);
+          } catch {
+          }
+        }
+        throw cause;
+      } finally {
+        locked.current = false;
+        setBusy(false);
+      }
+    }, "save");
+    return {
+      body: draft?.body ?? latest.task.body,
+      dirty,
+      conflict,
+      busy,
+      error,
+      storageWarning,
+      latest,
+      change,
+      save,
+      rebase: /* @__PURE__ */ __name(() => {
+        if (current.current) persist({ ...current.current, baseBody: latest.task.body, version: latest.version });
+        setError("");
+      }, "rebase"),
+      discard: /* @__PURE__ */ __name(() => {
+        persist(void 0);
+        setError("");
+      }, "discard")
+    };
+  }
+  __name(useBodyDraft, "useBodyDraft");
+  function TaskEditor({ editor, port, record }) {
+    const [editing, setEditing] = (0, import_react6.useState)(editor.dirty);
+    const id = (0, import_react6.useId)();
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("section", { className: "taskmd-body", "aria-label": "\u4EFB\u52A1\u6B63\u6587", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-toolbar taskmd-editor-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-editor-tabs", role: "group", "aria-label": "\u6B63\u6587\u89C6\u56FE", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", "aria-pressed": !editing, onClick: () => setEditing(false), children: "\u9605\u8BFB" }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", "aria-pressed": editing, onClick: () => setEditing(true), children: "\u7F16\u8F91\u6B63\u6587" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: `taskmd-save-indicator${editor.dirty ? " is-dirty" : ""}`, role: "status", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "taskmd-save-dot", "aria-hidden": "true" }),
+          editor.busy ? "\u6B63\u5728\u4FDD\u5B58\u2026" : editor.dirty ? "\u8349\u7A3F\u672A\u4FDD\u5B58" : "\u5DF2\u4FDD\u5B58"
+        ] }),
+        editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: "taskmd-save-button", disabled: editor.busy || editor.conflict, onClick: () => void editor.save().catch(() => {
+        }), children: "\u4FDD\u5B58\u6B63\u6587" })
+      ] }),
+      editor.storageWarning && editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "taskmd-muted", children: "\u8349\u7A3F\u6682\u5B58\u5728\u5F53\u524D\u9875\u9762\u5185\u5B58\u4E2D\uFF1B\u5173\u95ED\u9875\u9762\u524D\u8BF7\u4FDD\u5B58\u3002" }),
+      editor.error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { role: "alert", className: "taskmd-error", children: editor.error }),
+      editor.conflict && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-conflict", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { children: "\u6587\u4EF6\u6B63\u6587\u5DF2\u53D8\u5316\u3002\u4F60\u7684\u8349\u7A3F\u4FDD\u7559\u5728\u4E0B\u65B9\uFF0C\u8BF7\u6838\u5BF9\u6700\u65B0\u6B63\u6587\u5E76\u5408\u5E76\u540E\u4FDD\u5B58\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("summary", { children: "\u67E5\u770B\u78C1\u76D8\u4E0A\u7684\u6700\u65B0\u6B63\u6587" }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("pre", { tabIndex: 0, "aria-label": "\u6700\u65B0\u6B63\u6587", children: editor.latest.task.body })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: editor.rebase, children: "\u5DF2\u6838\u5BF9\uFF0C\u4EE5\u6700\u65B0\u7248\u672C\u4E3A\u57FA\u7840\u4FDD\u7559\u8349\u7A3F" })
+      ] }),
+      editing ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: id, children: "Markdown \u6B63\u6587" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("textarea", { id, "aria-label": "Markdown \u6B63\u6587", value: editor.body, onChange: (event) => editor.change(event.target.value), spellCheck: false })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(MarkdownPreview, { text: editor.body, taskId: record.task.id, port }),
+      editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("summary", { children: "\u8349\u7A3F\u64CD\u4F5C" }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: editor.busy, onClick: editor.discard, children: "\u4E22\u5F03\u8349\u7A3F\uFF0C\u4F7F\u7528\u5DF2\u4FDD\u5B58\u6B63\u6587" })
+      ] })
+    ] });
+  }
+  __name(TaskEditor, "TaskEditor");
+
+  // src/ui/task-properties.tsx
+  var import_react7 = __toESM(require_react(), 1);
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
+  function TaskProperties({ record, state, port, onChanged }) {
+    const task = record.task;
+    const [title, setTitle] = (0, import_react7.useState)(task.title);
+    const [code, setCode] = (0, import_react7.useState)(task.code ?? "");
+    const [parent, setParent] = (0, import_react7.useState)(task.parent ?? "");
+    const [order, setOrder] = (0, import_react7.useState)(String(task.order));
+    const previous = (0, import_react7.useRef)(task);
+    (0, import_react7.useEffect)(() => {
+      const before = previous.current;
+      setTitle((value) => value === before.title ? task.title : value);
+      setCode((value) => value === (before.code ?? "") ? task.code ?? "" : value);
+      setParent((value) => value === (before.parent ?? "") ? task.parent ?? "" : value);
+      setOrder((value) => value === String(before.order) ? String(task.order) : value);
+      previous.current = task;
+    }, [task]);
+    const [busy, setBusy] = (0, import_react7.useState)(false);
+    const [error, setError] = (0, import_react7.useState)("");
+    const id = (0, import_react7.useId)();
+    const tasks = state.tasks.map((item) => item.task);
+    const effectiveCode = (0, import_react7.useMemo)(() => resolveTaskCodes(tasks).get(task.id) ?? "", [tasks, task.id]);
+    const excluded = descendants(tasks, task.id);
+    const update = /* @__PURE__ */ __name(async (changes) => {
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        const saved = await port.updateTask(task.id, changes, record.version);
+        if (changes.code !== void 0 || !task.code && saved?.task?.code) {
+          setCode(saved?.task?.code ?? "");
+        }
+        await onChanged();
+      } catch (cause) {
+        setError(failure(cause));
+        await onChanged();
+      } finally {
+        setBusy(false);
+      }
+    }, "update");
+    const move = /* @__PURE__ */ __name((direction) => {
+      try {
+        const next = movedOrder(tasks, task.id, direction);
+        if (next !== void 0) void update({ order: next });
+      } catch (cause) {
+        setError(failure(cause));
+      }
+    }, "move");
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("details", { className: "taskmd-properties", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("summary", { children: "\u4EFB\u52A1\u8BBE\u7F6E" }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { onSubmit: (event) => {
+        event.preventDefault();
+        if (!title.trim() || !Number.isFinite(Number(order))) return;
+        const changes = {};
+        if (title !== task.title) changes.title = title.trim();
+        if (code.trim() !== (task.code ?? "")) changes.code = code.trim();
+        if ((parent || null) !== task.parent) changes.parent = parent || null;
+        if (Number(order) !== task.order) changes.order = Number(order);
+        if (Object.keys(changes).length) void update(changes);
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u7559\u7A7A\u91CD\u65B0\u81EA\u52A8\u5206\u914D\uFF09" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-code`, value: code, placeholder: effectiveCode ? `\u81EA\u52A8\uFF1A${effectiveCode}` : "\u5982 AM0 \u6216 AM0.1", onChange: (event) => setCode(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
+          tasks.filter((item) => !excluded.has(item.id)).map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: item.id, children: item.title }, item.id))
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-order`, children: "\u540C\u7EA7\u6392\u5E8F\u503C" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-order`, type: "number", step: "any", required: true, value: order, onChange: (event) => setOrder(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy || !title.trim(), children: "\u4FDD\u5B58\u4EFB\u52A1\u8BBE\u7F6E" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "taskmd-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy, onClick: () => move(-1), children: "\u4E0A\u79FB" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy, onClick: () => move(1), children: "\u4E0B\u79FB" })
+      ] }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", className: "taskmd-error", children: error })
+    ] });
+  }
+  __name(TaskProperties, "TaskProperties");
+
   // src/ui/taskmd-app.tsx
   var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
   var bindingStatus = /* @__PURE__ */ __name((status) => status ? levelOf(status) : "idle", "bindingStatus");
@@ -17322,7 +17512,9 @@
   // src/agy/outline-pane.tsx
   var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
   function pickPreferredSessionId(taskId, bindingsByTask, statuses) {
-    const bindings = bindingsByTask.get(taskId) ?? [];
+    const bindings = (bindingsByTask.get(taskId) ?? []).filter(
+      (item) => statuses.get(item.sessionId)?.source !== "dsh"
+    );
     if (!bindings.length) return void 0;
     const live = bindings.filter((item) => !statuses.get(item.sessionId)?.archived);
     const candidates = live.length ? live : bindings;
@@ -17333,15 +17525,203 @@
     })[0]?.sessionId;
   }
   __name(pickPreferredSessionId, "pickPreferredSessionId");
-  function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePrefs }) {
+  function useDshSnapshot(dsh) {
+    const [snapshot, setSnapshot] = (0, import_react9.useState)(() => dsh?.get() ?? EMPTY_DSH_SNAPSHOT);
+    (0, import_react9.useEffect)(() => {
+      if (!dsh) {
+        setSnapshot(EMPTY_DSH_SNAPSHOT);
+        return;
+      }
+      const update = /* @__PURE__ */ __name(() => setSnapshot(dsh.get()), "update");
+      update();
+      return dsh.subscribe(update);
+    }, [dsh]);
+    return snapshot;
+  }
+  __name(useDshSnapshot, "useDshSnapshot");
+  function dshToSessionStatus(session) {
+    return {
+      sessionId: session.key,
+      source: "dsh",
+      profile: session.profile,
+      running: session.running,
+      ...session.pending ? { pending: session.pending } : {},
+      ...session.interaction?.summary ? { interactionSummary: session.interaction.summary } : {},
+      ...session.model ? { model: session.model } : {},
+      ...session.title ? { title: session.title } : {},
+      ...session.updatedAt !== void 0 ? { updatedAt: session.updatedAt } : {}
+    };
+  }
+  __name(dshToSessionStatus, "dshToSessionStatus");
+  function mergeCrossAgentView(agent, dshSnapshot) {
+    if (!dshSnapshot.sessions.length) return agent;
+    const statuses = /* @__PURE__ */ new Map();
+    for (const [id, status] of agent.statuses) {
+      statuses.set(id, status.source ? status : { ...status, source: "agy" });
+    }
+    const bindingsByTask = /* @__PURE__ */ new Map();
+    for (const [taskId, list] of agent.bindingsByTask) {
+      bindingsByTask.set(taskId, [...list]);
+    }
+    const allBindings = [...agent.bindings];
+    let unboundAttention = 0;
+    let unboundRunning = 0;
+    for (const session of dshSnapshot.sessions) {
+      statuses.set(session.key, dshToSessionStatus(session));
+      if (session.taskId) {
+        const iso = session.updatedAt ? new Date(session.updatedAt).toISOString() : "";
+        const virtualBinding = {
+          taskId: session.taskId,
+          sessionId: session.key,
+          createdAt: iso,
+          ...iso ? { lastOpenedAt: iso } : {}
+        };
+        const list = bindingsByTask.get(session.taskId) ?? [];
+        list.push(virtualBinding);
+        bindingsByTask.set(session.taskId, list);
+        allBindings.push(virtualBinding);
+      } else if (session.pending) {
+        unboundAttention += 1;
+      } else if (session.running) {
+        unboundRunning += 1;
+      }
+    }
+    for (const list of bindingsByTask.values()) {
+      list.sort(compareBindings);
+    }
+    const views = /* @__PURE__ */ new Map();
+    for (const [taskId, list] of bindingsByTask) {
+      const taskStatuses = list.map((binding) => statuses.get(binding.sessionId)).filter((status) => Boolean(status));
+      if (taskStatuses.length) {
+        views.set(taskId, agentView(taskStatuses));
+      }
+    }
+    let attention = unboundAttention;
+    let running = unboundRunning;
+    let fresh = 0;
+    for (const view of views.values()) {
+      attention += view.attention;
+      running += view.running;
+      fresh += view.fresh;
+    }
+    return {
+      ...agent,
+      bindings: allBindings,
+      bindingsByTask,
+      statuses,
+      views,
+      totals: { attention, running, fresh }
+    };
+  }
+  __name(mergeCrossAgentView, "mergeCrossAgentView");
+  async function copyToClipboard(text) {
+    try {
+      const clipboard = globalThis.navigator?.clipboard;
+      if (clipboard?.writeText) {
+        await clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+    }
+    return false;
+  }
+  __name(copyToClipboard, "copyToClipboard");
+  function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updatePrefs }) {
     const { state, error, refresh } = useTasks(port);
-    const agent = useAgentView(sessions, port);
+    const agyAgent = useAgentView(sessions, port);
+    const dshSnapshot = useDshSnapshot(dsh);
+    const agent = (0, import_react9.useMemo)(() => mergeCrossAgentView(agyAgent, dshSnapshot), [agyAgent, dshSnapshot]);
     const [selected, setSelected] = (0, import_react9.useState)();
     const [detailTaskId, setDetailTaskId] = (0, import_react9.useState)();
     const [hint, setHint] = (0, import_react9.useState)("");
+    const [referencedKey, setReferencedKey] = (0, import_react9.useState)();
+    const refTimer = (0, import_react9.useRef)(void 0);
     const [autoOpenSidePanel, setAutoOpenSidePanel] = (0, import_react9.useState)(false);
+    (0, import_react9.useEffect)(() => () => {
+      if (refTimer.current) clearTimeout(refTimer.current);
+    }, []);
     const [prefsLoaded, setPrefsLoaded] = (0, import_react9.useState)(false);
     const [prefsSaving, setPrefsSaving] = (0, import_react9.useState)(false);
+    const dshByKey = (0, import_react9.useMemo)(() => {
+      const map = /* @__PURE__ */ new Map();
+      for (const item of dshSnapshot.sessions) map.set(item.key, item);
+      return map;
+    }, [dshSnapshot.sessions]);
+    const onlineDshProfiles = (0, import_react9.useMemo)(
+      () => dshSnapshot.profiles.filter((item) => item.online).map((item) => item.profile),
+      [dshSnapshot.profiles]
+    );
+    const showProfileName = onlineDshProfiles.length > 1;
+    const taskMetaById = (0, import_react9.useMemo)(() => {
+      const map = /* @__PURE__ */ new Map();
+      if (!state?.tasks.length) return map;
+      const codes = resolveTaskCodes(state.tasks.map((item) => item.task));
+      for (const record of state.tasks) {
+        map.set(record.task.id, {
+          code: codes.get(record.task.id),
+          title: record.task.title
+        });
+      }
+      return map;
+    }, [state]);
+    const pinnedItems = (0, import_react9.useMemo)(() => {
+      const attention = [];
+      const running = [];
+      const seen = /* @__PURE__ */ new Set();
+      const push = /* @__PURE__ */ __name((item, isRunning) => {
+        if (seen.has(item.key)) return;
+        seen.add(item.key);
+        if (item.pending) attention.push(item);
+        else if (isRunning) running.push(item);
+      }, "push");
+      for (const session of dshSnapshot.sessions) {
+        if (!session.pending && !session.running) continue;
+        const taskMeta = session.taskId ? taskMetaById.get(session.taskId) : void 0;
+        push(
+          {
+            key: session.key,
+            source: "dsh",
+            profile: session.profile,
+            sessionId: session.sessionId,
+            title: session.title || session.sessionId,
+            taskId: session.taskId,
+            taskCode: taskMeta?.code,
+            taskTitle: taskMeta?.title,
+            pending: session.pending,
+            interactionSummary: session.interaction?.summary,
+            updatedAt: session.updatedAt,
+            dshSession: session
+          },
+          session.running
+        );
+      }
+      for (const [taskId, bindings] of agyAgent.bindingsByTask) {
+        const taskMeta = taskMetaById.get(taskId);
+        for (const binding of bindings) {
+          const status = agyAgent.statuses.get(binding.sessionId);
+          if (!status || status.archived || !status.pending && !status.running) continue;
+          push(
+            {
+              key: `agy:${binding.sessionId}`,
+              source: "agy",
+              sessionId: binding.sessionId,
+              title: status.title || sessions.title?.(binding.sessionId) || binding.sessionId,
+              taskId,
+              taskCode: taskMeta?.code,
+              taskTitle: taskMeta?.title,
+              pending: status.pending,
+              interactionSummary: status.interactionSummary,
+              updatedAt: status.updatedAt
+            },
+            status.running
+          );
+        }
+      }
+      const byRecent = /* @__PURE__ */ __name((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0), "byRecent");
+      attention.sort(byRecent);
+      running.sort(byRecent);
+      return { attention, running };
+    }, [agyAgent.bindingsByTask, agyAgent.statuses, dshSnapshot.sessions, sessions, taskMetaById]);
     (0, import_react9.useEffect)(() => {
       if (!getPrefs) return;
       let cancelled = false;
@@ -17369,13 +17749,17 @@
     }, "handleToggleAutoOpen");
     const activeTaskId = (0, import_react9.useMemo)(() => {
       if (!sessionId) return void 0;
-      for (const [taskId, list] of agent.bindingsByTask) {
+      for (const [taskId, list] of agyAgent.bindingsByTask) {
         if (list.some((item) => item.sessionId === sessionId)) return taskId;
       }
       return void 0;
-    }, [agent.bindingsByTask, sessionId]);
+    }, [agyAgent.bindingsByTask, sessionId]);
     const highlighted = selected ?? activeTaskId;
     const detailRecord = detailTaskId ? state?.tasks.find((item) => item.task.id === detailTaskId) : void 0;
+    const detailDshSessions = (0, import_react9.useMemo)(
+      () => detailRecord ? dshSnapshot.sessions.filter((item) => item.taskId === detailRecord.task.id) : [],
+      [detailRecord, dshSnapshot.sessions]
+    );
     const activeTaskCount = state?.tasks.filter((item) => !item.task.archived).length;
     const highlightedRecord = highlighted ? state?.tasks.find((item) => item.task.id === highlighted) : void 0;
     (0, import_react9.useEffect)(() => {
@@ -17388,11 +17772,76 @@
       setDetailTaskId(taskId);
       setHint("");
     }, "handleOpenTaskDetail");
+    const markReferenced = /* @__PURE__ */ __name((key) => {
+      setReferencedKey(key);
+      if (refTimer.current) clearTimeout(refTimer.current);
+      refTimer.current = setTimeout(() => {
+        setReferencedKey((current) => current === key ? void 0 : current);
+        refTimer.current = void 0;
+      }, 1200);
+    }, "markReferenced");
+    const handleReferenceDsh = /* @__PURE__ */ __name(async (session) => {
+      const refText = formatDshSessionReference({
+        profile: session.profile,
+        sessionId: session.sessionId,
+        title: session.title
+      });
+      if (dsh) {
+        try {
+          const result = await dsh.insertReference(refText);
+          if (result.inserted) {
+            setHint("");
+            markReferenced(session.key);
+            return;
+          }
+        } catch {
+        }
+      }
+      const copied = await copyToClipboard(refText);
+      if (copied) {
+        markReferenced(session.key);
+        setHint("\u5DF2\u590D\u5236\u5F15\u7528\uFF0C\u8BF7\u6309 Cmd+V \u7C98\u8D34\u5230\u8F93\u5165\u6846\u3002");
+      } else {
+        setHint(`\u8BF7\u624B\u52A8\u590D\u5236\u5F15\u7528\uFF1A${refText}`);
+      }
+    }, "handleReferenceDsh");
+    const handleOpenDsh = /* @__PURE__ */ __name(async (session) => {
+      if (dsh) {
+        try {
+          const result = await dsh.open(session.profile, session.sessionId);
+          if (result.opened) {
+            setHint(`\u5DF2\u5207\u6362\u5230 ${result.app || "DSH"}\uFF0C\u8BF7\u5904\u7406\u300C${session.title || session.sessionId}\u300D\u3002`);
+            return;
+          }
+          const copied2 = await copyToClipboard(session.sessionId);
+          const baseMsg = result.message || `\u8BF7\u5207\u5230 DSH (${session.profile}) \u7A97\u53E3\u5904\u7406\u3002`;
+          setHint(copied2 ? `${baseMsg} \u5DF2\u590D\u5236\u4F1A\u8BDD ID\uFF1A${session.sessionId}` : baseMsg);
+          return;
+        } catch (cause) {
+          setHint(failure(cause));
+          return;
+        }
+      }
+      const copied = await copyToClipboard(session.sessionId);
+      setHint(copied ? `\u8BF7\u5207\u5230 DSH (${session.profile}) \u5904\u7406\uFF0C\u5DF2\u590D\u5236\u4F1A\u8BDD ID\uFF1A${session.sessionId}` : `\u8BF7\u5207\u5230 DSH (${session.profile}) \u5904\u7406\u4F1A\u8BDD\uFF1A${session.sessionId}`);
+    }, "handleOpenDsh");
     const handleOpenSession = /* @__PURE__ */ __name((taskId, targetSessionId) => {
       setSelected(taskId);
       setHint("");
+      const dshSession = dshByKey.get(targetSessionId);
+      if (dshSession) {
+        void handleOpenDsh(dshSession);
+        return;
+      }
       void sessions.open(targetSessionId).catch((cause) => setHint(failure(cause)));
     }, "handleOpenSession");
+    const handleReferenceSession = /* @__PURE__ */ __name((taskId, targetSessionId) => {
+      setSelected(taskId);
+      const dshSession = dshByKey.get(targetSessionId);
+      if (dshSession) {
+        void handleReferenceDsh(dshSession);
+      }
+    }, "handleReferenceSession");
     const handleSelect = /* @__PURE__ */ __name((taskId) => {
       setSelected(taskId);
       setHint("");
@@ -17403,10 +17852,13 @@
       }
       void sessions.open(targetSessionId).catch((cause) => setHint(failure(cause)));
     }, "handleSelect");
+    const formatDshBadge = /* @__PURE__ */ __name((profile) => showProfileName && profile ? `DSH \xB7 ${profile}` : "DSH", "formatDshBadge");
+    const now = Date.now();
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-app taskmd-full", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("style", { children: styles }),
       detailRecord && state ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-detail-panel", children: [
         /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-agy-back-bar", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", onClick: () => setDetailTaskId(void 0), children: "\u2190 \u8FD4\u56DE\u4EFB\u52A1\u5927\u7EB2" }) }),
+        hint && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", role: "status", children: hint }),
         /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           TaskDetail,
           {
@@ -17418,40 +17870,41 @@
             onChanged: refresh
           },
           detailRecord.task.id
-        )
+        ),
+        detailDshSessions.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "taskmd-sessions taskmd-dsh-detail-sessions", "aria-label": "DSH \u5173\u8054\u4F1A\u8BDD", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h3", { children: "DSH \u5173\u8054\u4F1A\u8BDD" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ul", { children: detailDshSessions.map((item) => {
+            const level = item.pending ? "attention" : item.running ? "running" : "idle";
+            const statusLabel = item.pending ? pendingKindLabel(item.pending) : item.running ? "\u8FD0\u884C\u4E2D" : "\u7A7A\u95F2";
+            return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("li", { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-source-tag is-dsh", title: `DSH \xB7 ${item.profile}`, children: formatDshBadge(item.profile) }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-dsh-detail-title", children: item.title || item.sessionId }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-status-text is-${level}`, children: statusLabel }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", onClick: () => void handleReferenceDsh(item), children: referencedKey === item.key ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528" }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", onClick: () => void handleOpenDsh(item), children: "\u524D\u5F80 DSH \u2197" })
+            ] }, item.key);
+          }) })
+        ] })
       ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "taskmd-header", children: [
           /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-heading", children: [
             /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { children: "\u4EFB\u52A1" }),
             /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-count", children: activeTaskCount ?? "\u2026" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
-            "div",
+          dsh && !dshSnapshot.online && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            "span",
             {
-              className: "taskmd-agent-summary",
-              role: "group",
-              "aria-label": `Agent \u72B6\u6001\uFF1A${agent.totals.attention} \u4E2A\u7B49\u4F60\u5904\u7406\uFF0C${agent.totals.running} \u4E2A\u8FD0\u884C\u4E2D\uFF0C${agent.totals.fresh} \u4E2A\u6709\u65B0\u7ED3\u679C`,
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agent-summary-label", children: "Agent" }),
-                agent.totals.attention > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-attention", title: "\u7B49\u5F85\u4F60\u5904\u7406\u7684 Session", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
-                  " ",
-                  agent.totals.attention
-                ] }),
-                agent.totals.running > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-running", title: "\u8FD0\u884C\u4E2D\u7684 Session", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
-                  " ",
-                  agent.totals.running
-                ] }),
-                agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
-                  " ",
-                  agent.totals.fresh
-                ] }),
-                agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agent-idle", children: "\u7A7A\u95F2" })
-              ]
+              className: "taskmd-source-status is-offline",
+              title: "DSH \u672A\u542F\u52A8\u6216\u672A\u5F00\u542F taskmd \u63A7\u5236\u63A5\u53E3",
+              children: "DSH \u79BB\u7EBF"
             }
           ),
+          agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
+            " ",
+            agent.totals.fresh
+          ] }),
           highlightedRecord && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
             "button",
             {
@@ -17468,7 +17921,104 @@
           " ",
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
         ] }),
-        hint && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", role: "status", children: hint }),
+        hint && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted taskmd-agy-hint", role: "status", children: hint }),
+        (pinnedItems.attention.length > 0 || pinnedItems.running.length > 0) && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "taskmd-agy-pinned", "aria-label": "\u8DE8\u7AEF\u6D3B\u8DC3\u4F1A\u8BDD", children: [
+          pinnedItems.attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-section taskmd-agy-attention-section", role: "region", "aria-label": "\u7B49\u4F60\u5904\u7406", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-section-head is-attention", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("strong", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
+                " \u7B49\u4F60\u5904\u7406"
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-count", children: pinnedItems.attention.length })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-agy-attention-list", children: pinnedItems.attention.map((item) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-attention-card", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-attention-top", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  "span",
+                  {
+                    className: `taskmd-source-tag is-${item.source}`,
+                    title: item.source === "dsh" && item.profile ? `DSH \xB7 ${item.profile}` : item.source.toUpperCase(),
+                    children: item.source === "dsh" ? formatDshBadge(item.profile) : "AGY"
+                  }
+                ),
+                item.taskCode && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-code-badge", title: item.taskTitle || item.taskCode, children: item.taskCode }),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agy-attention-title", title: item.title, children: item.title }),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agy-pending-kind", children: pendingKindLabel(item.pending) })
+              ] }),
+              item.interactionSummary && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-agy-attention-summary", title: item.interactionSummary, children: item.interactionSummary }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-attention-actions", children: [
+                item.dshSession && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "taskmd-agy-mini-btn",
+                    title: "\u5F15\u7528\u8BE5 DSH \u4F1A\u8BDD\u5230\u5F53\u524D AGY \u8F93\u5165\u6846",
+                    onClick: () => void handleReferenceDsh(item.dshSession),
+                    children: referencedKey === item.key ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "taskmd-agy-mini-btn is-primary",
+                    onClick: () => {
+                      if (item.dshSession) {
+                        void handleOpenDsh(item.dshSession);
+                      } else {
+                        void sessions.open(item.sessionId).catch((cause) => setHint(failure(cause)));
+                      }
+                    },
+                    children: item.dshSession ? "\u524D\u5F80 DSH \u5904\u7406 \u2197" : "\u524D\u5F80\u5904\u7406 \u2197"
+                  }
+                )
+              ] })
+            ] }, item.key)) })
+          ] }),
+          pinnedItems.running.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-section taskmd-agy-running-section", role: "region", "aria-label": "\u6B63\u5728\u8FD0\u884C", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-section-head is-running", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("strong", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
+                " \u6B63\u5728\u8FD0\u884C"
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-count", children: pinnedItems.running.length })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-agy-running-list", children: pinnedItems.running.map((item) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-running-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "taskmd-agy-running-main",
+                  title: item.dshSession ? `DSH \xB7 ${item.profile} \xB7 ${item.title}` : `\u6253\u5F00 AGY \u5BF9\u8BDD\uFF1A${item.title}`,
+                  onClick: () => {
+                    if (item.dshSession) {
+                      void handleOpenDsh(item.dshSession);
+                    } else {
+                      void sessions.open(item.sessionId).catch((cause) => setHint(failure(cause)));
+                    }
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-session-dot is-running", "aria-hidden": "true" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-source-tag is-${item.source}`, children: item.source === "dsh" ? formatDshBadge(item.profile) : "AGY" }),
+                    item.taskCode && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-code-badge", title: item.taskTitle || item.taskCode, children: item.taskCode }),
+                    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agy-running-title", children: item.title }),
+                    item.updatedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-agy-running-time", children: formatDuration(now - item.updatedAt) })
+                  ]
+                }
+              ),
+              item.dshSession && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "taskmd-agy-mini-btn",
+                  title: "\u5F15\u7528\u8BE5 DSH \u4F1A\u8BDD\u5230\u5F53\u524D AGY \u8F93\u5165\u6846",
+                  onClick: () => void handleReferenceDsh(item.dshSession),
+                  children: referencedKey === item.key ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528"
+                }
+              )
+            ] }, item.key)) })
+          ] })
+        ] }),
         !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           HomeConfiguration,
           {
@@ -17490,7 +18040,9 @@
               agent,
               sessions,
               onOpenSession: handleOpenSession,
+              onReferenceSession: dsh ? handleReferenceSession : void 0,
               onOpenTask: handleOpenTaskDetail,
+              showSourceBadges: Boolean(dsh),
               popoverPlacement: "below"
             }
           ),
@@ -17586,6 +18138,217 @@ body .taskmd-session-popover {
   gap: 6px;
   cursor: pointer;
 }
+.taskmd-agy-hint {
+  margin: 0 0 8px !important;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--tm-hover);
+  border: 1px solid var(--tm-border);
+}
+.taskmd-source-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--tm-border);
+  background: color-mix(in srgb, var(--tm-surface) 70%, transparent);
+  font-size: 10.5px;
+  color: var(--tm-muted);
+}
+.taskmd-source-status.is-offline {
+  opacity: 0.8;
+}
+.taskmd-source-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.taskmd-source-tag.is-agy {
+  color: var(--tm-accent);
+  background: color-mix(in srgb, var(--tm-accent) 13%, transparent);
+}
+.taskmd-source-tag.is-dsh {
+  color: color-mix(in srgb, #7c5cff 78%, var(--tm-text));
+  background: color-mix(in srgb, #7c5cff 15%, transparent);
+}
+.taskmd-agy-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--tm-border);
+}
+.taskmd-agy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.taskmd-agy-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.taskmd-agy-section-head.is-attention strong {
+  color: var(--tm-warn, #d98a00);
+}
+.taskmd-agy-section-head.is-running strong {
+  color: var(--tm-run, #2f7de1);
+}
+.taskmd-agy-attention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.taskmd-agy-attention-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--tm-warn, #d98a00) 48%, var(--tm-border));
+  background: color-mix(in srgb, var(--tm-warn, #d98a00) 9%, var(--tm-surface));
+}
+.taskmd-agy-attention-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.taskmd-agy-attention-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+.taskmd-agy-pending-kind {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--tm-warn, #d98a00);
+}
+.taskmd-agy-attention-summary {
+  margin: 0 !important;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--tm-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.taskmd-agy-attention-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.taskmd-agy-mini-btn {
+  min-height: 22px !important;
+  padding: 1px 8px !important;
+  font-size: 11px !important;
+  border-radius: 6px !important;
+  flex: none;
+}
+.taskmd-agy-mini-btn.is-primary {
+  border-color: color-mix(in srgb, var(--tm-warn, #d98a00) 55%, var(--tm-border)) !important;
+  color: var(--tm-warn, #d98a00);
+  background: color-mix(in srgb, var(--tm-warn, #d98a00) 12%, transparent) !important;
+  font-weight: 600;
+}
+.taskmd-agy-running-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.taskmd-agy-running-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.taskmd-agy-running-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px !important;
+  padding: 2px 6px !important;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  text-align: start;
+}
+.taskmd-agy-running-main:hover {
+  background: var(--tm-hover) !important;
+}
+.taskmd-agy-running-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.taskmd-agy-running-time {
+  flex: none;
+  font-size: 10px;
+  color: var(--tm-muted);
+  font-variant-numeric: tabular-nums;
+}
+body .taskmd-session-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+body .taskmd-session-popover-row > .taskmd-session-popover-item {
+  flex: 1;
+  min-width: 0;
+}
+body .taskmd-session-popover-ref {
+  flex: none;
+  border: 1px solid var(--tm-border);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  background: color-mix(in srgb, var(--tm-accent) 10%, transparent);
+  color: var(--tm-accent);
+}
+body .taskmd-session-popover-ref:hover {
+  border-color: var(--tm-accent);
+  background: color-mix(in srgb, var(--tm-accent) 18%, transparent);
+}
+.taskmd-dsh-detail-sessions li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.taskmd-dsh-detail-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 `;
   function mount() {
     const rootElement = document.getElementById("root");
@@ -17601,6 +18364,7 @@ body .taskmd-session-popover {
           {
             port: adapters.port,
             sessions: adapters.sessions,
+            dsh: adapters.dsh,
             sessionId: adapters.sessionId,
             getPrefs: adapters.getPrefs,
             updatePrefs: adapters.updatePrefs

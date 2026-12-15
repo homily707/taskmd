@@ -1,26 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { SessionCapability, TaskPort } from '../ui/port.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { resolveTaskCodes } from '../core/codes.js';
+import type { TaskSessionBinding } from '../types.js';
+import { agentView, formatDuration, type TaskAgentView } from '../ui/agent-status.js';
+import type { SessionCapability, SessionStatus, TaskPort } from '../ui/port.js';
+import { HomeConfiguration } from '../ui/settings.js';
+import { compareBindings, failure, useAgentView, useTasks } from '../ui/shared.js';
+import { styles } from '../ui/styles.js';
 import { TaskOutline } from '../ui/task-outline.js';
 import { TaskDetail } from '../ui/taskmd-app.js';
-import { HomeConfiguration } from '../ui/settings.js';
-import { failure, useAgentView, useTasks } from '../ui/shared.js';
-import { styles } from '../ui/styles.js';
+import type { DshCapability } from './adapter.js';
+import {
+  EMPTY_DSH_SNAPSHOT,
+  formatDshSessionReference,
+  pendingKindLabel,
+  type DshSessionSummary,
+  type DshSnapshot,
+} from './dsh-ref.js';
 import type { AgyPrefs } from './prefs.js';
 
 export interface AgyOutlinePaneProps {
   port: TaskPort;
   sessions: SessionCapability;
+  dsh?: DshCapability;
   sessionId?: string;
   getPrefs?: () => Promise<AgyPrefs>;
   updatePrefs?: (patch: Partial<AgyPrefs>) => Promise<AgyPrefs>;
 }
 
+export interface PinnedSessionItem {
+  key: string;
+  source: 'agy' | 'dsh';
+  profile?: string;
+  sessionId: string;
+  title: string;
+  taskId?: string;
+  taskCode?: string;
+  taskTitle?: string;
+  pending?: SessionStatus['pending'];
+  interactionSummary?: string;
+  updatedAt?: number;
+  dshSession?: DshSessionSummary;
+}
+
 export function pickPreferredSessionId(
   taskId: string,
   bindingsByTask: Map<string, { sessionId: string }[]>,
-  statuses: Map<string, { archived?: boolean; updatedAt?: number }>,
+  statuses: Map<string, { archived?: boolean; updatedAt?: number; source?: 'agy' | 'dsh' }>,
 ): string | undefined {
-  const bindings = bindingsByTask.get(taskId) ?? [];
+  const bindings = (bindingsByTask.get(taskId) ?? []).filter(
+    item => statuses.get(item.sessionId)?.source !== 'dsh',
+  );
   if (!bindings.length) return undefined;
   const live = bindings.filter(item => !statuses.get(item.sessionId)?.archived);
   const candidates = live.length ? live : bindings;
@@ -31,15 +60,227 @@ export function pickPreferredSessionId(
   })[0]?.sessionId;
 }
 
-export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePrefs }: AgyOutlinePaneProps) {
+function useDshSnapshot(dsh?: DshCapability): DshSnapshot {
+  const [snapshot, setSnapshot] = useState<DshSnapshot>(() => dsh?.get() ?? EMPTY_DSH_SNAPSHOT);
+  useEffect(() => {
+    if (!dsh) {
+      setSnapshot(EMPTY_DSH_SNAPSHOT);
+      return;
+    }
+    const update = () => setSnapshot(dsh.get());
+    update();
+    return dsh.subscribe(update);
+  }, [dsh]);
+  return snapshot;
+}
+
+function dshToSessionStatus(session: DshSessionSummary): SessionStatus {
+  return {
+    sessionId: session.key,
+    source: 'dsh',
+    profile: session.profile,
+    running: session.running,
+    ...(session.pending ? { pending: session.pending } : {}),
+    ...(session.interaction?.summary ? { interactionSummary: session.interaction.summary } : {}),
+    ...(session.model ? { model: session.model } : {}),
+    ...(session.title ? { title: session.title } : {}),
+    ...(session.updatedAt !== undefined ? { updatedAt: session.updatedAt } : {}),
+  };
+}
+
+export function mergeCrossAgentView(
+  agent: ReturnType<typeof useAgentView>,
+  dshSnapshot: DshSnapshot,
+): ReturnType<typeof useAgentView> {
+  if (!dshSnapshot.sessions.length) return agent;
+
+  const statuses = new Map<string, SessionStatus>();
+  for (const [id, status] of agent.statuses) {
+    statuses.set(id, status.source ? status : { ...status, source: 'agy' });
+  }
+
+  const bindingsByTask = new Map<string, TaskSessionBinding[]>();
+  for (const [taskId, list] of agent.bindingsByTask) {
+    bindingsByTask.set(taskId, [...list]);
+  }
+
+  const allBindings: TaskSessionBinding[] = [...agent.bindings];
+  let unboundAttention = 0;
+  let unboundRunning = 0;
+
+  for (const session of dshSnapshot.sessions) {
+    statuses.set(session.key, dshToSessionStatus(session));
+    if (session.taskId) {
+      const iso = session.updatedAt ? new Date(session.updatedAt).toISOString() : '';
+      const virtualBinding: TaskSessionBinding = {
+        taskId: session.taskId,
+        sessionId: session.key,
+        createdAt: iso,
+        ...(iso ? { lastOpenedAt: iso } : {}),
+      };
+      const list = bindingsByTask.get(session.taskId) ?? [];
+      list.push(virtualBinding);
+      bindingsByTask.set(session.taskId, list);
+      allBindings.push(virtualBinding);
+    } else if (session.pending) {
+      unboundAttention += 1;
+    } else if (session.running) {
+      unboundRunning += 1;
+    }
+  }
+
+  for (const list of bindingsByTask.values()) {
+    list.sort(compareBindings);
+  }
+
+  const views = new Map<string, TaskAgentView>();
+  for (const [taskId, list] of bindingsByTask) {
+    const taskStatuses = list
+      .map(binding => statuses.get(binding.sessionId))
+      .filter((status): status is SessionStatus => Boolean(status));
+    if (taskStatuses.length) {
+      views.set(taskId, agentView(taskStatuses));
+    }
+  }
+
+  let attention = unboundAttention;
+  let running = unboundRunning;
+  let fresh = 0;
+  for (const view of views.values()) {
+    attention += view.attention;
+    running += view.running;
+    fresh += view.fresh;
+  }
+
+  return {
+    ...agent,
+    bindings: allBindings,
+    bindingsByTask,
+    statuses,
+    views,
+    totals: { attention, running, fresh },
+  };
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    const clipboard = (globalThis as { navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } })
+      .navigator?.clipboard;
+    if (clipboard?.writeText) {
+      await clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Clipboard may be unavailable inside restricted iframes.
+  }
+  return false;
+}
+
+export function AgyOutlinePane({ port, sessions, dsh, sessionId, getPrefs, updatePrefs }: AgyOutlinePaneProps) {
   const { state, error, refresh } = useTasks(port);
-  const agent = useAgentView(sessions, port);
+  const agyAgent = useAgentView(sessions, port);
+  const dshSnapshot = useDshSnapshot(dsh);
+  const agent = useMemo(() => mergeCrossAgentView(agyAgent, dshSnapshot), [agyAgent, dshSnapshot]);
   const [selected, setSelected] = useState<string>();
   const [detailTaskId, setDetailTaskId] = useState<string>();
   const [hint, setHint] = useState('');
+  const [referencedKey, setReferencedKey] = useState<string>();
+  const refTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [autoOpenSidePanel, setAutoOpenSidePanel] = useState(false);
+
+  useEffect(() => () => {
+    if (refTimer.current) clearTimeout(refTimer.current);
+  }, []);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [prefsSaving, setPrefsSaving] = useState(false);
+
+  const dshByKey = useMemo(() => {
+    const map = new Map<string, DshSessionSummary>();
+    for (const item of dshSnapshot.sessions) map.set(item.key, item);
+    return map;
+  }, [dshSnapshot.sessions]);
+
+  const onlineDshProfiles = useMemo(
+    () => dshSnapshot.profiles.filter(item => item.online).map(item => item.profile),
+    [dshSnapshot.profiles],
+  );
+  const showProfileName = onlineDshProfiles.length > 1;
+
+  const taskMetaById = useMemo(() => {
+    const map = new Map<string, { code?: string; title: string }>();
+    if (!state?.tasks.length) return map;
+    const codes = resolveTaskCodes(state.tasks.map(item => item.task));
+    for (const record of state.tasks) {
+      map.set(record.task.id, {
+        code: codes.get(record.task.id),
+        title: record.task.title,
+      });
+    }
+    return map;
+  }, [state]);
+
+  const pinnedItems = useMemo(() => {
+    const attention: PinnedSessionItem[] = [];
+    const running: PinnedSessionItem[] = [];
+    const seen = new Set<string>();
+
+    const push = (item: PinnedSessionItem, isRunning: boolean) => {
+      if (seen.has(item.key)) return;
+      seen.add(item.key);
+      if (item.pending) attention.push(item);
+      else if (isRunning) running.push(item);
+    };
+
+    for (const session of dshSnapshot.sessions) {
+      if (!session.pending && !session.running) continue;
+      const taskMeta = session.taskId ? taskMetaById.get(session.taskId) : undefined;
+      push(
+        {
+          key: session.key,
+          source: 'dsh',
+          profile: session.profile,
+          sessionId: session.sessionId,
+          title: session.title || session.sessionId,
+          taskId: session.taskId,
+          taskCode: taskMeta?.code,
+          taskTitle: taskMeta?.title,
+          pending: session.pending,
+          interactionSummary: session.interaction?.summary,
+          updatedAt: session.updatedAt,
+          dshSession: session,
+        },
+        session.running,
+      );
+    }
+
+    for (const [taskId, bindings] of agyAgent.bindingsByTask) {
+      const taskMeta = taskMetaById.get(taskId);
+      for (const binding of bindings) {
+        const status = agyAgent.statuses.get(binding.sessionId);
+        if (!status || status.archived || (!status.pending && !status.running)) continue;
+        push(
+          {
+            key: `agy:${binding.sessionId}`,
+            source: 'agy',
+            sessionId: binding.sessionId,
+            title: status.title || sessions.title?.(binding.sessionId) || binding.sessionId,
+            taskId,
+            taskCode: taskMeta?.code,
+            taskTitle: taskMeta?.title,
+            pending: status.pending,
+            interactionSummary: status.interactionSummary,
+            updatedAt: status.updatedAt,
+          },
+          status.running,
+        );
+      }
+    }
+
+    const byRecent = (a: PinnedSessionItem, b: PinnedSessionItem) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    attention.sort(byRecent);
+    running.sort(byRecent);
+    return { attention, running };
+  }, [agyAgent.bindingsByTask, agyAgent.statuses, dshSnapshot.sessions, sessions, taskMetaById]);
 
   useEffect(() => {
     if (!getPrefs) return;
@@ -72,14 +313,18 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
 
   const activeTaskId = useMemo(() => {
     if (!sessionId) return undefined;
-    for (const [taskId, list] of agent.bindingsByTask) {
+    for (const [taskId, list] of agyAgent.bindingsByTask) {
       if (list.some(item => item.sessionId === sessionId)) return taskId;
     }
     return undefined;
-  }, [agent.bindingsByTask, sessionId]);
+  }, [agyAgent.bindingsByTask, sessionId]);
 
   const highlighted = selected ?? activeTaskId;
   const detailRecord = detailTaskId ? state?.tasks.find(item => item.task.id === detailTaskId) : undefined;
+  const detailDshSessions = useMemo(
+    () => (detailRecord ? dshSnapshot.sessions.filter(item => item.taskId === detailRecord.task.id) : []),
+    [detailRecord, dshSnapshot.sessions],
+  );
   const activeTaskCount = state?.tasks.filter(item => !item.task.archived).length;
   const highlightedRecord = highlighted ? state?.tasks.find(item => item.task.id === highlighted) : undefined;
 
@@ -95,10 +340,82 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
     setHint('');
   };
 
+  const markReferenced = (key: string) => {
+    setReferencedKey(key);
+    if (refTimer.current) clearTimeout(refTimer.current);
+    refTimer.current = setTimeout(() => {
+      setReferencedKey(current => (current === key ? undefined : current));
+      refTimer.current = undefined;
+    }, 1200);
+  };
+
+  const handleReferenceDsh = async (session: DshSessionSummary) => {
+    const refText = formatDshSessionReference({
+      profile: session.profile,
+      sessionId: session.sessionId,
+      title: session.title,
+    });
+    if (dsh) {
+      try {
+        const result = await dsh.insertReference(refText);
+        if (result.inserted) {
+          setHint('');
+          markReferenced(session.key);
+          return;
+        }
+      } catch {
+        // Fall through to clipboard copy.
+      }
+    }
+    const copied = await copyToClipboard(refText);
+    if (copied) {
+      markReferenced(session.key);
+      setHint('已复制引用，请按 Cmd+V 粘贴到输入框。');
+    } else {
+      setHint(`请手动复制引用：${refText}`);
+    }
+  };
+
+  const handleOpenDsh = async (session: DshSessionSummary) => {
+    if (dsh) {
+      try {
+        const result = await dsh.open(session.profile, session.sessionId);
+        if (result.opened) {
+          setHint(`已切换到 ${result.app || 'DSH'}，请处理「${session.title || session.sessionId}」。`);
+          return;
+        }
+        const copied = await copyToClipboard(session.sessionId);
+        const baseMsg = result.message || `请切到 DSH (${session.profile}) 窗口处理。`;
+        setHint(copied ? `${baseMsg} 已复制会话 ID：${session.sessionId}` : baseMsg);
+        return;
+      } catch (cause) {
+        setHint(failure(cause));
+        return;
+      }
+    }
+    const copied = await copyToClipboard(session.sessionId);
+    setHint(copied
+      ? `请切到 DSH (${session.profile}) 处理，已复制会话 ID：${session.sessionId}`
+      : `请切到 DSH (${session.profile}) 处理会话：${session.sessionId}`);
+  };
+
   const handleOpenSession = (taskId: string, targetSessionId: string) => {
     setSelected(taskId);
     setHint('');
+    const dshSession = dshByKey.get(targetSessionId);
+    if (dshSession) {
+      void handleOpenDsh(dshSession);
+      return;
+    }
     void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
+  };
+
+  const handleReferenceSession = (taskId: string, targetSessionId: string) => {
+    setSelected(taskId);
+    const dshSession = dshByKey.get(targetSessionId);
+    if (dshSession) {
+      void handleReferenceDsh(dshSession);
+    }
   };
 
   const handleSelect = (taskId: string) => {
@@ -112,6 +429,9 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
     void sessions.open(targetSessionId).catch(cause => setHint(failure(cause)));
   };
 
+  const formatDshBadge = (profile?: string) => (showProfileName && profile ? `DSH · ${profile}` : 'DSH');
+  const now = Date.now();
+
   return (
     <div className="taskmd-app taskmd-full">
       <style>{styles}</style>
@@ -122,6 +442,7 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
               ← 返回任务大纲
             </button>
           </div>
+          {hint && <p className="taskmd-muted" role="status">{hint}</p>}
           <TaskDetail
             key={detailRecord.task.id}
             record={detailRecord}
@@ -131,6 +452,35 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
             sessionId={sessionId}
             onChanged={refresh}
           />
+          {detailDshSessions.length > 0 && (
+            <section className="taskmd-sessions taskmd-dsh-detail-sessions" aria-label="DSH 关联会话">
+              <h3>DSH 关联会话</h3>
+              <ul>
+                {detailDshSessions.map(item => {
+                  const level = item.pending ? 'attention' : item.running ? 'running' : 'idle';
+                  const statusLabel = item.pending
+                    ? pendingKindLabel(item.pending)
+                    : item.running
+                      ? '运行中'
+                      : '空闲';
+                  return (
+                    <li key={item.key}>
+                      <span className={`taskmd-session-dot is-${level}`} aria-hidden="true" />
+                      <span className="taskmd-source-tag is-dsh" title={`DSH · ${item.profile}`}>
+                        {formatDshBadge(item.profile)}
+                      </span>
+                      <span className="taskmd-dsh-detail-title">{item.title || item.sessionId}</span>
+                      <span className={`taskmd-status-text is-${level}`}>{statusLabel}</span>
+                      <button type="button" onClick={() => void handleReferenceDsh(item)}>
+                        {referencedKey === item.key ? '已引用' : '引用'}
+                      </button>
+                      <button type="button" onClick={() => void handleOpenDsh(item)}>前往 DSH ↗</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
         </div>
       ) : (
         <>
@@ -139,31 +489,19 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
               <h2>任务</h2>
               <span className="taskmd-count">{activeTaskCount ?? '…'}</span>
             </div>
-            <div
-              className="taskmd-agent-summary"
-              role="group"
-              aria-label={`Agent 状态：${agent.totals.attention} 个等你处理，${agent.totals.running} 个运行中，${agent.totals.fresh} 个有新结果`}
-            >
-              <span className="taskmd-agent-summary-label">Agent</span>
-              {agent.totals.attention > 0 && (
-                <span className="taskmd-agent-pill is-attention" title="等待你处理的 Session">
-                  <span aria-hidden="true">⚠</span> {agent.totals.attention}
-                </span>
-              )}
-              {agent.totals.running > 0 && (
-                <span className="taskmd-agent-pill is-running" title="运行中的 Session">
-                  <span aria-hidden="true">●</span> {agent.totals.running}
-                </span>
-              )}
-              {agent.totals.fresh > 0 && (
-                <span className="taskmd-agent-pill is-fresh" title="有新结果的 Session">
-                  <span aria-hidden="true">✓</span> {agent.totals.fresh}
-                </span>
-              )}
-              {agent.totals.attention + agent.totals.running + agent.totals.fresh === 0 && (
-                <span className="taskmd-agent-idle">空闲</span>
-              )}
-            </div>
+            {dsh && !dshSnapshot.online && (
+              <span
+                className="taskmd-source-status is-offline"
+                title="DSH 未启动或未开启 taskmd 控制接口"
+              >
+                DSH 离线
+              </span>
+            )}
+            {agent.totals.fresh > 0 && (
+              <span className="taskmd-agent-pill is-fresh" title="有新结果的 Session">
+                <span aria-hidden="true">✓</span> {agent.totals.fresh}
+              </span>
+            )}
             {highlightedRecord && (
               <button
                 type="button"
@@ -180,7 +518,124 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
               {error} <button onClick={() => void refresh()}>重试</button>
             </p>
           )}
-          {hint && <p className="taskmd-muted" role="status">{hint}</p>}
+          {hint && <p className="taskmd-muted taskmd-agy-hint" role="status">{hint}</p>}
+          {(pinnedItems.attention.length > 0 || pinnedItems.running.length > 0) && (
+            <section className="taskmd-agy-pinned" aria-label="跨端活跃会话">
+              {pinnedItems.attention.length > 0 && (
+                <div className="taskmd-agy-section taskmd-agy-attention-section" role="region" aria-label="等你处理">
+                  <div className="taskmd-agy-section-head is-attention">
+                    <strong><span aria-hidden="true">⚠</span> 等你处理</strong>
+                    <span className="taskmd-count">{pinnedItems.attention.length}</span>
+                  </div>
+                  <div className="taskmd-agy-attention-list">
+                    {pinnedItems.attention.map(item => (
+                      <div key={item.key} className="taskmd-agy-attention-card">
+                        <div className="taskmd-agy-attention-top">
+                          <span
+                            className={`taskmd-source-tag is-${item.source}`}
+                            title={item.source === 'dsh' && item.profile ? `DSH · ${item.profile}` : item.source.toUpperCase()}
+                          >
+                            {item.source === 'dsh' ? formatDshBadge(item.profile) : 'AGY'}
+                          </span>
+                          {item.taskCode && (
+                            <span className="taskmd-code-badge" title={item.taskTitle || item.taskCode}>
+                              {item.taskCode}
+                            </span>
+                          )}
+                          <span className="taskmd-agy-attention-title" title={item.title}>{item.title}</span>
+                          <span className="taskmd-agy-pending-kind">{pendingKindLabel(item.pending)}</span>
+                        </div>
+                        {item.interactionSummary && (
+                          <p className="taskmd-agy-attention-summary" title={item.interactionSummary}>
+                            {item.interactionSummary}
+                          </p>
+                        )}
+                        <div className="taskmd-agy-attention-actions">
+                          {item.dshSession && (
+                            <button
+                              type="button"
+                              className="taskmd-agy-mini-btn"
+                              title="引用该 DSH 会话到当前 AGY 输入框"
+                              onClick={() => void handleReferenceDsh(item.dshSession!)}
+                            >
+                              {referencedKey === item.key ? '已引用' : '引用'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="taskmd-agy-mini-btn is-primary"
+                            onClick={() => {
+                              if (item.dshSession) {
+                                void handleOpenDsh(item.dshSession);
+                              } else {
+                                void sessions.open(item.sessionId).catch(cause => setHint(failure(cause)));
+                              }
+                            }}
+                          >
+                            {item.dshSession ? '前往 DSH 处理 ↗' : '前往处理 ↗'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {pinnedItems.running.length > 0 && (
+                <div className="taskmd-agy-section taskmd-agy-running-section" role="region" aria-label="正在运行">
+                  <div className="taskmd-agy-section-head is-running">
+                    <strong><span aria-hidden="true">●</span> 正在运行</strong>
+                    <span className="taskmd-count">{pinnedItems.running.length}</span>
+                  </div>
+                  <div className="taskmd-agy-running-list">
+                    {pinnedItems.running.map(item => (
+                      <div key={item.key} className="taskmd-agy-running-row">
+                        <button
+                          type="button"
+                          className="taskmd-agy-running-main"
+                          title={item.dshSession
+                            ? `DSH · ${item.profile} · ${item.title}`
+                            : `打开 AGY 对话：${item.title}`}
+                          onClick={() => {
+                            if (item.dshSession) {
+                              void handleOpenDsh(item.dshSession);
+                            } else {
+                              void sessions.open(item.sessionId).catch(cause => setHint(failure(cause)));
+                            }
+                          }}
+                        >
+                          <span className="taskmd-session-dot is-running" aria-hidden="true" />
+                          <span className={`taskmd-source-tag is-${item.source}`}>
+                            {item.source === 'dsh' ? formatDshBadge(item.profile) : 'AGY'}
+                          </span>
+                          {item.taskCode && (
+                            <span className="taskmd-code-badge" title={item.taskTitle || item.taskCode}>
+                              {item.taskCode}
+                            </span>
+                          )}
+                          <span className="taskmd-agy-running-title">{item.title}</span>
+                          {item.updatedAt !== undefined && (
+                            <span className="taskmd-agy-running-time">
+                              {formatDuration(now - item.updatedAt)}
+                            </span>
+                          )}
+                        </button>
+                        {item.dshSession && (
+                          <button
+                            type="button"
+                            className="taskmd-agy-mini-btn"
+                            title="引用该 DSH 会话到当前 AGY 输入框"
+                            onClick={() => void handleReferenceDsh(item.dshSession!)}
+                          >
+                            {referencedKey === item.key ? '已引用' : '引用'}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
           {!state ? (
             error ? (
               <HomeConfiguration
@@ -204,7 +659,9 @@ export function AgyOutlinePane({ port, sessions, sessionId, getPrefs, updatePref
                 agent={agent}
                 sessions={sessions}
                 onOpenSession={handleOpenSession}
+                onReferenceSession={dsh ? handleReferenceSession : undefined}
                 onOpenTask={handleOpenTaskDetail}
+                showSourceBadges={Boolean(dsh)}
                 popoverPlacement="below"
               />
               <HomeConfiguration

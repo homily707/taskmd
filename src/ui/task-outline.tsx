@@ -21,7 +21,9 @@ export function TaskOutline({
   agent,
   sessions,
   onOpenSession,
+  onReferenceSession,
   onOpenTask,
+  showSourceBadges = false,
   popoverPlacement = 'below',
 }: {
   state: State;
@@ -32,7 +34,9 @@ export function TaskOutline({
   agent: ReturnType<typeof useAgentView>;
   sessions?: SessionCapability;
   onOpenSession?(taskId: string, sessionId: string): void;
+  onReferenceSession?(taskId: string, sessionId: string, status?: SessionStatus): void;
   onOpenTask?(taskId: string): void;
+  showSourceBadges?: boolean;
   popoverPlacement?: SessionPopoverPlacement;
 }) {
   const [collapsed, setCollapsed] = useState(new Set<string>());
@@ -143,10 +147,15 @@ export function TaskOutline({
           setPicker(undefined);
           onOpenSession(picker.taskId, sessionId);
         }}
+        onReference={onReferenceSession ? (sessionId, status) => {
+          setPicker(undefined);
+          onReferenceSession(picker.taskId, sessionId, status);
+        } : undefined}
         onOpenTask={onOpenTask ? () => {
           setPicker(undefined);
           onOpenTask(picker.taskId);
         } : undefined}
+        showSourceBadges={showSourceBadges}
         onEnter={cancelClose}
         onLeave={scheduleClose}
         onClose={closePicker}

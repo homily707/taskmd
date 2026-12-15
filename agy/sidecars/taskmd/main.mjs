@@ -1540,9 +1540,9 @@ var require_react = __commonJS({
 });
 
 // src/agy/sidecar.ts
-import { existsSync as existsSync3, readFileSync as readFileSync3, realpathSync } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { dirname as dirname3, join as join4 } from "node:path";
+import { existsSync as existsSync4, readFileSync as readFileSync3, realpathSync } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { dirname as dirname3, join as join5 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // src/core/files.ts
@@ -2872,6 +2872,42 @@ function buildComposerInjectionScript() {
       else maybeAutoOpenSidePanel();
     }
   };
+  window.__taskmdInsertText = async function (text, expectedCid, requireFocus) {
+    if (disposed || typeof text !== 'string' || !text.trim()) {
+      return { inserted: false, matched: false, reason: 'invalid_text' };
+    }
+    var targetCid = typeof expectedCid === 'string' ? expectedCid.trim() : '';
+    var anchor = null;
+    if (targetCid) {
+      var panes = document.querySelectorAll('[data-cascade-id]');
+      for (var i = 0; i < panes.length; i++) {
+        var cid = (panes[i].getAttribute('data-cascade-id') || '').trim();
+        if (cid === targetCid && visibleEl(panes[i])) {
+          anchor = panes[i];
+          break;
+        }
+      }
+      if (!anchor && currentConversationId() !== targetCid) {
+        return { inserted: false, matched: false, reason: 'conversation_mismatch' };
+      }
+    } else if (requireFocus && !document.hasFocus()) {
+      return { inserted: false, matched: false, reason: 'not_focused' };
+    }
+    var input = findComposerInput(anchor);
+    if (!input) {
+      return { inserted: false, matched: true, reason: 'no_composer' };
+    }
+    var current = readComposerText(input);
+    if (current.indexOf(text) !== -1) {
+      placeCaretAtEnd(input);
+      return { inserted: true, matched: true, alreadyPresent: true };
+    }
+    var prefix = current.length > 0 && !/\\s$/.test(current) ? ' ' : '';
+    var inserted = await insertTextIntoComposer(input, prefix + text + ' ', text);
+    return inserted
+      ? { inserted: true, matched: true }
+      : { inserted: false, matched: true, reason: 'insert_failed' };
+  };
 
   function ensureStyles() {
     if (!document.head) return;
@@ -2910,7 +2946,7 @@ function buildComposerInjectionScript() {
 
   function findComposerInput(anchor) {
     var card = anchor && anchor.closest ? anchor.closest('[data-testid="agent-input-box"], .surface-composer-card') : null;
-    var root = card || document;
+    var root = card || (anchor && typeof anchor.querySelectorAll === 'function' ? anchor : document);
     var candidates = root.querySelectorAll('[contenteditable="true"], [contenteditable=""], [role="textbox"][contenteditable], textarea');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
@@ -2918,6 +2954,9 @@ function buildComposerInjectionScript() {
       if (!visibleEl(el)) continue;
       if (el.disabled || el.readOnly) continue;
       return el;
+    }
+    if (root !== document) {
+      return findComposerInput(null);
     }
     return null;
   }
@@ -3993,7 +4032,7 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
 }
 __name(handleBridgeRequest, "handleBridgeRequest");
 function startCdpComposerBridge(options) {
-  const { files, ls, onMutated, portFile, getPrefs, registerPrefsNotifier } = options;
+  const { files, ls, onMutated, portFile, getPrefs, registerPrefsNotifier, registerComposerInserter } = options;
   const connected = /* @__PURE__ */ new Map();
   let stopped = false;
   let scanning = false;
@@ -4092,6 +4131,66 @@ function startCdpComposerBridge(options) {
       });
     }
   });
+  const evalInsert = /* @__PURE__ */ __name(async (client, text2, conversationId, requireFocus) => {
+    const expression = `typeof window.__taskmdInsertText === "function" ? window.__taskmdInsertText(${JSON.stringify(text2)}, ${JSON.stringify(conversationId)}, ${JSON.stringify(requireFocus)}) : { inserted: false, matched: false, reason: "bridge_unavailable" }`;
+    try {
+      const response = await client.send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true
+      });
+      const value = response?.result?.value;
+      if (value && typeof value === "object") {
+        const obj = value;
+        return {
+          inserted: Boolean(obj.inserted),
+          matched: Boolean(obj.matched),
+          ...obj.alreadyPresent ? { alreadyPresent: true } : {},
+          ...typeof obj.reason === "string" ? { reason: obj.reason } : {}
+        };
+      }
+      return { inserted: false, matched: false, reason: "invalid_response" };
+    } catch {
+      return { inserted: false, matched: false, reason: "evaluate_failed" };
+    }
+  }, "evalInsert");
+  registerComposerInserter?.(async (text2, insertOpts) => {
+    if (!connected.size) await scan();
+    if (!connected.size) return { inserted: false, reason: "no_cdp_target" };
+    const clients = [...connected.values()];
+    const cid = insertOpts?.conversationId?.trim() || "";
+    if (cid) {
+      for (const client of clients) {
+        const res = await evalInsert(client, text2, cid, false);
+        if (res.matched) {
+          return {
+            inserted: res.inserted,
+            ...res.alreadyPresent ? { alreadyPresent: true } : {},
+            ...res.reason ? { reason: res.reason } : {}
+          };
+        }
+      }
+    }
+    for (const client of clients) {
+      const res = await evalInsert(client, text2, "", true);
+      if (res.matched) {
+        return {
+          inserted: res.inserted,
+          ...res.alreadyPresent ? { alreadyPresent: true } : {},
+          ...res.reason ? { reason: res.reason } : {}
+        };
+      }
+    }
+    if (clients.length === 1) {
+      const res = await evalInsert(clients[0], text2, "", false);
+      return {
+        inserted: res.inserted,
+        ...res.alreadyPresent ? { alreadyPresent: true } : {},
+        ...res.reason ? { reason: res.reason } : {}
+      };
+    }
+    return { inserted: false, reason: "ambiguous_window" };
+  });
   void scan();
   const timer = setInterval(() => {
     void scan();
@@ -4109,6 +4208,221 @@ function startCdpComposerBridge(options) {
   };
 }
 __name(startCdpComposerBridge, "startCdpComposerBridge");
+
+// src/agy/dsh-control.ts
+import { execFile } from "node:child_process";
+import { existsSync as existsSync3, readdirSync } from "node:fs";
+import { request } from "node:http";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
+
+// src/agy/dsh-ref.ts
+function dshSessionKey(profile, sessionId) {
+  return `dsh:${profile}:${sessionId}`;
+}
+__name(dshSessionKey, "dshSessionKey");
+function normalizeDshPendingKind(raw) {
+  if (!raw) return void 0;
+  const normalized = raw.trim().toLowerCase().replaceAll("_", "-");
+  if (!normalized) return void 0;
+  if (normalized === "approval" || normalized.includes("approv")) return "approval";
+  if (normalized === "plan-review" || normalized.includes("plan")) return "plan-review";
+  return "question";
+}
+__name(normalizeDshPendingKind, "normalizeDshPendingKind");
+
+// src/agy/dsh-control.ts
+var PREFERRED_PROFILE_ORDER = ["web", "desktop"];
+function compareProfiles(a, b) {
+  const ia = PREFERRED_PROFILE_ORDER.indexOf(a);
+  const ib = PREFERRED_PROFILE_ORDER.indexOf(b);
+  if (ia !== -1 || ib !== -1) {
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  }
+  return a.localeCompare(b);
+}
+__name(compareProfiles, "compareProfiles");
+function discoverDshSockets(options) {
+  const env = options?.env ?? process.env;
+  const root = options?.dshHome ?? (env.DSH_HOME || join4(homedir2(), ".dsh"));
+  const profilesDir = join4(root, "profiles");
+  const seen = /* @__PURE__ */ new Map();
+  const envProfile = env.DSH_PROFILE?.trim();
+  const envProfileDir = env.DSH_PROFILE_DIR?.trim();
+  if (envProfile && envProfileDir) {
+    const socketPath = join4(envProfileDir, "data", "taskmd", "control.sock");
+    if (existsSync3(socketPath)) {
+      seen.set(envProfile, socketPath);
+    }
+  }
+  try {
+    const entries = readdirSync(profilesDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      if (seen.has(entry.name)) continue;
+      const socketPath = join4(profilesDir, entry.name, "data", "taskmd", "control.sock");
+      if (existsSync3(socketPath)) {
+        seen.set(entry.name, socketPath);
+      }
+    }
+  } catch {
+  }
+  return [...seen.entries()].sort(([a], [b]) => compareProfiles(a, b)).map(([profile, socketPath]) => ({ profile, socketPath }));
+}
+__name(discoverDshSockets, "discoverDshSockets");
+function requestUnixJson(socketPath, path, timeoutMs = 1800) {
+  return new Promise((resolve2, reject) => {
+    const req = request({ socketPath, path, method: "GET" }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let parsed;
+        try {
+          parsed = raw ? JSON.parse(raw) : {};
+        } catch {
+          reject(new Error(`Invalid JSON from DSH control socket (${res.statusCode ?? 0})`));
+          return;
+        }
+        const status = res.statusCode ?? 0;
+        if (status >= 200 && status < 300) {
+          resolve2(parsed);
+          return;
+        }
+        const err = parsed?.error?.message;
+        reject(new Error(err || `DSH control socket HTTP ${status}`));
+      });
+    });
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error("DSH control socket request timed out."));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+__name(requestUnixJson, "requestUnixJson");
+function mapRawDshSession(profile, raw) {
+  const sessionId = typeof raw.sessionId === "string" ? raw.sessionId.trim() : "";
+  if (!sessionId) return void 0;
+  const state = typeof raw.state === "string" ? raw.state.trim() : "idle";
+  const rawInteraction = raw.interaction && typeof raw.interaction === "object" ? raw.interaction : void 0;
+  const pendingKindRaw = typeof raw.pendingKind === "string" && raw.pendingKind.trim() ? raw.pendingKind.trim() : typeof rawInteraction?.kind === "string" && rawInteraction.kind.trim() ? rawInteraction.kind.trim() : void 0;
+  const pending2 = normalizeDshPendingKind(
+    pendingKindRaw || (state.startsWith("needs_") ? state.slice("needs_".length) : void 0)
+  );
+  const summary = typeof rawInteraction?.summary === "string" && rawInteraction.summary.trim() ? rawInteraction.summary.trim() : void 0;
+  const interaction = pendingKindRaw || summary ? { kind: pendingKindRaw ?? pending2 ?? "question", summary: summary ?? "" } : void 0;
+  const updatedAt = typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : void 0;
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : void 0;
+  const taskId = typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : void 0;
+  const cwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : void 0;
+  const model = typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : void 0;
+  const reasoningEffort = typeof raw.reasoningEffort === "string" && raw.reasoningEffort.trim() ? raw.reasoningEffort.trim() : void 0;
+  return {
+    key: dshSessionKey(profile, sessionId),
+    profile,
+    sessionId,
+    ...taskId ? { taskId } : {},
+    ...title ? { title } : {},
+    ...cwd ? { cwd } : {},
+    ...model ? { model } : {},
+    ...reasoningEffort ? { reasoningEffort } : {},
+    ...updatedAt !== void 0 ? { updatedAt } : {},
+    live: Boolean(raw.live),
+    running: state === "running",
+    ...pending2 ? { pending: pending2 } : {},
+    ...pendingKindRaw ? { pendingKind: pendingKindRaw } : {},
+    ...interaction ? { interaction } : {},
+    state
+  };
+}
+__name(mapRawDshSession, "mapRawDshSession");
+function findDesktopAppPath() {
+  if (process.platform !== "darwin") return void 0;
+  const candidates = [
+    "/Applications/DeepSeek Harness.app",
+    join4(homedir2(), "Applications", "DeepSeek Harness.app")
+  ];
+  return candidates.find((candidate) => existsSync3(candidate));
+}
+__name(findDesktopAppPath, "findDesktopAppPath");
+async function openDshApplication(profile, _sessionId) {
+  if (profile === "desktop" && process.platform === "darwin") {
+    const appPath = findDesktopAppPath();
+    if (appPath) {
+      try {
+        await new Promise((resolve2, reject) => {
+          execFile("open", ["-a", appPath], { timeout: 3e3 }, (error) => {
+            if (error) reject(error);
+            else resolve2();
+          });
+        });
+        return { opened: true, app: "DeepSeek Harness" };
+      } catch {
+      }
+    }
+  }
+  return {
+    opened: false,
+    message: profile === "web" ? "\u8BF7\u5207\u5230 DSH Web \u7A97\u53E3\u5904\u7406\u8BE5\u4F1A\u8BDD\uFF08\u4F1A\u8BDD ID \u5DF2\u51C6\u5907\u590D\u5236\uFF09\u3002" : `\u8BF7\u5207\u5230 DSH (${profile}) \u7A97\u53E3\u5904\u7406\u8BE5\u4F1A\u8BDD\u3002`
+  };
+}
+__name(openDshApplication, "openDshApplication");
+function createDshControlClient(options) {
+  const timeoutMs = options?.timeoutMs ?? 1800;
+  const discover = options?.discover ?? (() => discoverDshSockets({ dshHome: options?.dshHome, env: options?.env }));
+  const fetchSessions = options?.fetchSessions ?? ((socketPath) => requestUnixJson(socketPath, "/v1/sessions", timeoutMs));
+  const openApp = options?.openApp ?? openDshApplication;
+  return {
+    async snapshot() {
+      const targets = discover();
+      const checkedAt = Date.now();
+      if (!targets.length) {
+        return { online: false, profiles: [], sessions: [], checkedAt };
+      }
+      const settled = await Promise.all(
+        targets.map(async (target) => {
+          try {
+            const payload = await fetchSessions(target.socketPath);
+            const rawList = Array.isArray(payload?.sessions) ? payload.sessions : [];
+            const sessions2 = rawList.map((item) => mapRawDshSession(target.profile, item)).filter((item) => Boolean(item));
+            return {
+              profile: { profile: target.profile, online: true },
+              sessions: sessions2
+            };
+          } catch (error) {
+            const code2 = error?.code;
+            const isOffline = code2 === "ENOENT" || code2 === "ECONNREFUSED";
+            return {
+              profile: {
+                profile: target.profile,
+                online: false,
+                ...isOffline ? {} : { error: error instanceof Error ? error.message : String(error) }
+              },
+              sessions: []
+            };
+          }
+        })
+      );
+      const profiles = [];
+      const sessions = [];
+      for (const item of settled) {
+        if (item.profile.online || item.profile.error) {
+          profiles.push(item.profile);
+        }
+        sessions.push(...item.sessions);
+      }
+      const online = profiles.some((item) => item.online);
+      return { online, profiles, sessions, checkedAt };
+    },
+    open(profile, sessionId) {
+      return openApp(profile, sessionId);
+    }
+  };
+}
+__name(createDshControlClient, "createDshControlClient");
 
 // src/agy/ls.ts
 function mapConversationToStatus(conv) {
@@ -4253,6 +4567,7 @@ function renderIndexHtml() {
 __name(renderIndexHtml, "renderIndexHtml");
 function registerTaskmdSidecar(app, options) {
   const { files, ls } = options;
+  const dsh = options.dsh ?? createDshControlClient();
   const prefs = options.prefs ?? createAgyPrefsStore();
   let revision = 1;
   const bumpRevision = /* @__PURE__ */ __name(() => {
@@ -4373,6 +4688,20 @@ function registerTaskmdSidecar(app, options) {
     }
     return { statuses };
   }), "GET");
+  app.api("/api/dsh/sessions", wrap(async () => dsh.snapshot()), "GET");
+  app.api("/api/dsh/open", wrap(async (data) => {
+    const profile = asString(data.profile, "profile");
+    const sessionId = asString(data.sessionId, "sessionId");
+    return dsh.open(profile, sessionId);
+  }));
+  app.api("/api/agy/composer/insert", wrap(async (data) => {
+    const text2 = asString(data.text, "text");
+    const conversationId = typeof data.conversationId === "string" && data.conversationId.trim() ? data.conversationId.trim() : void 0;
+    if (!options.insertIntoComposer) {
+      return { inserted: false, reason: "bridge_unavailable" };
+    }
+    return options.insertIntoComposer(text2, { conversationId });
+  }));
   return {
     bumpRevision,
     dispose: unsubscribe
@@ -4381,11 +4710,11 @@ function registerTaskmdSidecar(app, options) {
 __name(registerTaskmdSidecar, "registerTaskmdSidecar");
 async function loadSidecarSdk() {
   const candidates = [
-    process.env.ANTIGRAVITY_APP_DATA_DIR && join4(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
-    join4(homedir2(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
+    process.env.ANTIGRAVITY_APP_DATA_DIR && join5(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
+    join5(homedir3(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
   ].filter((item) => Boolean(item));
   for (const candidate of candidates) {
-    if (existsSync3(candidate)) {
+    if (existsSync4(candidate)) {
       return import(pathToFileURL(candidate).href);
     }
   }
@@ -4396,20 +4725,24 @@ __name(loadSidecarSdk, "loadSidecarSdk");
 async function startTaskmdSidecar() {
   const { SidecarApp } = await loadSidecarSdk();
   const app = new SidecarApp();
-  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join4(homedir2(), ".gemini", "antigravity", "plugin_data", "taskmd");
+  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join5(homedir3(), ".gemini", "antigravity", "plugin_data", "taskmd");
   const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 1e4 });
   await files.init();
   const prefs = createAgyPrefsStore(dataDir);
   let notifyPrefs;
+  let composerInserter;
   const ls = createConversationServiceClient();
+  const dsh = createDshControlClient();
   const sidecarDir = dirname3(fileURLToPath(import.meta.url));
   const registration = registerTaskmdSidecar(app, {
     files,
     ls,
+    dsh,
     projectId: process.env.ANTIGRAVITY_PROJECT_ID || void 0,
-    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join4(sidecarDir, rel)), "readAsset"),
+    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join5(sidecarDir, rel)), "readAsset"),
     prefs,
-    onPrefsChanged: /* @__PURE__ */ __name((next) => notifyPrefs?.(next), "onPrefsChanged")
+    onPrefsChanged: /* @__PURE__ */ __name((next) => notifyPrefs?.(next), "onPrefsChanged"),
+    insertIntoComposer: /* @__PURE__ */ __name((text2, insertOpts) => composerInserter ? composerInserter(text2, insertOpts) : Promise.resolve({ inserted: false, reason: "bridge_unavailable" }), "insertIntoComposer")
   });
   await app.run();
   const stopCdp = startCdpComposerBridge({
@@ -4419,7 +4752,10 @@ async function startTaskmdSidecar() {
     getPrefs: /* @__PURE__ */ __name(() => prefs.get(), "getPrefs"),
     registerPrefsNotifier: /* @__PURE__ */ __name((notifier) => {
       notifyPrefs = notifier;
-    }, "registerPrefsNotifier")
+    }, "registerPrefsNotifier"),
+    registerComposerInserter: /* @__PURE__ */ __name((inserter) => {
+      composerInserter = inserter;
+    }, "registerComposerInserter")
   });
   const shutdown = /* @__PURE__ */ __name(async () => {
     stopCdp();

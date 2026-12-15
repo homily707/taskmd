@@ -14,7 +14,11 @@ export interface TaskPort {
 export interface WorkspaceSummary { workspaceId: string; path: string; title: string }
 export interface SessionStatus {
   sessionId: string;
+  source?: 'agy' | 'dsh';
+  profile?: string;
   pending?: 'approval' | 'plan-review' | 'question';
+  interactionSummary?: string;
+  model?: string;
   running: boolean;
   fresh?: boolean;
   blank?: boolean;

@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TaskFiles } from '../core/files.js';
 import { TaskError, type CreateTaskInput, type HomeSettings, type TaskChanges } from '../types.js';
-import { startCdpComposerBridge } from './cdp-composer.js';
+import { startCdpComposerBridge, type ComposerInserter } from './cdp-composer.js';
+import { createDshControlClient, type DshControlClient } from './dsh-control.js';
 import { createConversationServiceClient, type ConversationServiceClient } from './ls.js';
 import { createAgyPrefsStore, type AgyPrefs, type AgyPrefsStore } from './prefs.js';
 
@@ -24,10 +25,12 @@ export interface SidecarAppLike {
 export interface TaskmdSidecarOptions {
   files: TaskFiles;
   ls: ConversationServiceClient;
+  dsh?: DshControlClient;
   projectId?: string;
   readAsset?: (relativePath: string) => Buffer | string;
   prefs?: AgyPrefsStore;
   onPrefsChanged?: (prefs: AgyPrefs) => void;
+  insertIntoComposer?: ComposerInserter;
 }
 
 function errorPayload(error: unknown): SidecarResponseLike {
@@ -92,6 +95,7 @@ function renderIndexHtml(): string {
 
 export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSidecarOptions): { bumpRevision(): void; dispose(): void } {
   const { files, ls } = options;
+  const dsh = options.dsh ?? createDshControlClient();
   const prefs = options.prefs ?? createAgyPrefsStore();
   let revision = 1;
   const bumpRevision = () => { revision += 1; };
@@ -227,6 +231,25 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
     return { statuses };
   }), 'GET');
 
+  app.api('/api/dsh/sessions', wrap(async () => dsh.snapshot()), 'GET');
+
+  app.api('/api/dsh/open', wrap(async data => {
+    const profile = asString(data.profile, 'profile');
+    const sessionId = asString(data.sessionId, 'sessionId');
+    return dsh.open(profile, sessionId);
+  }));
+
+  app.api('/api/agy/composer/insert', wrap(async data => {
+    const text = asString(data.text, 'text');
+    const conversationId = typeof data.conversationId === 'string' && data.conversationId.trim()
+      ? data.conversationId.trim()
+      : undefined;
+    if (!options.insertIntoComposer) {
+      return { inserted: false, reason: 'bridge_unavailable' };
+    }
+    return options.insertIntoComposer(text, { conversationId });
+  }));
+
   return {
     bumpRevision,
     dispose: unsubscribe,
@@ -256,15 +279,22 @@ export async function startTaskmdSidecar(): Promise<void> {
   await files.init();
   const prefs = createAgyPrefsStore(dataDir);
   let notifyPrefs: ((next: AgyPrefs) => void) | undefined;
+  let composerInserter: ComposerInserter | undefined;
   const ls = createConversationServiceClient();
+  const dsh = createDshControlClient();
   const sidecarDir = dirname(fileURLToPath(import.meta.url));
   const registration = registerTaskmdSidecar(app, {
     files,
     ls,
+    dsh,
     projectId: process.env.ANTIGRAVITY_PROJECT_ID || undefined,
     readAsset: rel => readFileSync(join(sidecarDir, rel)),
     prefs,
     onPrefsChanged: next => notifyPrefs?.(next),
+    insertIntoComposer: (text, insertOpts) =>
+      composerInserter
+        ? composerInserter(text, insertOpts)
+        : Promise.resolve({ inserted: false, reason: 'bridge_unavailable' }),
   });
   await app.run();
   const stopCdp = startCdpComposerBridge({
@@ -273,6 +303,7 @@ export async function startTaskmdSidecar(): Promise<void> {
     onMutated: () => registration.bumpRevision(),
     getPrefs: () => prefs.get(),
     registerPrefsNotifier: notifier => { notifyPrefs = notifier; },
+    registerComposerInserter: inserter => { composerInserter = inserter; },
   });
 
   const shutdown = async () => {

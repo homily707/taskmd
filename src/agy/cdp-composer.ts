@@ -9,6 +9,17 @@ import { buildComposerInjectionScript } from './composer-script.js';
 import type { ConversationServiceClient } from './ls.js';
 import { DEFAULT_AGY_PREFS, type AgyPrefs } from './prefs.js';
 
+export interface ComposerInsertResult {
+  inserted: boolean;
+  alreadyPresent?: boolean;
+  reason?: string;
+}
+
+export type ComposerInserter = (
+  text: string,
+  options?: { conversationId?: string },
+) => Promise<ComposerInsertResult>;
+
 interface CdpTarget {
   id: string;
   type: string;
@@ -261,8 +272,9 @@ export function startCdpComposerBridge(options: {
   portFile?: string;
   getPrefs?: () => AgyPrefs;
   registerPrefsNotifier?: (notify: (prefs: AgyPrefs) => void) => void;
+  registerComposerInserter?: (inserter: ComposerInserter) => void;
 }): () => void {
-  const { files, ls, onMutated, portFile, getPrefs, registerPrefsNotifier } = options;
+  const { files, ls, onMutated, portFile, getPrefs, registerPrefsNotifier, registerComposerInserter } = options;
   const connected = new Map<string, CdpClient>();
   let stopped = false;
   let scanning = false;
@@ -366,6 +378,77 @@ export function startCdpComposerBridge(options: {
     for (const client of connected.values()) {
       void client.send('Runtime.evaluate', { expression: expr }).catch(() => {});
     }
+  });
+
+  const evalInsert = async (
+    client: CdpClient,
+    text: string,
+    conversationId: string,
+    requireFocus: boolean,
+  ): Promise<{ inserted: boolean; matched?: boolean; alreadyPresent?: boolean; reason?: string }> => {
+    const expression = `typeof window.__taskmdInsertText === "function" ? window.__taskmdInsertText(${JSON.stringify(text)}, ${JSON.stringify(conversationId)}, ${JSON.stringify(requireFocus)}) : { inserted: false, matched: false, reason: "bridge_unavailable" }`;
+    try {
+      const response = await client.send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      }) as { result?: { value?: unknown }; exceptionDetails?: unknown } | undefined;
+      const value = response?.result?.value;
+      if (value && typeof value === 'object') {
+        const obj = value as { inserted?: unknown; matched?: unknown; alreadyPresent?: unknown; reason?: unknown };
+        return {
+          inserted: Boolean(obj.inserted),
+          matched: Boolean(obj.matched),
+          ...(obj.alreadyPresent ? { alreadyPresent: true } : {}),
+          ...(typeof obj.reason === 'string' ? { reason: obj.reason } : {}),
+        };
+      }
+      return { inserted: false, matched: false, reason: 'invalid_response' };
+    } catch {
+      return { inserted: false, matched: false, reason: 'evaluate_failed' };
+    }
+  };
+
+  registerComposerInserter?.(async (text, insertOpts) => {
+    if (!connected.size) await scan();
+    if (!connected.size) return { inserted: false, reason: 'no_cdp_target' };
+    const clients = [...connected.values()];
+    const cid = insertOpts?.conversationId?.trim() || '';
+
+    if (cid) {
+      for (const client of clients) {
+        const res = await evalInsert(client, text, cid, false);
+        if (res.matched) {
+          return {
+            inserted: res.inserted,
+            ...(res.alreadyPresent ? { alreadyPresent: true } : {}),
+            ...(res.reason ? { reason: res.reason } : {}),
+          };
+        }
+      }
+    }
+
+    for (const client of clients) {
+      const res = await evalInsert(client, text, '', true);
+      if (res.matched) {
+        return {
+          inserted: res.inserted,
+          ...(res.alreadyPresent ? { alreadyPresent: true } : {}),
+          ...(res.reason ? { reason: res.reason } : {}),
+        };
+      }
+    }
+
+    if (clients.length === 1) {
+      const res = await evalInsert(clients[0]!, text, '', false);
+      return {
+        inserted: res.inserted,
+        ...(res.alreadyPresent ? { alreadyPresent: true } : {}),
+        ...(res.reason ? { reason: res.reason } : {}),
+      };
+    }
+
+    return { inserted: false, reason: 'ambiguous_window' };
   });
 
   void scan();

@@ -6,13 +6,22 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { createAgyAdapters, uriToWorkspacePath, type WindowSidecar } from '../src/agy/adapter.js';
+import { createAgyAdapters, uriToWorkspacePath, type DshCapability, type WindowSidecar } from '../src/agy/adapter.js';
 import { handleBridgeRequest, isMainAntigravityPage } from '../src/agy/cdp-composer.js';
 import { buildComposerInjectionScript } from '../src/agy/composer-script.js';
+import { createDshControlClient, discoverDshSockets } from '../src/agy/dsh-control.js';
+import {
+  dshSessionKey,
+  formatDshSessionReference,
+  normalizeDshPendingKind,
+  parseDshSessionKey,
+  type DshSnapshot,
+} from '../src/agy/dsh-ref.js';
 import { createConversationServiceClient, mapConversationToStatus, type ConversationServiceClient } from '../src/agy/ls.js';
 import { AgyOutlinePane, pickPreferredSessionId } from '../src/agy/outline-pane.js';
 import { createAgyPrefsStore } from '../src/agy/prefs.js';
 import { registerTaskmdSidecar, type SidecarAppLike } from '../src/agy/sidecar.js';
+import { startControlServer } from '../src/dsh/control-server.js';
 import { TaskFiles } from '../src/core/files.js';
 import { TaskError, type State, type Task, type TaskChanges, type TaskRecord } from '../src/types.js';
 import type { SessionCapability, TaskPort } from '../src/ui/port.js';
@@ -1057,5 +1066,417 @@ test('CDP bridge returns resolved task codes and session titles, and script rend
   } finally {
     files.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('DSH reference formatting, key parsing, and pending kind normalization', () => {
+  assert.equal(
+    formatDshSessionReference({ profile: 'desktop', sessionId: 'ses_123', title: '兼容性分析' }),
+    '@dsh-session(desktop, ses_123, "兼容性分析")',
+  );
+  assert.equal(
+    formatDshSessionReference({ profile: 'web', sessionId: 'ses_456', title: '  "quoted"\nline  ' }),
+    '@dsh-session(web, ses_456, "quoted line")',
+  );
+  assert.equal(
+    formatDshSessionReference({ profile: 'web', sessionId: 'ses_789' }),
+    '@dsh-session(web, ses_789)',
+  );
+
+  const key = dshSessionKey('desktop', 'ses:abc');
+  assert.equal(key, 'dsh:desktop:ses:abc');
+  assert.deepEqual(parseDshSessionKey(key), { profile: 'desktop', sessionId: 'ses:abc' });
+  assert.equal(parseDshSessionKey('agy-conv-1'), undefined);
+
+  assert.equal(normalizeDshPendingKind('approval'), 'approval');
+  assert.equal(normalizeDshPendingKind('plan_review'), 'plan-review');
+  assert.equal(normalizeDshPendingKind('question'), 'question');
+  assert.equal(normalizeDshPendingKind(''), undefined);
+
+  // pickPreferredSessionId skips DSH sessions so clicking a task row only opens AGY sessions
+  const bindingsByTask = new Map([
+    ['t1', [{ sessionId: 'dsh:desktop:ses-1' }, { sessionId: 'agy-1' }]],
+    ['t2', [{ sessionId: 'dsh:desktop:ses-2' }]],
+  ]);
+  const statuses = new Map<string, { archived?: boolean; updatedAt?: number; source?: 'agy' | 'dsh' }>([
+    ['dsh:desktop:ses-1', { source: 'dsh', updatedAt: 999 }],
+    ['agy-1', { source: 'agy', updatedAt: 100 }],
+    ['dsh:desktop:ses-2', { source: 'dsh', updatedAt: 500 }],
+  ]);
+  assert.equal(pickPreferredSessionId('t1', bindingsByTask, statuses), 'agy-1');
+  assert.equal(pickPreferredSessionId('t2', bindingsByTask, statuses), undefined);
+});
+
+test('createDshControlClient discovers profiles over real Unix sockets and exposes sidecar DSH + composer insert APIs', async () => {
+  const root = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'tm-dsh-'));
+  const homeDir = join(root, 'home');
+  const dataDir = join(root, 'data');
+  const dshHome = join(root, 'dsh');
+  const desktopData = join(dshHome, 'profiles', 'desktop', 'data', 'taskmd');
+  const webData = join(dshHome, 'profiles', 'web', 'data', 'taskmd');
+  await mkdir(join(homeDir, 'tasks'), { recursive: true });
+  await mkdir(desktopData, { recursive: true });
+  await mkdir(webData, { recursive: true });
+
+  const stopDesktop = await startControlServer(desktopData, async (method, url) => {
+    assert.equal(method, 'GET');
+    assert.equal(url.pathname, '/v1/sessions');
+    return {
+      sessions: [
+        {
+          sessionId: 'ses-approve',
+          taskId: 'task-1',
+          title: '数据迁移方案',
+          updatedAt: 2000,
+          live: true,
+          state: 'needs_approval',
+          pendingKind: 'approval',
+          interaction: { kind: 'approval', summary: '是否允许移动 37 个归档任务？' },
+          model: 'deepseek/r1',
+        },
+      ],
+    };
+  });
+  const stopWeb = await startControlServer(webData, async () => ({
+    sessions: [
+      {
+        sessionId: 'ses-run',
+        title: '后台兼容性扫描',
+        updatedAt: 1500,
+        live: true,
+        state: 'running',
+      },
+    ],
+  }));
+
+  const files = new TaskFiles({ localDirectory: dataDir });
+  await files.init();
+  const insertedCalls: Array<{ text: string; conversationId?: string }> = [];
+  const openCalls: Array<{ profile: string; sessionId: string }> = [];
+
+  try {
+    const sockets = discoverDshSockets({ dshHome });
+    assert.deepEqual(sockets.map(s => s.profile), ['web', 'desktop']);
+
+    const dshClient = createDshControlClient({
+      dshHome,
+      openApp: async (profile, sessionId) => {
+        openCalls.push({ profile, sessionId });
+        return { opened: profile === 'desktop', app: profile === 'desktop' ? 'DeepSeek Harness' : undefined };
+      },
+    });
+    const snapshot = await dshClient.snapshot();
+    assert.equal(snapshot.online, true);
+    assert.deepEqual(snapshot.profiles.map(p => p.profile), ['web', 'desktop']);
+    assert.equal(snapshot.sessions.length, 2);
+    assert.equal(snapshot.sessions[0]!.key, 'dsh:web:ses-run');
+    assert.equal(snapshot.sessions[0]!.running, true);
+    assert.equal(snapshot.sessions[1]!.key, 'dsh:desktop:ses-approve');
+    assert.equal(snapshot.sessions[1]!.pending, 'approval');
+    assert.equal(snapshot.sessions[1]!.interaction?.summary, '是否允许移动 37 个归档任务？');
+
+    const ls: ConversationServiceClient = {
+      async listConversations() { return []; },
+      async getConversation() { return undefined; },
+    };
+    const fake = createFakeSidecarApp();
+    const reg = registerTaskmdSidecar(fake.app, {
+      files,
+      ls,
+      dsh: dshClient,
+      insertIntoComposer: async (text, opts) => {
+        insertedCalls.push({ text, conversationId: opts?.conversationId });
+        return { inserted: true };
+      },
+    });
+    try {
+      const apiSnapshot = await fake.invokeApi<DshSnapshot>('/api/dsh/sessions', {}, 'GET');
+      assert.equal(apiSnapshot.online, true);
+      assert.equal(apiSnapshot.sessions.length, 2);
+
+      const openRes = await fake.invokeApi<{ opened: boolean; app?: string }>('/api/dsh/open', {
+        profile: 'desktop',
+        sessionId: 'ses-approve',
+      });
+      assert.equal(openRes.opened, true);
+      assert.deepEqual(openCalls, [{ profile: 'desktop', sessionId: 'ses-approve' }]);
+
+      const insertRes = await fake.invokeApi<{ inserted: boolean }>('/api/agy/composer/insert', {
+        text: '@dsh-session(desktop, ses-approve, "数据迁移方案")',
+        conversationId: 'conv-current',
+      });
+      assert.equal(insertRes.inserted, true);
+      assert.deepEqual(insertedCalls, [{
+        text: '@dsh-session(desktop, ses-approve, "数据迁移方案")',
+        conversationId: 'conv-current',
+      }]);
+    } finally {
+      reg.dispose();
+    }
+  } finally {
+    await stopDesktop();
+    await stopWeb();
+    files.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('AgyOutlinePane renders cross-agent DSH attention cards, running rows, and reference/open actions', async () => {
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const task: Task = {
+    id: taskId,
+    title: '任务物理归档与编号稳定性',
+    code: 'T8',
+    parent: null,
+    order: 0,
+    archived: false,
+    body: '设计文档',
+  };
+  const record: TaskRecord = { task, version: 'v1', path: '/tmp/tasks/T8' };
+  const state: State = {
+    settings: { homeDirectory: '/tmp', homeWorkspaceId: null, tasksDirectory: 'tasks' },
+    tasks: [record],
+    diagnostics: [],
+  };
+  const port: TaskPort = {
+    async getState() { return state; },
+    async configure() { return state; },
+    async readTask() { return record; },
+    async createTask() { return record; },
+    async updateTask() { return record; },
+    async deleteTask() { return []; },
+    async readAttachment() { throw new TaskError('not_found', 'missing'); },
+    subscribe() { return () => {}; },
+  };
+  const openedAgy: string[] = [];
+  const agyStatuses = new Map([
+    ['conv-agy-1', { sessionId: 'conv-agy-1', running: true, title: '归档方案设计', updatedAt: Date.now() - 120_000 }],
+  ]);
+  const sessions: SessionCapability = {
+    async list() {
+      return [{ taskId, sessionId: 'conv-agy-1', createdAt: new Date().toISOString() }];
+    },
+    statuses() {
+      return { get: () => agyStatuses, subscribe: () => () => {} };
+    },
+    async open(id) { openedAgy.push(id); },
+    async bind() {},
+    async unbind() {},
+    async workspaces() { return []; },
+  };
+
+  const insertedRefs: string[] = [];
+  const openedDsh: Array<{ profile: string; sessionId: string }> = [];
+  const snapshot: DshSnapshot = {
+    online: true,
+    profiles: [{ profile: 'desktop', online: true }, { profile: 'web', online: true }],
+    checkedAt: Date.now(),
+    sessions: [
+      {
+        key: 'dsh:desktop:ses-mig',
+        profile: 'desktop',
+        sessionId: 'ses-mig',
+        taskId,
+        title: '数据迁移方案',
+        live: true,
+        running: false,
+        pending: 'approval',
+        pendingKind: 'approval',
+        interaction: { kind: 'approval', summary: '是否允许将 37 个已归档任务移动到新目录？' },
+        state: 'needs_approval',
+        updatedAt: Date.now() - 30_000,
+      },
+      {
+        key: 'dsh:web:ses-unbound',
+        profile: 'web',
+        sessionId: 'ses-unbound',
+        title: '临时分析会话',
+        live: true,
+        running: true,
+        state: 'running',
+        updatedAt: Date.now() - 60_000,
+      },
+    ],
+  };
+  const dsh: DshCapability = {
+    get: () => snapshot,
+    subscribe: () => () => {},
+    async refresh() {},
+    async open(profile, sessionId) {
+      openedDsh.push({ profile, sessionId });
+      return { opened: true, app: 'DeepSeek Harness' };
+    },
+    async insertReference(text) {
+      insertedRefs.push(text);
+      return { inserted: true };
+    },
+  };
+
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    await act(async () => {
+      renderer = create(createElement(AgyOutlinePane, { port, sessions, dsh, sessionId: 'conv-agy-1' }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+
+    const text = (node: ReactTestInstance): string =>
+      node.children.map(child => (typeof child === 'string' ? child : text(child))).join('');
+    const fullText = text(renderer!.root);
+
+    assert.match(fullText, /等你处理/);
+    assert.match(fullText, /数据迁移方案/);
+    assert.match(fullText, /等待审批/);
+    assert.match(fullText, /是否允许将 37 个已归档任务移动到新目录？/);
+    assert.match(fullText, /正在运行/);
+    assert.match(fullText, /归档方案设计/);
+    assert.match(fullText, /临时分析会话/);
+    assert.match(fullText, /DSH · desktop/);
+    assert.match(fullText, /DSH · web/);
+
+    const buttons = renderer!.root.findAllByType('button');
+    const refButtons = buttons.filter(btn => text(btn).trim() === '引用');
+    assert.ok(refButtons.length >= 2, 'Expected reference buttons on both attention card and running DSH row');
+
+    await act(async () => {
+      refButtons[0]!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.deepEqual(insertedRefs, ['@dsh-session(desktop, ses-mig, "数据迁移方案")']);
+    assert.equal(renderer!.root.findAll(node => node.props.role === 'status').length, 0);
+
+    const openDshBtn = buttons.find(btn => text(btn).includes('前往 DSH 处理'));
+    assert.ok(openDshBtn);
+    await act(async () => {
+      openDshBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.deepEqual(openedDsh, [{ profile: 'desktop', sessionId: 'ses-mig' }]);
+
+    const agyRunningBtn = buttons.find(btn => text(btn).includes('归档方案设计'));
+    assert.ok(agyRunningBtn);
+    await act(async () => {
+      agyRunningBtn!.props.onClick();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    assert.deepEqual(openedAgy, ['conv-agy-1']);
+  } finally {
+    renderer?.unmount();
+  }
+});
+
+test('composer injection script exposes __taskmdInsertText with conversation scoping and deduplication', async () => {
+  const script = buildComposerInjectionScript();
+  assert.doesNotThrow(() => new Function(script));
+  assert.match(script, /window\.__taskmdInsertText/);
+
+  let inputValue = '请对比';
+  const fakeInput = {
+    tagName: 'TEXTAREA',
+    isConnected: true,
+    disabled: false,
+    readOnly: false,
+    get value() { return inputValue; },
+    set value(v: string) { inputValue = v; },
+    closest: () => null,
+    getClientRects: () => [{ width: 200, height: 40 }],
+    focus() {},
+    setSelectionRange() {},
+    dispatchEvent() {},
+  };
+  const fakePane = {
+    isConnected: true,
+    getAttribute: (name: string) => (name === 'data-cascade-id' ? 'conv-target' : null),
+    closest: () => null,
+    getClientRects: () => [{ width: 600, height: 600 }],
+    querySelectorAll: () => [fakeInput],
+  };
+
+  const win: Record<string, unknown> = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    HTMLTextAreaElement: { prototype: {} },
+    HTMLInputElement: { prototype: {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  win.window = win;
+  win.__taskmdBridge = (raw: string) => {
+    const msg = JSON.parse(raw) as { id: number };
+    const resolve = win.__taskmdResolve as (id: number, ok: boolean, res: unknown) => void;
+    queueMicrotask(() => resolve(msg.id, true, {}));
+  };
+
+  const doc = {
+    head: { appendChild() {} },
+    body: {
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    hidden: false,
+    hasFocus: () => false,
+    createElement: () => ({ id: '', textContent: '' }),
+    getElementById: () => null,
+    querySelectorAll: (sel: string) => (
+      sel === '[data-cascade-id]'
+        ? [fakePane]
+        : sel.includes('textarea')
+          ? [fakeInput]
+          : []
+    ),
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const intervals = new Set<ReturnType<typeof setInterval>>();
+  const trackInterval: typeof setInterval = ((fn: () => void, ms?: number) => {
+    const id = setInterval(fn, ms);
+    intervals.add(id);
+    return id;
+  }) as typeof setInterval;
+  const untrackInterval: typeof clearInterval = ((id: ReturnType<typeof setInterval>) => {
+    intervals.delete(id);
+    clearInterval(id);
+  }) as typeof clearInterval;
+
+  try {
+    vm.runInNewContext(script, {
+      window: win,
+      document: doc,
+      Event: class { constructor(public type: string) {} },
+      location: { pathname: '/c/conv-target', search: '' },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      setTimeout,
+      clearTimeout,
+      setInterval: trackInterval,
+      clearInterval: untrackInterval,
+    });
+
+    const insertFn = win.__taskmdInsertText as (
+      text: string,
+      expectedCid: string,
+      requireFocus: boolean,
+    ) => Promise<{ inserted: boolean; matched?: boolean; alreadyPresent?: boolean; reason?: string }>;
+
+    const mismatch = await insertFn('@dsh-session(desktop, ses-1)', 'conv-other', false);
+    assert.deepEqual({ ...mismatch }, { inserted: false, matched: false, reason: 'conversation_mismatch' });
+
+    const notFocused = await insertFn('@dsh-session(desktop, ses-1)', '', true);
+    assert.deepEqual({ ...notFocused }, { inserted: false, matched: false, reason: 'not_focused' });
+
+    const ok = await insertFn('@dsh-session(desktop, ses-1, "测试")', 'conv-target', false);
+    assert.deepEqual({ ...ok }, { inserted: true, matched: true });
+    assert.equal(inputValue, '请对比 @dsh-session(desktop, ses-1, "测试") ');
+
+    const dedup = await insertFn('@dsh-session(desktop, ses-1, "测试")', 'conv-target', false);
+    assert.deepEqual({ ...dedup }, { inserted: true, matched: true, alreadyPresent: true });
+    assert.equal(inputValue, '请对比 @dsh-session(desktop, ses-1, "测试") ');
+  } finally {
+    if (typeof win.__taskmdCleanup === 'function') (win.__taskmdCleanup as () => void)();
+    for (const id of intervals) clearInterval(id);
   }
 });

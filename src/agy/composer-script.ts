@@ -240,6 +240,42 @@ export function buildComposerInjectionScript(): string {
       else maybeAutoOpenSidePanel();
     }
   };
+  window.__taskmdInsertText = async function (text, expectedCid, requireFocus) {
+    if (disposed || typeof text !== 'string' || !text.trim()) {
+      return { inserted: false, matched: false, reason: 'invalid_text' };
+    }
+    var targetCid = typeof expectedCid === 'string' ? expectedCid.trim() : '';
+    var anchor = null;
+    if (targetCid) {
+      var panes = document.querySelectorAll('[data-cascade-id]');
+      for (var i = 0; i < panes.length; i++) {
+        var cid = (panes[i].getAttribute('data-cascade-id') || '').trim();
+        if (cid === targetCid && visibleEl(panes[i])) {
+          anchor = panes[i];
+          break;
+        }
+      }
+      if (!anchor && currentConversationId() !== targetCid) {
+        return { inserted: false, matched: false, reason: 'conversation_mismatch' };
+      }
+    } else if (requireFocus && !document.hasFocus()) {
+      return { inserted: false, matched: false, reason: 'not_focused' };
+    }
+    var input = findComposerInput(anchor);
+    if (!input) {
+      return { inserted: false, matched: true, reason: 'no_composer' };
+    }
+    var current = readComposerText(input);
+    if (current.indexOf(text) !== -1) {
+      placeCaretAtEnd(input);
+      return { inserted: true, matched: true, alreadyPresent: true };
+    }
+    var prefix = current.length > 0 && !/\\s$/.test(current) ? ' ' : '';
+    var inserted = await insertTextIntoComposer(input, prefix + text + ' ', text);
+    return inserted
+      ? { inserted: true, matched: true }
+      : { inserted: false, matched: true, reason: 'insert_failed' };
+  };
 
   function ensureStyles() {
     if (!document.head) return;
@@ -278,7 +314,7 @@ export function buildComposerInjectionScript(): string {
 
   function findComposerInput(anchor) {
     var card = anchor && anchor.closest ? anchor.closest('[data-testid="agent-input-box"], .surface-composer-card') : null;
-    var root = card || document;
+    var root = card || (anchor && typeof anchor.querySelectorAll === 'function' ? anchor : document);
     var candidates = root.querySelectorAll('[contenteditable="true"], [contenteditable=""], [role="textbox"][contenteditable], textarea');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
@@ -286,6 +322,9 @@ export function buildComposerInjectionScript(): string {
       if (!visibleEl(el)) continue;
       if (el.disabled || el.readOnly) continue;
       return el;
+    }
+    if (root !== document) {
+      return findComposerInput(null);
     }
     return null;
   }
