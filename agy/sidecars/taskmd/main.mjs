@@ -2169,41 +2169,6 @@ var TaskFiles = class {
       return void 0;
     }
   }
-  /** Ensure a task folder has a minimal `.task.json` (including a unique code) so manually created folders work out of the box. */
-  async ensureMeta(dirPath, title, allocatedCode) {
-    const metaPath = join2(dirPath, TASK_META_FILE);
-    try {
-      const raw2 = await text(metaPath, MAX_LOCAL);
-      return { meta: parseMeta(raw2, title), raw: raw2 };
-    } catch (error) {
-      if (code(error) !== "ENOENT") throw error;
-    }
-    const conflict = await this.findMetaConflict(dirPath);
-    if (conflict) {
-      throw new TaskError(
-        "invalid_document",
-        `Missing ${TASK_META_FILE} while cloud sync conflict copy ${conflict} exists; resolve the conflict copy instead of auto-initializing.`
-      );
-    }
-    const initial = { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false, code: allocatedCode };
-    const raw = serializeMeta(initial);
-    try {
-      const file = await open(metaPath, "wx", 384);
-      try {
-        await file.writeFile(raw, "utf8");
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-      return { meta: initial, raw };
-    } catch (error) {
-      if (code(error) === "EEXIST") {
-        const existing = await text(metaPath, MAX_LOCAL);
-        return { meta: parseMeta(existing, title), raw: existing };
-      }
-      throw error;
-    }
-  }
   async readOptionalReadme(dirPath) {
     try {
       return await text(join2(dirPath, TASK_README_FILE), MAX_DOCUMENT);
@@ -2212,18 +2177,10 @@ var TaskFiles = class {
       throw error;
     }
   }
-  async readFolderRecord(dirPath, autoInitCode) {
+  async readFolderRecord(dirPath) {
     const title = basename(dirPath);
-    let meta;
-    let rawMeta;
-    if (autoInitCode !== void 0) {
-      const ensured = await this.ensureMeta(dirPath, title, autoInitCode);
-      meta = ensured.meta;
-      rawMeta = ensured.raw;
-    } else {
-      rawMeta = await text(join2(dirPath, TASK_META_FILE), MAX_LOCAL);
-      meta = parseMeta(rawMeta, title);
-    }
+    const rawMeta = await text(join2(dirPath, TASK_META_FILE), MAX_LOCAL);
+    const meta = parseMeta(rawMeta, title);
     const body = await this.readOptionalReadme(dirPath);
     const task = {
       id: meta.id,
@@ -2246,7 +2203,6 @@ var TaskFiles = class {
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = /* @__PURE__ */ new Map();
-    const pendingInit = [];
     const registerRecord = /* @__PURE__ */ __name((dirPath, name, record) => {
       const previous = seen.get(record.task.id);
       if (previous) {
@@ -2257,9 +2213,15 @@ var TaskFiles = class {
       state.tasks.push(record);
       return true;
     }, "registerRecord");
-    const visitExisting = /* @__PURE__ */ __name(async (dirPath, name, topLevel) => {
+    const visitExisting = /* @__PURE__ */ __name(async (dirPath, name) => {
+      const conflict = await this.findMetaConflict(dirPath);
+      if (conflict) {
+        state.diagnostics.push({
+          path: dirPath,
+          message: `Cloud sync conflict copy ${conflict} exists; resolve the conflict copy before editing ${TASK_META_FILE}.`
+        });
+      }
       if (!await exists(join2(dirPath, TASK_META_FILE))) {
-        if (topLevel) pendingInit.push({ dirPath, name });
         return false;
       }
       let record;
@@ -2272,20 +2234,6 @@ var TaskFiles = class {
       return registerRecord(dirPath, name, record);
     }, "visitExisting");
     await this.walkTaskDirs(visitExisting);
-    for (const { dirPath, name } of pendingInit) {
-      if (!await exists(dirPath)) continue;
-      const allocatedCode = allocateCodeForCreate(state.tasks.map((record2) => record2.task), null);
-      let record;
-      try {
-        record = await this.readFolderRecord(dirPath, allocatedCode);
-      } catch (error) {
-        state.diagnostics.push({ path: dirPath, message: error.message });
-        continue;
-      }
-      if (registerRecord(dirPath, name, record)) {
-        await this.walkSubdirs(dirPath, false, visitExisting);
-      }
-    }
     state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
     const tasks = state.tasks.map((record) => record.task);
     const seenCodes = /* @__PURE__ */ new Map();

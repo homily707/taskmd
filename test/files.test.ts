@@ -63,18 +63,18 @@ test('folders are tasks: metadata and README live inside, plain Markdown files a
   assert.equal((await files.state()).tasks.length, 1);
   assert.equal((await files.state()).diagnostics.length, 0);
 
-  // A folder without metadata is adopted as a task with a fresh identity.
+  // A folder without metadata is ignored and left untouched.
   await mkdir(join(home, 'tasks', 'Hand made'));
-  const adopted = await files.state();
-  assert.equal(adopted.tasks.length, 2);
-  assert.equal(adopted.diagnostics.length, 0);
-  assert.equal((await readMeta(join(home, 'tasks', 'Hand made'))).taskmd, 1);
+  const scanned = await files.state();
+  assert.equal(scanned.tasks.length, 1);
+  assert.equal(scanned.diagnostics.length, 0);
+  await assert.rejects(lstat(join(home, 'tasks', 'Hand made', TASK_META_FILE)), { code: 'ENOENT' });
 
   // Malformed metadata is diagnosed instead of listed or silently rewritten.
   await mkdir(join(home, 'tasks', 'broken'));
   await writeFile(join(home, 'tasks', 'broken', TASK_META_FILE), '{ not json');
   const state = await files.state();
-  assert.equal(state.tasks.length, 2);
+  assert.equal(state.tasks.length, 1);
   assert.equal(state.diagnostics.length, 1);
   assert.match(state.diagnostics[0]!.message, /\.task\.json/);
   assert.equal(await readFile(join(home, 'tasks', 'broken', TASK_META_FILE), 'utf8'), '{ not json');
@@ -234,10 +234,12 @@ test('nested folders become tasks only when they carry metadata', async t => {
   assert.equal((await files.read(id)).path, manual);
   assert.equal(adopted.diagnostics.length, 0);
 
-  // Top-level folders keep being adopted without metadata.
+  // Top-level folders without metadata are ignored without writing anything.
   await mkdir(join(tasks, 'Hand made top'));
-  assert.equal((await files.state()).tasks.length, 3);
-  assert.equal(await readFile(join(tasks, 'Hand made top', TASK_META_FILE), 'utf8').then(raw => JSON.parse(raw).taskmd), 1);
+  const ignored = await files.state();
+  assert.equal(ignored.tasks.length, 2);
+  assert.equal(ignored.diagnostics.length, 0);
+  await assert.rejects(lstat(join(tasks, 'Hand made top', TASK_META_FILE)), { code: 'ENOENT' });
 });
 
 test('a flat child from the older layout still moves into the trash on its own', async t => {
@@ -508,7 +510,7 @@ test('new tasks start with an empty README unless a body is supplied', async t =
   await assert.rejects(lstat(join(custom.path, TASK_README_FILE)), { code: 'ENOENT' });
 });
 
-test('cloud sync conflict copy prevents ensureMeta from auto-creating a duplicate .task.json', async t => {
+test('cloud sync conflict copy is diagnosed when .task.json is missing and is never auto-initialized', async t => {
   const { files, home } = await fixture(t);
   const conflictDir = join(home, 'tasks', 'Cloud Conflict Task');
   await mkdir(conflictDir);
@@ -522,6 +524,20 @@ test('cloud sync conflict copy prevents ensureMeta from auto-creating a duplicat
   assert.match(state.diagnostics[0]!.message, /\.task \(1\)\.json/);
   // Must NOT auto-create `.task.json` while the conflict copy exists.
   await assert.rejects(lstat(join(conflictDir, TASK_META_FILE)), { code: 'ENOENT' });
+});
+
+test('cloud sync conflict copy is diagnosed even when .task.json exists', async t => {
+  const { files } = await fixture(t);
+  const record = await files.create({ title: 'Real task', summary: 'real metadata', code: 'RE' });
+  await writeFile(
+    join(record.path, '.task (1).json'),
+    JSON.stringify({ taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false }, null, 2),
+  );
+  const state = await files.state();
+  assert.equal(state.tasks.length, 1);
+  assert.equal(state.tasks[0]!.task.id, record.task.id);
+  assert.equal(state.tasks[0]!.task.summary, 'real metadata');
+  assert.ok(state.diagnostics.some(item => item.path === record.path && /\.task \(1\)\.json/.test(item.message)));
 });
 
 test('task short codes support manual override, hierarchical auto-allocation, uniqueness, and read-only legacy derivation', async t => {
@@ -594,14 +610,9 @@ test('task short codes support manual override, hierarchical auto-allocation, un
   assert.equal((await readMeta(legacyUpdated.path)).code, 'T2');
 });
 
-test('auto-initialized manual folders persist unique codes without colliding with later-sorted tasks', async t => {
+test('scan leaves top-level folders without metadata untouched and loads them once metadata arrives', async t => {
   const { files, home } = await fixture(t);
-
-  // Create an existing task that sorts AFTER the manual folders alphabetically and owns T1.
   const existing = await files.create({ title: 'ZZZ Existing', code: 'T1' });
-  assert.equal(existing.task.code, 'T1');
-
-  // Two manually created top-level folders without `.task.json`.
   const manualA = join(home, 'tasks', 'AAA Manual');
   const manualB = join(home, 'tasks', 'BBB Manual');
   await mkdir(manualA);
@@ -609,17 +620,18 @@ test('auto-initialized manual folders persist unique codes without colliding wit
 
   const state = await files.state();
   assert.equal(state.diagnostics.length, 0);
-  const byTitle = new Map(state.tasks.map(record => [record.task.title, record]));
-  assert.equal(byTitle.get('ZZZ Existing')?.task.code, 'T1');
-  assert.equal(byTitle.get('AAA Manual')?.task.code, 'T2');
-  assert.equal(byTitle.get('BBB Manual')?.task.code, 'T3');
-  assert.equal((await readMeta(manualA)).code, 'T2');
-  assert.equal((await readMeta(manualB)).code, 'T3');
+  assert.deepEqual(state.tasks.map(record => record.task.id), [existing.task.id]);
+  await assert.rejects(lstat(join(manualA, TASK_META_FILE)), { code: 'ENOENT' });
+  await assert.rejects(lstat(join(manualB, TASK_META_FILE)), { code: 'ENOENT' });
 
-  // Re-scanning does not mutate already initialized `.task.json` files.
-  const rawABefore = await readFile(join(manualA, TASK_META_FILE), 'utf8');
-  await files.state();
-  assert.equal(await readFile(join(manualA, TASK_META_FILE), 'utf8'), rawABefore);
+  // Once cloud sync delivers metadata, the folder becomes a normal task.
+  const syncedId = randomUUID();
+  await writeMeta(manualA, { taskmd: 1, id: syncedId, parent: null, order: 0, archived: false, code: 'T2' });
+  const synced = await files.state();
+  assert.equal(synced.diagnostics.length, 0);
+  assert.deepEqual(synced.tasks.map(record => record.task.id).sort(), [existing.task.id, syncedId].sort());
+  assert.equal(synced.tasks.find(record => record.task.id === syncedId)!.task.code, 'T2');
+  await assert.rejects(lstat(join(manualB, TASK_META_FILE)), { code: 'ENOENT' });
 });
 
 test('resolveTaskCodes uses locale-independent ordering for mixed Latin and CJK titles', () => {

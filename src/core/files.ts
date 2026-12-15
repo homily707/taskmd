@@ -322,37 +322,6 @@ export class TaskFiles {
       return undefined;
     }
   }
-  /** Ensure a task folder has a minimal `.task.json` (including a unique code) so manually created folders work out of the box. */
-  private async ensureMeta(dirPath: string, title: string, allocatedCode: string): Promise<{ meta: TaskMeta; raw: string }> {
-    const metaPath = join(dirPath, TASK_META_FILE);
-    try {
-      const raw = await text(metaPath, MAX_LOCAL);
-      return { meta: parseMeta(raw, title), raw };
-    } catch (error) {
-      if (code(error) !== 'ENOENT') throw error;
-    }
-    const conflict = await this.findMetaConflict(dirPath);
-    if (conflict) {
-      throw new TaskError(
-        'invalid_document',
-        `Missing ${TASK_META_FILE} while cloud sync conflict copy ${conflict} exists; resolve the conflict copy instead of auto-initializing.`,
-      );
-    }
-    const initial: TaskMeta = { taskmd: 1, id: randomUUID(), parent: null, order: 0, archived: false, code: allocatedCode };
-    const raw = serializeMeta(initial);
-    try {
-      const file = await open(metaPath, 'wx', 0o600);
-      try { await file.writeFile(raw, 'utf8'); await file.sync(); }
-      finally { await file.close(); }
-      return { meta: initial, raw };
-    } catch (error) {
-      if (code(error) === 'EEXIST') {
-        const existing = await text(metaPath, MAX_LOCAL);
-        return { meta: parseMeta(existing, title), raw: existing };
-      }
-      throw error;
-    }
-  }
   private async readOptionalReadme(dirPath: string): Promise<string> {
     try {
       return await text(join(dirPath, TASK_README_FILE), MAX_DOCUMENT);
@@ -361,18 +330,10 @@ export class TaskFiles {
       throw error;
     }
   }
-  private async readFolderRecord(dirPath: string, autoInitCode?: string): Promise<TaskRecord> {
+  private async readFolderRecord(dirPath: string): Promise<TaskRecord> {
     const title = basename(dirPath);
-    let meta: TaskMeta;
-    let rawMeta: string;
-    if (autoInitCode !== undefined) {
-      const ensured = await this.ensureMeta(dirPath, title, autoInitCode);
-      meta = ensured.meta;
-      rawMeta = ensured.raw;
-    } else {
-      rawMeta = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
-      meta = parseMeta(rawMeta, title);
-    }
+    const rawMeta = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
+    const meta = parseMeta(rawMeta, title);
     const body = await this.readOptionalReadme(dirPath);
     const task: Task = {
       id: meta.id,
@@ -395,7 +356,6 @@ export class TaskFiles {
     if (!this.directory) return state;
     await this.assertDirectory();
     const seen = new Map<string, string>();
-    const pendingInit: { dirPath: string; name: string }[] = [];
     const registerRecord = (dirPath: string, name: string, record: TaskRecord): boolean => {
       const previous = seen.get(record.task.id);
       if (previous) {
@@ -406,12 +366,18 @@ export class TaskFiles {
       state.tasks.push(record);
       return true;
     };
-    const visitExisting = async (dirPath: string, name: string, topLevel: boolean): Promise<boolean> => {
-      // Top-level folders without metadata are adopted in a second pass after all
-      // existing tasks (and their persisted codes) are loaded; nested folders are
-      // tasks only once their metadata exists.
+    const visitExisting = async (dirPath: string, name: string): Promise<boolean> => {
+      // Scanning is strictly read-only: a folder is a task only once `.task.json`
+      // exists, so cloud-sync windows with an empty folder never get a competing
+      // metadata file written from this side.
+      const conflict = await this.findMetaConflict(dirPath);
+      if (conflict) {
+        state.diagnostics.push({
+          path: dirPath,
+          message: `Cloud sync conflict copy ${conflict} exists; resolve the conflict copy before editing ${TASK_META_FILE}.`,
+        });
+      }
       if (!(await exists(join(dirPath, TASK_META_FILE)))) {
-        if (topLevel) pendingInit.push({ dirPath, name });
         return false;
       }
       let record: TaskRecord;
@@ -420,16 +386,6 @@ export class TaskFiles {
       return registerRecord(dirPath, name, record);
     };
     await this.walkTaskDirs(visitExisting);
-    for (const { dirPath, name } of pendingInit) {
-      if (!(await exists(dirPath))) continue;
-      const allocatedCode = allocateCodeForCreate(state.tasks.map(record => record.task), null);
-      let record: TaskRecord;
-      try { record = await this.readFolderRecord(dirPath, allocatedCode); }
-      catch (error) { state.diagnostics.push({ path: dirPath, message: (error as Error).message }); continue; }
-      if (registerRecord(dirPath, name, record)) {
-        await this.walkSubdirs(dirPath, false, visitExisting);
-      }
-    }
     state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
     const tasks = state.tasks.map(record => record.task);
     const seenCodes = new Map<string, string>();
