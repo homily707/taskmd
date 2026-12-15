@@ -19,7 +19,7 @@ const help = `dshctl [--profile NAME] [--json] COMMAND
 
 REF is a task UUID, code or directory (use ./ for ambiguous names).
 PROMPT is --prompt TEXT or --prompt-file PATH (use - for stdin).
-Profile selection: --profile, DSH_PROFILE, then desktop or web.
+Profile selection: --profile, DSH_PROFILE, then web before desktop.
 Exit: 0 success, 1 error, 2 waiting for user, 124 wait timed out (session continues).`;
 
 const text = { type: 'string' } as const;
@@ -144,7 +144,7 @@ function buildCall({ name, params, values: v }: Command): Call {
 async function invoke(profile: string | undefined, call: Call) {
   const selected = profile ?? (process.env.DSH_PROFILE || undefined);
   const root = process.env.DSH_HOME || join(homedir(), '.dsh');
-  const profiles = selected ? [selected] : ['desktop', 'web'];
+  const profiles = selected ? [selected] : ['web', 'desktop'];
   for (const name of profiles) {
     check(/^[\w-][\w.-]*$/.test(name), 'Invalid profile name');
     const dir = name === process.env.DSH_PROFILE && process.env.DSH_PROFILE_DIR || join(root, 'profiles', name);

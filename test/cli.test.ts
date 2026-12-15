@@ -50,17 +50,18 @@ async function fixture(t: TestContext) {
   return { root, calls, listen, run };
 }
 
-test('profile discovery falls back on connect errors only and honors explicit selection', async t => {
+test('profile discovery prefers web, falls back to desktop and honors explicit selection', async t => {
   const { listen, run } = await fixture(t);
   const missing = await run(['meta', '--json']);
   assert.equal(missing.code, 1);
   assert.equal(JSON.parse(missing.err).error.code, 'dsh_not_running');
   const meta = (profile: string) => ({ profile, pid: 1, workspaces: [{ id: 'ws' }], models: [{ provider: 'p', model: 'm', efforts: ['low'] }] });
-  await listen('web', () => meta('web'));
-  assert.deepEqual(JSON.parse((await run(['--json', 'meta'])).out), meta('web'));
   await listen('desktop', () => meta('desktop'));
-  assert.match((await run(['meta'])).out, /profile=desktop[\s\S]+p\/m  low/);
-  assert.match((await run(['meta'], 'web')).out, /profile=web/);
+  assert.deepEqual(JSON.parse((await run(['--json', 'meta'])).out), meta('desktop'));
+  assert.equal((await run(['meta', '--profile', 'web'])).code, 1);
+  await listen('web', () => meta('web'));
+  assert.match((await run(['meta'])).out, /profile=web[\s\S]+p\/m  low/);
+  assert.match((await run(['meta'], 'desktop')).out, /profile=desktop/);
   assert.match((await run(['--profile', 'desktop', 'meta'], 'web')).out, /profile=desktop/);
   assert.equal((await run(['meta', '--profile', 'missing'])).code, 1);
 });
@@ -154,8 +155,8 @@ test('invalid command combinations fail locally and return structured errors', a
 test('neither a lost mutation response nor an HTTP error triggers replay on another profile', async t => {
   const { calls, listen, run } = await fixture(t);
   const failure = { error: { code: 'conflict', message: 'already exists', details: { sessionId: 's' } } };
-  await listen('desktop', call => call.path === '/v1/sessions' ? undefined : failure);
-  await listen('web', () => ({ sessionId: 'duplicate' }));
+  await listen('web', call => call.path === '/v1/sessions' ? undefined : failure);
+  await listen('desktop', () => ({ sessionId: 'duplicate' }));
   const lost = await run(['create', '--cwd', '.', '--prompt', 'go', '--json']);
   assert.equal(lost.code, 1);
   assert.equal(calls.length, 1);

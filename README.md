@@ -88,7 +88,7 @@ if dshctl wait "$sid" --after-seq "$base" --timeout 300 --json; then
 fi
 ```
 
-- `--profile` 优先于 `DSH_PROFILE`，两者均未指定时依次尝试 desktop、web。多步协作建议固定 profile。仅使用当前系统用户可访问的 Unix socket `<profile>/data/taskmd/control.sock`（0600），同一系统账户下的本地进程有权读会话、发送消息和中断回合。不要转发该接口。
+- `--profile` 优先于 `DSH_PROFILE`。两者均未指定时优先连接 web，只有 web 的套接字不存在或拒绝连接时才尝试 desktop。多步协作建议固定 profile。仅使用当前系统用户可访问的 Unix socket `<profile>/data/taskmd/control.sock`（0600），同一系统账户下的本地进程有权读会话、发送消息和中断回合。不要转发该接口。
 - `create` 支持 `--agent-preset`、`--model provider/name` 和 `--reasoning-effort`，按 `meta` 中的可选值填写。省略提示词会创建空白会话。`bind <任务> <sid>` 可改绑，`unbind <任务> <sid>` 解除关联。任务可用 UUID、代号或目录路径，单段目录用 `./` 前缀。绑定不会自动注入任务正文。`fork <sid>` 复制至最近完成的回合并继承关联，`cancel <sid>` 中断当前回合。
 - 创建和发送可用 `--request-id`。插件仅在本次加载期间保留最近 1024 条带标识的回执，重试会返回原游标。DSH 另按会话持久去重消息。丢失创建响应时应先查会话，部分成功的错误会带上 `sessionId`。请求体上限 1 MiB。
 - `wait` 使用 Host 原生等待，`--after-seq` 限定摘要范围。退出码 `0` 表示已空闲，`2` 表示等审批、提问或评审，`124` 表示超时，等待结束不会取消会话。其他错误返回 `1`。加 `--json` 时结果写标准输出，错误写标准错误。
