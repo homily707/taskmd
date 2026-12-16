@@ -40,6 +40,8 @@ interface RawDshSession {
   reasoningEffort?: unknown;
   updatedAt?: unknown;
   live?: unknown;
+  blank?: unknown;
+  archived?: unknown;
   state?: unknown;
   pendingKind?: unknown;
   interaction?: unknown;
@@ -131,6 +133,7 @@ export function requestUnixJson<T>(
 }
 
 function mapRawDshSession(profile: string, raw: RawDshSession): DshSessionSummary | undefined {
+  if (raw.archived === true) return undefined;
   const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId.trim() : '';
   if (!sessionId) return undefined;
   const state = typeof raw.state === 'string' ? raw.state.trim() : 'idle';
@@ -170,6 +173,7 @@ function mapRawDshSession(profile: string, raw: RawDshSession): DshSessionSummar
     ...(updatedAt !== undefined ? { updatedAt } : {}),
     live: Boolean(raw.live),
     running: state === 'running',
+    ...(raw.blank === true ? { blank: true } : {}),
     ...(pending ? { pending } : {}),
     ...(pendingKindRaw ? { pendingKind: pendingKindRaw } : {}),
     ...(interaction ? { interaction } : {}),

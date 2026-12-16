@@ -4382,6 +4382,7 @@ function requestUnixJson(socketPath, path, timeoutMs = 1800) {
 }
 __name(requestUnixJson, "requestUnixJson");
 function mapRawDshSession(profile, raw) {
+  if (raw.archived === true) return void 0;
   const sessionId = typeof raw.sessionId === "string" ? raw.sessionId.trim() : "";
   if (!sessionId) return void 0;
   const state = typeof raw.state === "string" ? raw.state.trim() : "idle";
@@ -4410,6 +4411,7 @@ function mapRawDshSession(profile, raw) {
     ...updatedAt !== void 0 ? { updatedAt } : {},
     live: Boolean(raw.live),
     running: state === "running",
+    ...raw.blank === true ? { blank: true } : {},
     ...pending2 ? { pending: pending2 } : {},
     ...pendingKindRaw ? { pendingKind: pendingKindRaw } : {},
     ...interaction ? { interaction } : {},

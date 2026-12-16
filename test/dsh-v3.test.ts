@@ -24,6 +24,7 @@ test('status source marks forks and subagents as child sessions', async () => {
               root: { displayTitle: 'Root' },
               fork: { displayTitle: 'Fork', parentId: 'root' },
               sub: { displayTitle: 'Sub', origin: 'subagent' },
+              side: { displayTitle: 'Side', origin: 'side' },
             },
           }),
           subscribe: () => () => {},
@@ -40,6 +41,7 @@ test('status source marks forks and subagents as child sessions', async () => {
     assert.equal(statuses.get('root')?.child, undefined);
     assert.equal(statuses.get('fork')?.child, true);
     assert.equal(statuses.get('sub')?.child, true);
+    assert.equal(statuses.get('side')?.child, true);
   } finally {
     adapters.clear();
   }

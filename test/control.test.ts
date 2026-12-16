@@ -88,6 +88,36 @@ test('bindings resolve by path, code or UUID and fork inherits the task', async 
   assert.deepEqual(compact.records, [{ seq: 4, role: 'user', text: 'hello' }]);
 });
 
+test('sessions hides archived, side, subagent and unbound blank sessions without reporting archived bindings as unavailable', async t => {
+  const { task, call, controller, files, services } = await fixture(t);
+  await files.bind(task.task.id, 's-archived');
+  await files.bind(task.task.id, 's-deleted');
+  await files.bind(task.task.id, 's-bound-blank');
+  controller.list = async () => ({
+    items: [
+      { sessionId: 's', running: false, agentAvailable: true, updatedAt: 50, cwd: '/tmp', projections: { asOfSeq: 3, values: { title: 'Active' } } },
+      { sessionId: 's-archived', running: false, agentAvailable: false, updatedAt: 40, cwd: '/tmp', projections: { asOfSeq: 2, values: { title: 'Archived' } } },
+      { sessionId: 's-side', origin: 'side', running: false, agentAvailable: true, updatedAt: 30, cwd: '/tmp' },
+      { sessionId: 's-sub', origin: 'subagent', running: true, agentAvailable: true, updatedAt: 25, cwd: '/tmp' },
+      { sessionId: 's-unbound-blank', blank: true, running: false, agentAvailable: false, updatedAt: 20, cwd: '/tmp' },
+      { sessionId: 's-bound-blank', blank: true, running: false, agentAvailable: true, updatedAt: 15, cwd: '/tmp', projections: { asOfSeq: 0, values: {} } },
+    ],
+  });
+  services.archivedSessionIds = () => ['s-archived'];
+
+  const all = await call('GET', 'sessions') as { sessions: { sessionId: string; blank?: boolean }[] };
+  assert.deepEqual(all.sessions.map(s => [s.sessionId, s.blank]), [['s', undefined], ['s-bound-blank', true]]);
+
+  const forTask = await call('GET', 'sessions?task=t7') as { sessions: { sessionId: string; state: string; blank?: boolean }[] };
+  assert.deepEqual(
+    forTask.sessions.map(s => [s.sessionId, s.state, s.blank]),
+    [
+      ['s-bound-blank', 'idle', true],
+      ['s-deleted', 'unavailable', undefined],
+    ],
+  );
+});
+
 test('wait forwards the cursor, distinguishes plan reviews and never cancels on timeout', async t => {
   const { call, actions, state, services } = await fixture(t);
   state.running = true;

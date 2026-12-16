@@ -18,6 +18,7 @@ export interface DshSessionSummary {
   updatedAt?: number;
   live: boolean;
   running: boolean;
+  blank?: boolean;
   pending?: DshPendingKind;
   pendingKind?: string;
   interaction?: DshSessionInteraction;

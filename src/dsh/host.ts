@@ -106,6 +106,11 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
           const registry = scope.get('workspaceRegistry') as { list(): { id: string; path: string; title: string }[] } | undefined;
           return registry?.list().map(({ id, path, title }) => ({ id, cwd: path, title })) ?? [];
         },
+        archivedSessionIds() {
+          const registry = scope.get('workspaceRegistry') as { archivedSessionIds?: readonly string[] } | undefined;
+          try { return [...(registry?.archivedSessionIds ?? [])]; }
+          catch { return []; }
+        },
         changes(id, seq) {
           const changes = scope.get('workspaceChanges') as { summary(id: string, seq: number): { files: { path: string }[] } | undefined } | undefined;
           return changes?.summary(id, seq)?.files;

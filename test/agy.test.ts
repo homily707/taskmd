@@ -1144,10 +1144,20 @@ test('createDshControlClient discovers profiles over real Unix sockets and expos
   const stopWeb = await startControlServer(webData, async () => ({
     sessions: [
       {
+        sessionId: 'ses-archived',
+        taskId: 'task-1',
+        title: '已归档会话',
+        updatedAt: 1800,
+        live: false,
+        state: 'idle',
+        archived: true,
+      },
+      {
         sessionId: 'ses-run',
         title: '后台兼容性扫描',
         updatedAt: 1500,
         live: true,
+        blank: true,
         state: 'running',
       },
     ],
@@ -1175,6 +1185,7 @@ test('createDshControlClient discovers profiles over real Unix sockets and expos
     assert.equal(snapshot.sessions.length, 2);
     assert.equal(snapshot.sessions[0]!.key, 'dsh:web:ses-run');
     assert.equal(snapshot.sessions[0]!.running, true);
+    assert.equal(snapshot.sessions[0]!.blank, true);
     assert.equal(snapshot.sessions[1]!.key, 'dsh:desktop:ses-approve');
     assert.equal(snapshot.sessions[1]!.pending, 'approval');
     assert.equal(snapshot.sessions[1]!.interaction?.summary, '是否允许移动 37 个归档任务？');

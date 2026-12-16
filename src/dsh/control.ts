@@ -10,7 +10,7 @@ import type { Handler } from './control-server.js';
 type Model = { provider: string; model: string; reasoningEffort?: string };
 type Session = { sessionId: string };
 type State = { cursor: number; active: boolean; running: boolean; pendingInput: readonly string[] };
-type Summary = Session & { cwd?: string; origin?: string; updatedAt: number; agentAvailable: boolean; running: boolean;
+type Summary = Session & { cwd?: string; origin?: string; parentSessionId?: string; blank?: boolean; updatedAt: number; agentAvailable: boolean; running: boolean;
   projections?: { asOfSeq: number; values: { title?: string; modelSelection?: { next?: Model; lastUsed?: Model } } } };
 export type Controller = Parameters<typeof readHistory>[0] & {
   list(request: {}, signal: AbortSignal): Promise<{ items: readonly Summary[] }>;
@@ -30,6 +30,7 @@ export interface Services {
   controller: Controller;
   models(): Promise<{ provider: string; model: string; efforts: string[] }[]>;
   workspaces(): { id: string; cwd: string; title: string }[];
+  archivedSessionIds?(): readonly string[];
   validateModel(model: Model): Promise<unknown>;
   changes(sessionId: string, seq: number): readonly { path: string }[] | undefined;
   interaction(sessionId: string): { kind: string; summary: string } | undefined;
@@ -167,19 +168,26 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
   async function sessions(ref: string | null, signal: AbortSignal) {
     const task = ref === null ? undefined : await resolveTask(files, ref);
     const bindings = new Map((await files.bindings(task?.id)).map(b => [b.sessionId, b.taskId]));
+    const archived = new Set(services.archivedSessionIds?.() ?? []);
     const { items } = await controller.list({}, signal);
     const result = [];
     for (const row of items) {
       const { sessionId, updatedAt } = row;
-      if (row.origin === 'subagent' || (task && !bindings.has(sessionId))) continue;
+      if (row.origin === 'subagent' || row.origin === 'side' || archived.has(sessionId)) continue;
+      if ((task || row.blank) && !bindings.has(sessionId)) continue;
       // Do not decompress every cold Session to list the catalog. Fetch authoritative cursors for a task.
       const current = task || row.agentAvailable || row.running
         ? status(sessionId, await controller.state({ sessionId }, signal))
         : { live: false, state: 'idle', lastSeq: row.projections?.asOfSeq ?? null, cached: true };
-      result.push({ sessionId, taskId: bindings.get(sessionId), updatedAt, ...header(row), ...current });
+      result.push({ sessionId, taskId: bindings.get(sessionId), updatedAt, ...(row.blank ? { blank: true } : {}), ...header(row), ...current });
       bindings.delete(sessionId);
     }
-    if (task) for (const [sessionId, taskId] of bindings) result.push({ sessionId, taskId, state: 'unavailable', live: false });
+    if (task) {
+      for (const [sessionId, taskId] of bindings) {
+        if (archived.has(sessionId)) continue;
+        result.push({ sessionId, taskId, state: 'unavailable', live: false });
+      }
+    }
     return { task, sessions: result };
   }
   async function wait(sessionId: string, params: URLSearchParams, signal: AbortSignal) {

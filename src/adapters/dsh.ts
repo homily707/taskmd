@@ -46,7 +46,7 @@ interface WorkspaceService {
 interface SessionListEntry {
   cwd?: string;
   parentId?: string;
-  origin?: 'subagent';
+  origin?: 'subagent' | 'side';
   retainedBy?: { mainView?: number };
   running?: boolean;
   blank?: boolean;
@@ -140,7 +140,7 @@ function collectSessionStatuses(scope: DshAdapterScope): Map<string, SessionStat
       ...(pending ? { pending } : {}),
       ...(live?.completionUnread ? { fresh: true } : {}),
       ...(entry?.blank ? { blank: true } : {}),
-      ...(entry?.parentId !== undefined || entry?.origin === 'subagent' ? { child: true } : {}),
+      ...(entry?.parentId !== undefined || entry?.origin === 'subagent' || entry?.origin === 'side' ? { child: true } : {}),
       ...(archived.has(id) ? { archived: true } : {}),
       // Only a ready catalog may claim absence; an unready one "cannot tell".
       ...(catalog?.phase === 'ready' && !entry && !archived.has(id) ? { missing: true } : {}),
