@@ -1837,3 +1837,144 @@ test('AgyOutlinePane supports task right-click collab menu and restrained DSH se
     renderer?.unmount();
   }
 });
+
+test('composer injection script auto-opens Taskmd side panel on new draft conversations and resets across navigation', async () => {
+  const winListeners = new Map<string, Array<() => void>>();
+  const location = { pathname: '/', search: '' };
+  let toggleClicks = 0;
+  let tabClicks = 0;
+  let expanded = false;
+  let hasComposer = true;
+
+  const toggleBtn = {
+    getAttribute(name: string) {
+      return name === 'aria-expanded' ? String(expanded) : null;
+    },
+    click() {
+      toggleClicks += 1;
+      expanded = !expanded;
+    },
+  };
+
+  const tabBtn = {
+    click() {
+      tabClicks += 1;
+      location.search = '?tab=sidecar__taskmd%2Ftaskmd__%2F';
+    },
+  };
+
+  const editor = {
+    isConnected: true,
+    closest: () => null,
+    getClientRects: () => [{ width: 100, height: 24 }],
+    getAttribute: (name: string) => (name === 'contenteditable' ? 'true' : null),
+  };
+
+  const doc = {
+    hidden: false,
+    head: { appendChild() {} },
+    body: {
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    },
+    createElement: () => ({ id: '', textContent: '', setAttribute() {}, appendChild() {}, style: {} }),
+    getElementById: () => null,
+    querySelectorAll: (sel: string) => {
+      if (hasComposer && sel.includes('[contenteditable="true"]')) return [editor];
+      return [];
+    },
+    querySelector: (sel: string) => {
+      if (sel === 'button[data-testid="toggle-aux-sidebar"]') return toggleBtn;
+      if (sel === 'button[data-tab-id="sidecar__taskmd/taskmd__/"]') return expanded ? tabBtn : null;
+      if (hasComposer && sel.includes('model-selector-trigger')) return editor;
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const windowObj: Record<string, unknown> = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener(type: string, fn: () => void) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type)!.push(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      winListeners.set(type, (winListeners.get(type) ?? []).filter(item => item !== fn));
+    },
+  };
+  windowObj.window = windowObj;
+  windowObj.__taskmdBridge = (raw: string) => {
+    const msg = JSON.parse(raw) as { id: number; action: string };
+    const resolve = windowObj.__taskmdResolve as (id: number, ok: boolean, res: unknown) => void;
+    queueMicrotask(() => {
+      if (msg.action === 'getPrefs') resolve(msg.id, true, { autoOpenSidePanel: true });
+      else if (msg.action === 'getState') resolve(msg.id, true, { tasks: [], bindings: [] });
+      else resolve(msg.id, true, {});
+    });
+  };
+
+  const context: Record<string, unknown> = {
+    window: windowObj,
+    document: doc,
+    location,
+    URLSearchParams,
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible' }),
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  };
+
+  const script = buildComposerInjectionScript();
+  vm.runInNewContext(script, context);
+  try {
+    await new Promise(r => setTimeout(r, 30));
+
+    // Initial draft view opens sidebar and clicks Taskmd tab once.
+    assert.equal(toggleClicks, 1);
+    assert.equal(tabClicks, 1);
+    assert.equal(expanded, true);
+
+    // Manually collapsing on the same draft view does not get overridden on popstate/refresh.
+    expanded = false;
+    location.search = '';
+    for (const fn of winListeners.get('popstate') ?? []) fn();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(toggleClicks, 1);
+    assert.equal(tabClicks, 1);
+
+    // Navigating to an existing conversation opens for that cid and resets the draft guard.
+    location.pathname = '/c/conv-1';
+    for (const fn of winListeners.get('popstate') ?? []) fn();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(toggleClicks, 2);
+    assert.equal(tabClicks, 2);
+
+    // Navigating back to a new draft conversation opens again.
+    expanded = false;
+    location.search = '';
+    location.pathname = '/';
+    for (const fn of winListeners.get('popstate') ?? []) fn();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(toggleClicks, 3);
+    assert.equal(tabClicks, 3);
+
+    // Non-conversation page without composer does not auto-open even after resetting via another cid.
+    location.pathname = '/c/conv-2';
+    for (const fn of winListeners.get('popstate') ?? []) fn();
+    expanded = false;
+    location.search = '';
+    hasComposer = false;
+    location.pathname = '/settings';
+    for (const fn of winListeners.get('popstate') ?? []) fn();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(toggleClicks, 3);
+    assert.equal(tabClicks, 3);
+  } finally {
+    (windowObj.__taskmdCleanup as (() => void) | undefined)?.();
+  }
+});

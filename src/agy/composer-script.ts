@@ -45,6 +45,7 @@ export function buildComposerInjectionScript(): string {
   var cachedState = { tasks: [], taskCodes: {}, taskTitles: {}, bindings: [], sessionTitles: {} };
   var cachedPrefs = { autoOpenSidePanel: false };
   var autoOpenedCids = new Set();
+  var draftAutoOpened = false;
   var sidePanelTimer = null;
   var openMenu = null;
   var bindingInFlight = false;
@@ -179,13 +180,24 @@ export function buildComposerInjectionScript(): string {
     }
   }
 
+  function isDraftConversationView() {
+    return !currentConversationId() && Boolean(findComposerInput() || document.querySelector(TRIGGER_SELECTOR));
+  }
+
   function maybeAutoOpenSidePanel() {
-    if (disposed || document.hidden || !cachedPrefs.autoOpenSidePanel) return;
+    if (disposed || document.hidden) return;
     var cid = currentConversationId();
-    if (!cid || autoOpenedCids.has(cid)) return;
+    if (cid) draftAutoOpened = false;
+    if (!cachedPrefs.autoOpenSidePanel) return;
+    if (cid) {
+      if (autoOpenedCids.has(cid)) return;
+    } else {
+      if (draftAutoOpened || !isDraftConversationView()) return;
+    }
     var toggleBtn = document.querySelector('button[data-testid="toggle-aux-sidebar"]');
     if (!toggleBtn) return;
-    autoOpenedCids.add(cid);
+    if (cid) autoOpenedCids.add(cid);
+    else draftAutoOpened = true;
     if (toggleBtn.getAttribute('aria-expanded') === 'false') {
       toggleBtn.click();
     }
