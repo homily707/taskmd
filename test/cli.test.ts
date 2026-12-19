@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -85,6 +85,59 @@ test('create and send preserve prompts, cwd, model, task and request keys', asyn
   assert.deepEqual(calls[2].body, { workspaceId: 'ws', task: 'T7.1' });
 });
 
+test('create and ask default to the Home workspace and pin the profile before posting', async t => {
+  const { root, calls, listen, run } = await fixture(t);
+  const homeDirectory = join(root, 'Home link');
+  await symlink(root, homeDirectory);
+  const workspaces = [{ id: 'unrelated', cwd: resolve('.') }, { id: 'home', cwd: await realpath(root) }];
+  let first = true;
+  await listen('desktop', async ({ path, method }) => {
+    if (path === '/v1/meta') {
+      if (first) {
+        first = false;
+        await listen('web', () => assert.fail('changed profile after Home lookup'));
+      }
+      return { profile: 'desktop', homeDirectory, workspaces };
+    }
+    if (method === 'POST') return { state: 'accepted', requestId: 'r', sessionId: 's', baseSeq: -1 };
+    if (path.endsWith('/wait')) return { state: 'idle', lastSeq: 3 };
+    return { records: turn('r'), lastSeq: 3 };
+  });
+  const result = await run(['ask', '--prompt', 'hello', '--request-id', 'r', '--json']);
+  assert.equal(result.code, 0, result.err);
+  assert.equal(JSON.parse(result.out).profile, 'desktop');
+  assert.equal((await run(['create', '--profile', 'desktop'])).code, 0);
+  assert.deepEqual(calls.map(c => c.path), ['/v1/meta', '/v1/sessions', '/v1/sessions/s/wait', '/v1/sessions/s/messages', '/v1/meta', '/v1/sessions']);
+  assert.deepEqual(calls[1].body, { workspaceId: 'home', prompt: 'hello', idempotencyKey: 'r' });
+  assert.deepEqual(calls[5].body, { workspaceId: 'home' });
+});
+
+test('explicit workspace overrides cwd for both commands without a Home lookup', async t => {
+  const { calls, listen, run } = await fixture(t);
+  await listen('web', () => ({ sessionId: 's', state: 'accepted', baseSeq: -1, requestId: 'r' }));
+  const location = ['--workspace-id', 'chosen', '--cwd', './nonexistent'];
+  assert.equal((await run(['create', ...location])).code, 0);
+  assert.equal((await run(['ask', ...location, '--request-id', 'r', '--prompt', 'go', '--timeout', '0'])).code, 124);
+  assert.deepEqual(calls.map(c => c.body), [{ workspaceId: 'chosen' }, { workspaceId: 'chosen', prompt: 'go', idempotencyKey: 'r' }]);
+});
+
+test('missing, unmatched and ambiguous Home never issue a write', async t => {
+  const { root, calls, listen, run } = await fixture(t);
+  const cwd = await realpath(root);
+  const entries = [
+    { homeDirectory: '', workspaces: [] },
+    { homeDirectory: cwd, workspaces: [{ id: 'other', cwd: resolve('.') }] },
+    { homeDirectory: cwd, workspaces: [{ id: 'a', cwd }, { id: 'b', cwd }] },
+  ];
+  await listen('web', () => ({ profile: 'web', ...entries.shift() }));
+  for (const args of [['ask', '--prompt', 'go'], ['create'], ['ask', '--prompt', 'go']]) {
+    const result = await run([...args, '--json']);
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.err).error.code, /^home_/);
+  }
+  assert.deepEqual(calls.map(c => c.path), Array(3).fill('/v1/meta'));
+});
+
 test('task filters, bindings and session actions use the right HTTP verbs and paths', async t => {
   const { calls, listen, run } = await fixture(t);
   await listen('web', () => ({ sessions: [{ sessionId: 's', state: 'running', lastSeq: 42 }] }));
@@ -144,7 +197,7 @@ test('invalid command combinations fail locally and return structured errors', a
   await listen('desktop', () => ({}));
   for (const args of [['read', 's', '--seq', '3..2'], ['read', 's', '--tail', '1', '--last'], ['read', 's', '--include-thinking'],
     ['send', 's'], ['send', 's', '--prompt', 'a', '--prompt-file', '-'], ['create', '--cwd', '.', '--model', 'm'],
-    ['create', '--cwd', '.', '--workspace-id', 'w'], ['fork', 's', '--task', 'T7'], ['meta', '--profile', '../other']]) {
+    ['create', '--workspace-id', ''], ['fork', 's', '--task', 'T7'], ['meta', '--profile', '../other']]) {
     const r = await run([...args, '--json']);
     assert.equal(r.code, 1, args.join(' '));
     assert.equal(JSON.parse(r.err).error.code, 'invalid_argument');

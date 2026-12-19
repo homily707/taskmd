@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isValidTaskCode } from './core/codes.js';
 import { collect, resumeCommand, type Receipt } from './ask.js';
@@ -10,11 +10,11 @@ import { collect, resumeCommand, type Receipt } from './ask.js';
 const help = `dshctl [--profile NAME] [--json] COMMAND
   meta
   sessions [--task REF]
-  ask (--cwd DIR | --workspace-id ID) [--task REF] [--agent-preset NAME]
+  ask [--workspace-id ID] [--cwd DIR] [--task REF] [--agent-preset NAME]
       [--model PROVIDER/MODEL [--reasoning-effort LEVEL]] PROMPT [--request-id KEY] [--timeout SECONDS]
   ask --session SID PROMPT [--request-id KEY] [--timeout SECONDS]
   ask --resume --session SID --after-seq BASE --request-id KEY [--timeout SECONDS]
-  create (--cwd DIR | --workspace-id ID) [--task REF] [--agent-preset NAME]
+  create [--workspace-id ID] [--cwd DIR] [--task REF] [--agent-preset NAME]
          [--model PROVIDER/MODEL [--reasoning-effort LEVEL]] [PROMPT] [--request-id KEY]
   (bind | unbind) REF SID
   send SID PROMPT [--mode queue] [--request-id KEY]
@@ -25,7 +25,8 @@ const help = `dshctl [--profile NAME] [--json] COMMAND
 
 REF is a task UUID, code or directory (use ./ for ambiguous names).
 PROMPT is --prompt TEXT or --prompt-file PATH (use - for stdin).
-Try: dshctl ask --cwd . --prompt 'Summarize this project' --json
+New sessions use --workspace-id first, then --cwd, then the taskmd Home workspace.
+Try: dshctl ask --prompt 'Summarize this project' --json
 ask sends once, then waits without a default total limit. On input or timeout,
 run the returned resume command with the original profile, baseSeq and requestId.
 Resume requires --profile or DSH_PROFILE and only waits and reads. Never resend an uncertain write.
@@ -106,7 +107,6 @@ function buildCall({ name, params, values: v }: Command): Call {
       check(!v.prompt || !v['prompt-file'], 'Choose --prompt or --prompt-file');
       check(!v.mode || v.mode === 'queue', '--mode must be queue');
       const send = name === 'send' || (name === 'ask' && !!sid);
-      if (!send) check(!!v.cwd !== !!v['workspace-id'], 'Specify exactly one of --cwd and --workspace-id');
       check(!v['reasoning-effort'] || v.model, '--reasoning-effort requires --model');
       const model = v.model?.match(/^([^/]+)\/(.+)$/);
       check(!v.model || model, 'Expected --model PROVIDER/MODEL');
@@ -116,7 +116,7 @@ function buildCall({ name, params, values: v }: Command): Call {
       const body = { prompt, idempotencyKey: v['request-id'] };
       if (send) return { method: 'POST', path: `${session}/messages`, body: { ...body, mode: v.mode } };
       return { method: 'POST', path: sessions, body: {
-        ...body, task, cwd: v.cwd && resolve(v.cwd), workspaceId: v['workspace-id'], agentPreset: v['agent-preset'],
+        ...body, task, cwd: v.cwd && !v['workspace-id'] ? resolve(v.cwd) : undefined, workspaceId: v['workspace-id'], agentPreset: v['agent-preset'],
         model: model ? { provider: model[1], model: model[2], reasoningEffort: v['reasoning-effort'] } : undefined,
       } };
     }
@@ -150,6 +150,35 @@ function buildCall({ name, params, values: v }: Command): Call {
       return { method: 'GET', path: `${session}/messages?${query}` };
     }
   }
+}
+
+// The existing Host exposes Home's directory and the registered workspaces.
+// DSH stores canonical workspace paths, while Home can be a symlink.
+function homeWorkspace(meta: { homeDirectory?: string; workspaces?: { id: string; cwd: string }[] }) {
+  const { homeDirectory, workspaces } = meta;
+  if (!homeDirectory || !isAbsolute(homeDirectory)) {
+    throw new CliError('home_not_configured', 'Configure taskmd Home or specify --workspace-id or --cwd.');
+  }
+  let home = resolve(homeDirectory);
+  try { home = realpathSync(home); } catch { /* A registered directory can be temporarily offline. */ }
+  const matches = workspaces?.filter(w => w.cwd === home) ?? [];
+  if (matches.length !== 1 || !matches[0].id) {
+    throw new CliError('home_workspace_unresolved', 'No unique workspace for taskmd Home. Check dshctl meta or specify --workspace-id or --cwd.');
+  }
+  return matches[0].id;
+}
+
+async function prepare(command: Command) {
+  const call = buildCall(command);
+  const { session, cwd, 'workspace-id': workspaceId } = command.values;
+  let profile = command.values.profile;
+  if ((command.name === 'create' || command.name === 'ask') && !session && !cwd && !workspaceId) {
+    // Pin discovery before the write, even if another profile comes online.
+    const meta = await invoke(profile, { method: 'GET', path: '/v1/meta' }, name => { profile = name; });
+    if (meta.profile !== profile) throw new CliError('invalid_response', 'Unexpected Home profile');
+    call.body = { ...call.body, workspaceId: homeWorkspace(meta) };
+  }
+  return { call, profile };
 }
 
 // Only a failed connect can fall through to another profile. A dropped reply
@@ -216,10 +245,10 @@ async function ask(command: Command) {
   } else {
     check(v['after-seq'] === undefined, '--after-seq requires --resume');
     const requestId = v['request-id'] ?? randomUUID();
-    const call = buildCall({ ...command, values: { ...v, 'request-id': requestId } });
+    const prepared = await prepare({ ...command, values: { ...v, 'request-id': requestId } });
     let sessionId = v.session;
     try {
-      const ack = await invoke(profile, call, name => { profile = name; });
+      const ack = await invoke(prepared.profile, prepared.call, name => { profile = name; });
       if (!sessionId && typeof ack.sessionId === 'string' && sessionIdPattern.test(ack.sessionId)) sessionId = ack.sessionId;
       if (!profile || !sessionId || ack.sessionId !== sessionId || ack.requestId !== requestId ||
           !Number.isSafeInteger(ack.baseSeq) || ack.baseSeq < -1 || ack.state !== 'accepted') {
@@ -280,7 +309,8 @@ async function main(argv: string[]) {
     const command = parse(argv);
     if (!command) return console.log(help);
     if (command.name === 'ask') return await ask(command);
-    const result = await invoke(command.values.profile, buildCall(command));
+    const { profile, call } = await prepare(command);
+    const result = await invoke(profile, call);
     console.log(render(command, result));
     if (command.name === 'wait') {
       if (result.state?.startsWith('needs_')) process.exitCode = 2;

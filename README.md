@@ -70,12 +70,14 @@ dshctl --help
 
 ```sh
 export DSH_PROFILE=web
-dshctl ask --cwd "$PWD" --prompt '只读检查当前改动，给出结论' --json
+dshctl ask --prompt '请只回复 OK' --json
 # 续聊时把 SID 换成上次返回的 sessionId
 printf '%s\n' '请列出还没验证的假设' | dshctl ask --session SID --prompt-file - --timeout 600 --json
 ```
 
-新建时 `--cwd DIR` 可换成 `--workspace-id ID`，可选 `--task REF`、`--agent-preset NAME`、`--model PROVIDER/MODEL` 和配套的 `--reasoning-effort LEVEL`。默认不绑任务。`--request-id` 默认为新 UUID。每次新提问使用新 ID。派发一次后固定 profile，每片最多等 300 秒，默认持续等待。`--timeout` 限制派发回执后的等待和读取总秒数。
+`ask` 和 `create` 新建会话时，`--workspace-id ID` 优先于 `--cwd DIR`，同时传入时使用工作区的目录。仅传 `--cwd` 时沿用指定目录。两者都省略时，CLI 在选定的 profile 中按 taskmd Home 目录查找唯一匹配的工作区，用它的 ID 创建会话。Home 未配置或无法唯一匹配时会在创建前报错。续聊和恢复沿用原会话。
+
+新建时可选 `--task REF`、`--agent-preset NAME`、`--model PROVIDER/MODEL` 和配套的 `--reasoning-effort LEVEL`。默认不绑任务。`--request-id` 默认为新 UUID。每次新提问使用新 ID。派发一次后固定 profile，每片最多等 300 秒，默认持续等待。`--timeout` 限制派发回执后的等待和读取总秒数。
 
 - `0` 表示已按 `requestId` 找到本轮用户消息、成功的 `turn/end` 和最终 `answer`。另返回 `profile`、`sessionId`、`sessionRef`、`baseSeq`、`lastSeq`、`status`、本轮 `userInstructions` 和尽力提取的 `touchedFiles`。`truncated` 表示内容已截断，长答案可用 `dshctl read SID --seq ANSWER_SEQ` 按 `answerSeq` 取回。
 - `2` 时把 `interaction` 转给用户在 DSH 处理。`124` 表示总等待超时。两者都不取消会话，执行返回的 `resume` 命令只等待和读取，不再发送。手工恢复要保留原 profile、请求 ID 和派发前的 **baseSeq**，不要改用 `lastSeq`。
