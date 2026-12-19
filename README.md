@@ -64,6 +64,30 @@ export PATH="$HOME/.local/bin:$PATH"
 dshctl --help
 ```
 
+### 用 ask 派发并回收一轮
+
+`ask` 复用现有 socket。使用仓库构建的 CLI 可直接连接 0.15.0 Host，无需重载。可以把整条命令交给宿主作为后台 job，完成通知由宿主提供。省略 `--json` 可直接看文本。
+
+```sh
+export DSH_PROFILE=web
+dshctl ask --cwd "$PWD" --prompt '只读检查当前改动，给出结论' --json
+# 续聊时把 SID 换成上次返回的 sessionId
+printf '%s\n' '请列出还没验证的假设' | dshctl ask --session SID --prompt-file - --timeout 600 --json
+```
+
+新建时 `--cwd DIR` 可换成 `--workspace-id ID`，可选 `--task REF`、`--agent-preset NAME`、`--model PROVIDER/MODEL` 和配套的 `--reasoning-effort LEVEL`。默认不绑任务。`--request-id` 默认为新 UUID。每次新提问使用新 ID。派发一次后固定 profile，每片最多等 300 秒，默认持续等待。`--timeout` 限制派发回执后的等待和读取总秒数。
+
+- `0` 表示已按 `requestId` 找到本轮用户消息、成功的 `turn/end` 和最终 `answer`。另返回 `profile`、`sessionId`、`sessionRef`、`baseSeq`、`lastSeq`、`status`、本轮 `userInstructions` 和尽力提取的 `touchedFiles`。`truncated` 表示内容已截断，长答案可用 `dshctl read SID --seq ANSWER_SEQ` 按 `answerSeq` 取回。
+- `2` 时把 `interaction` 转给用户在 DSH 处理。`124` 表示总等待超时。两者都不取消会话，执行返回的 `resume` 命令只等待和读取，不再发送。手工恢复要保留原 profile、请求 ID 和派发前的 **baseSeq**，不要改用 `lastSeq`。
+
+```sh
+dshctl --profile web ask --resume --session SID --after-seq -1 --request-id KEY --json
+```
+
+- `1` 时看标准错误。回合失败、中断、仅入队或空闲但无法确认结果均不会交付旧答案。已收到回执后断线可用 `resume`。写入回执丢失或 `partially_applied` 时先按返回的 profile、requestId 和已知 sessionId 核对 `sessions`、`read`，不要盲目重发。
+
+### 分步调用
+
 以下示例用 `jq` 读取回执。等待返回 `2` 或 `124` 时先处理待办或继续等待，保留本次派发的游标。
 
 ```sh

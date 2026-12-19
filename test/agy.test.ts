@@ -1169,11 +1169,12 @@ test('createDshControlClient discovers profiles over real Unix sockets and expos
   const openCalls: Array<{ profile: string; sessionId: string }> = [];
 
   try {
-    const sockets = discoverDshSockets({ dshHome });
+    const sockets = discoverDshSockets({ dshHome, env: {} });
     assert.deepEqual(sockets.map(s => s.profile), ['web', 'desktop']);
 
     const dshClient = createDshControlClient({
       dshHome,
+      env: {},
       openApp: async (profile, sessionId) => {
         openCalls.push({ profile, sessionId });
         return { opened: profile === 'desktop', app: profile === 'desktop' ? 'DeepSeek Harness' : undefined };
@@ -1587,7 +1588,7 @@ test('sidecar exposes /api/dsh/preview over Unix socket and /api/tasks/reveal wi
     await files.configure({ homeDirectory: home, homeWorkspaceId: null, tasksDirectory: 'tasks' });
     const created = await files.create({ title: '归档验证', code: 'T12' });
 
-    const dshClient = createDshControlClient({ dshHome });
+    const dshClient = createDshControlClient({ dshHome, env: {} });
     const fake = createFakeSidecarApp();
     registration = registerTaskmdSidecar(fake.app, {
       files,

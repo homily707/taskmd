@@ -1,13 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isValidTaskCode } from './core/codes.js';
+import { collect, resumeCommand, type Receipt } from './ask.js';
 
 const help = `dshctl [--profile NAME] [--json] COMMAND
   meta
   sessions [--task REF]
+  ask (--cwd DIR | --workspace-id ID) [--task REF] [--agent-preset NAME]
+      [--model PROVIDER/MODEL [--reasoning-effort LEVEL]] PROMPT [--request-id KEY] [--timeout SECONDS]
+  ask --session SID PROMPT [--request-id KEY] [--timeout SECONDS]
+  ask --resume --session SID --after-seq BASE --request-id KEY [--timeout SECONDS]
   create (--cwd DIR | --workspace-id ID) [--task REF] [--agent-preset NAME]
          [--model PROVIDER/MODEL [--reasoning-effort LEVEL]] [PROMPT] [--request-id KEY]
   (bind | unbind) REF SID
@@ -19,21 +25,27 @@ const help = `dshctl [--profile NAME] [--json] COMMAND
 
 REF is a task UUID, code or directory (use ./ for ambiguous names).
 PROMPT is --prompt TEXT or --prompt-file PATH (use - for stdin).
+Try: dshctl ask --cwd . --prompt 'Summarize this project' --json
+ask sends once, then waits without a default total limit. On input or timeout,
+run the returned resume command with the original profile, baseSeq and requestId.
+Resume requires --profile or DSH_PROFILE and only waits and reads. Never resend an uncertain write.
 Profile selection: --profile, DSH_PROFILE, then web before desktop.
 Exit: 0 success, 1 error, 2 waiting for user, 124 wait timed out (session continues).`;
 
 const text = { type: 'string' } as const;
 const flag = { type: 'boolean' } as const;
 const message = { prompt: text, 'prompt-file': text, 'request-id': text };
+const creation = { task: text, cwd: text, 'workspace-id': text, 'agent-preset': text, model: text, 'reasoning-effort': text };
 const commands = {
   meta: {}, sessions: { task: text },
-  create: { ...message, task: text, cwd: text, 'workspace-id': text, 'agent-preset': text, model: text, 'reasoning-effort': text },
+  create: { ...message, ...creation },
+  ask: { ...message, ...creation, session: text, resume: flag, 'after-seq': text, timeout: text },
   bind: {}, unbind: {}, send: { ...message, mode: text },
   wait: { 'after-seq': text, timeout: text },
   read: { last: flag, 'last-turn': flag, tail: text, 'after-seq': text, seq: text, view: text, 'max-chars': text, 'include-thinking': flag },
   cancel: {}, fork: {},
 };
-const options = { ...commands.create, ...commands.send, ...commands.wait, ...commands.read, profile: text, json: flag, help: { ...flag, short: 'h' } };
+const options = { ...commands.ask, ...commands.send, ...commands.wait, ...commands.read, profile: text, json: flag, help: { ...flag, short: 'h' } };
 
 class CliError extends Error {
   constructor(readonly code: string, message: string, readonly details?: unknown) { super(message); }
@@ -67,19 +79,19 @@ function parse(argv: string[]) {
     check(['json', 'profile'].includes(token.name) || Object.hasOwn(commands[name], token.name), `Invalid --${token.name} for ${name}`);
     if (typeof token.value === 'string') check(token.value.trim(), `Empty --${token.name}`);
   }
-  const count = ['meta', 'sessions', 'create'].includes(name) ? 0 : ['bind', 'unbind'].includes(name) ? 2 : 1;
+  const count = ['meta', 'sessions', 'create', 'ask'].includes(name) ? 0 : ['bind', 'unbind'].includes(name) ? 2 : 1;
   check(params.length === count && params.every(arg => arg.trim()), `${name} expects ${count} positional argument(s). Run dshctl --help.`);
   return { name, params, values };
 }
 
 type Command = NonNullable<ReturnType<typeof parse>>;
-type Call = { method: 'GET' | 'POST' | 'DELETE'; path: string; body?: object; waitMs?: number };
+type Call = { method: 'GET' | 'POST' | 'DELETE'; path: string; body?: object; waitMs?: number; signal?: AbortSignal };
 const transportGraceMs = 30_000;
 
 function buildCall({ name, params, values: v }: Command): Call {
   const sessions = '/v1/sessions';
   const task = v.task && taskRef(v.task);
-  const sid = params.at(-1);
+  const sid = name === 'ask' ? v.session : params.at(-1);
   check(sid !== '.' && sid !== '..', 'Invalid session ID');
   const session = `${sessions}/${encodeURIComponent(sid ?? '')}`;
   const query = new URLSearchParams();
@@ -90,10 +102,11 @@ function buildCall({ name, params, values: v }: Command): Call {
     case 'bind': case 'unbind':
       return { method: name === 'bind' ? 'POST' : 'DELETE', path: '/v1/bindings', body: { task: taskRef(params[0]), sessionId: sid } };
     case 'fork': case 'cancel': return { method: 'POST', path: `${session}/${name}` };
-    case 'create': case 'send': {
+    case 'ask': case 'create': case 'send': {
       check(!v.prompt || !v['prompt-file'], 'Choose --prompt or --prompt-file');
       check(!v.mode || v.mode === 'queue', '--mode must be queue');
-      if (name === 'create') check(!!v.cwd !== !!v['workspace-id'], 'Specify exactly one of --cwd and --workspace-id');
+      const send = name === 'send' || (name === 'ask' && !!sid);
+      if (!send) check(!!v.cwd !== !!v['workspace-id'], 'Specify exactly one of --cwd and --workspace-id');
       check(!v['reasoning-effort'] || v.model, '--reasoning-effort requires --model');
       const model = v.model?.match(/^([^/]+)\/(.+)$/);
       check(!v.model || model, 'Expected --model PROVIDER/MODEL');
@@ -101,7 +114,7 @@ function buildCall({ name, params, values: v }: Command): Call {
       const prompt = file ? readFileSync(file === '-' ? 0 : file, 'utf8') : v.prompt;
       check((name === 'create' && prompt === undefined) || prompt?.trim(), 'Expected a non-empty --prompt or --prompt-file');
       const body = { prompt, idempotencyKey: v['request-id'] };
-      if (name === 'send') return { method: 'POST', path: `${session}/messages`, body: { ...body, mode: v.mode } };
+      if (send) return { method: 'POST', path: `${session}/messages`, body: { ...body, mode: v.mode } };
       return { method: 'POST', path: sessions, body: {
         ...body, task, cwd: v.cwd && resolve(v.cwd), workspaceId: v['workspace-id'], agentPreset: v['agent-preset'],
         model: model ? { provider: model[1], model: model[2], reasoningEffort: v['reasoning-effort'] } : undefined,
@@ -141,13 +154,15 @@ function buildCall({ name, params, values: v }: Command): Call {
 
 // Only a failed connect can fall through to another profile. A dropped reply
 // after connect may mean the Host already accepted a mutation.
-async function invoke(profile: string | undefined, call: Call) {
+const profilePattern = /^[\w-][\w.-]*$/;
+async function invoke(profile: string | undefined, call: Call, onAttempt?: (name: string) => void) {
   const selected = profile ?? (process.env.DSH_PROFILE || undefined);
   const root = process.env.DSH_HOME || join(homedir(), '.dsh');
   const profiles = selected ? [selected] : ['web', 'desktop'];
   for (const name of profiles) {
-    check(/^[\w-][\w.-]*$/.test(name), 'Invalid profile name');
+    check(profilePattern.test(name), 'Invalid profile name');
     const dir = name === process.env.DSH_PROFILE && process.env.DSH_PROFILE_DIR || join(root, 'profiles', name);
+    onAttempt?.(name);
     try {
       return await exchange(join(dir, 'data/taskmd/control.sock'), call);
     } catch (e) {
@@ -158,11 +173,11 @@ async function invoke(profile: string | undefined, call: Call) {
   throw new CliError('dsh_not_running', `No taskmd control socket available for ${profiles.join(', ')}`);
 }
 
-async function exchange(socketPath: string, { method, path, body, waitMs = 0 }: Call) {
+async function exchange(socketPath: string, { method, path, body, waitMs = 0, signal }: Call) {
   const data = body && JSON.stringify(body);
   const headers = data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {};
   const response = await new Promise<import('node:http').IncomingMessage>((accept, reject) => {
-    const req = request({ socketPath, method, path, headers, agent: false }, accept);
+    const req = request({ socketPath, method, path, headers, agent: false, signal }, accept);
     req.on('error', reject);
     req.setTimeout(waitMs + transportGraceMs, () => req.destroy(new CliError('transport_timeout', 'Host did not respond. Check session status before retrying.')));
     req.end(data);
@@ -170,13 +185,63 @@ async function exchange(socketPath: string, { method, path, body, waitMs = 0 }: 
   response.setEncoding('utf8');
   let raw = '';
   for await (const chunk of response) raw += chunk;
-  const result = JSON.parse(raw);
+  let result;
+  try { result = JSON.parse(raw); }
+  catch { throw new CliError('invalid_response', 'Expected valid JSON from Host'); }
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw new CliError('invalid_response', 'Expected a JSON object');
   if (result.error || (response.statusCode ?? 500) >= 300) {
     const error = result.error;
     throw new CliError(error?.code ?? 'http_error', error?.message ?? `HTTP ${response.statusCode}`, error?.details);
   }
   return result;
+}
+
+const sessionIdPattern = /^[\w-][\w.-]{0,499}$/;
+async function ask(command: Command) {
+  const v = command.values;
+  const timeoutMs = v.timeout === undefined ? undefined : Math.round(Number(v.timeout) * 1000);
+  check(timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && Number(v.timeout) >= 0), 'Invalid --timeout in seconds');
+  check(!v['request-id'] || v['request-id'].length <= 256, 'Request ID exceeds 256 characters');
+  if (v.session) {
+    check(sessionIdPattern.test(v.session), 'Invalid session ID');
+    for (const key of Object.keys(creation)) check(!Object.hasOwn(v, key), `Cannot use --${key} with --session`);
+  }
+  let profile = v.profile || process.env.DSH_PROFILE;
+  if (profile) check(profilePattern.test(profile), 'Invalid profile name');
+  let receipt: Receipt;
+  if (v.resume) {
+    check(profile && v.session && v['request-id'] && v['after-seq'], '--resume requires a profile, --session, --request-id and --after-seq (original baseSeq)');
+    check(!v.prompt && !v['prompt-file'], '--resume does not send a prompt');
+    receipt = { profile, sessionId: v.session, requestId: v['request-id'], baseSeq: integer(v['after-seq'], -1, '--after-seq') };
+  } else {
+    check(v['after-seq'] === undefined, '--after-seq requires --resume');
+    const requestId = v['request-id'] ?? randomUUID();
+    const call = buildCall({ ...command, values: { ...v, 'request-id': requestId } });
+    let sessionId = v.session;
+    try {
+      const ack = await invoke(profile, call, name => { profile = name; });
+      if (!sessionId && typeof ack.sessionId === 'string' && sessionIdPattern.test(ack.sessionId)) sessionId = ack.sessionId;
+      if (!profile || !sessionId || ack.sessionId !== sessionId || ack.requestId !== requestId ||
+          !Number.isSafeInteger(ack.baseSeq) || ack.baseSeq < -1 || ack.state !== 'accepted') {
+        throw new CliError('invalid_response', 'Unconfirmed prompt receipt. Inspect the session before retrying.');
+      }
+      receipt = { profile, sessionId, requestId, baseSeq: ack.baseSeq };
+    } catch (cause) {
+      const error = cause as NodeJS.ErrnoException;
+      const details = cause instanceof CliError ? cause.details as { sessionId?: string; taskId?: string; bound?: boolean } | undefined : undefined;
+      sessionId ??= details?.sessionId;
+      throw new CliError(error.code ?? 'dispatch_error', error.message, { profile, requestId, sessionId,
+        taskId: details?.taskId, bound: details?.bound, hint: 'Check sessions and history before resending. The write was not retried.' });
+    }
+  }
+  const result = await collect(receipt, timeoutMs, !!v.resume, call => invoke(receipt.profile, { method: 'GET', ...call }));
+  const { status, answer, ...info } = result;
+  const exit = status === 'completed' ? 0 : status === 'timeout' ? 124 : status.startsWith('needs_') ? 2 : 1;
+  const resume = exit && status !== 'failed' ? resumeCommand(receipt) : undefined;
+  const output = v.json ? JSON.stringify({ ...result, resume }) : [fields({ status, ...info }), answer, resume].filter(Boolean).join('\n');
+  if (exit === 1) console.error(output);
+  else console.log(output);
+  process.exitCode = exit;
 }
 
 function fields(data: object) {
@@ -214,6 +279,7 @@ async function main(argv: string[]) {
   try {
     const command = parse(argv);
     if (!command) return console.log(help);
+    if (command.name === 'ask') return await ask(command);
     const result = await invoke(command.values.profile, buildCall(command));
     console.log(render(command, result));
     if (command.name === 'wait') {

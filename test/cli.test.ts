@@ -29,7 +29,7 @@ async function fixture(t: TestContext) {
       const url = new URL(req.url!, 'http://localhost');
       const call: Call = { method: req.method!, path: url.pathname, query: Object.fromEntries(url.searchParams), body: data ? JSON.parse(data) : undefined };
       calls.push(call);
-      const result = reply(call);
+      const result = await reply(call);
       if (result === undefined) return res.destroy();
       res.writeHead(result && typeof result === 'object' && 'error' in result ? 400 : 200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(result));
@@ -164,4 +164,125 @@ test('neither a lost mutation response nor an HTTP error triggers replay on anot
   assert.equal(conflict.code, 1);
   assert.deepEqual(JSON.parse(conflict.err), failure);
   assert.equal(calls.length, 2);
+});
+
+function turn(requestId: string, answer = '答案') {
+  return [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'user/message', data: { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: 'prompt' }] } },
+    { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: answer }] } } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ].map((event, seq) => ({ ...event, seq }));
+}
+
+test('ask creates once, pins the discovered profile and continues across wait slices from the read cursor', async t => {
+  const { calls, listen, run } = await fixture(t);
+  let requestId = '';
+  await listen('desktop', async ({ method, path, body, query }) => {
+    if (method === 'POST') {
+      await listen('web', () => assert.fail('profile changed after admission'));
+      requestId = (body as { idempotencyKey: string }).idempotencyKey;
+      return { sessionId: 's', requestId, baseSeq: -1, state: 'accepted' };
+    }
+    if (path.endsWith('/wait')) return query.afterSeq === '-1'
+      ? { state: 'running', reason: 'timeout', lastSeq: 1, recentActivity: 'secret progress' }
+      : { state: 'idle', reason: 'idle', lastSeq: 3 };
+    return { profile: 'desktop', sessionId: 's', records: turn(requestId).slice(+query.fromSeq, +query.toSeq + 1), lastSeq: 99 };
+  });
+  const result = await run(['ask', '--cwd', '.', '--task', 'T7', '--agent-preset', 'agent', '--model', 'p/org/m',
+    '--reasoning-effort', 'high', '--prompt-file', '-', '--json'], '', '你好\n');
+  assert.equal(result.code, 0, result.err);
+  assert.match(requestId, /^[\da-f-]{36}$/);
+  assert.deepEqual(calls[0].body, { cwd: resolve('.'), task: 'T7', agentPreset: 'agent', prompt: '你好\n', idempotencyKey: requestId,
+    model: { provider: 'p', model: 'org/m', reasoningEffort: 'high' } });
+  assert.deepEqual(calls.map(c => c.method), ['POST', 'GET', 'GET', 'GET', 'GET']);
+  assert.deepEqual(calls[1].query, { afterSeq: '-1', timeoutMs: '300000' });
+  assert.deepEqual(calls[3].query, { afterSeq: '1', timeoutMs: '300000' });
+  assert.deepEqual(JSON.parse(result.out), { profile: 'desktop', sessionRef: '@dsh-session(desktop, s)', sessionId: 's', requestId,
+    baseSeq: -1, lastSeq: 3, turn: 1, status: 'completed', reason: 'completed', answer: '答案', answerSeq: 2, userInstructions: [], touchedFiles: [] });
+});
+
+test('ask returns interaction and timeout receipts, resumes read-only with original baseSeq, and prints plain text', async t => {
+  const { calls, listen, run } = await fixture(t);
+  const requestId = "key ' $HOME";
+  let pending = true;
+  await listen('web', ({ method, path, body, query }) => {
+    if (method === 'POST') return { sessionId: 's', requestId: (body as any).idempotencyKey, state: 'accepted', baseSeq: -1 };
+    if (path.endsWith('/wait')) return pending
+      ? { state: 'needs_approval', reason: 'input-required', lastSeq: 2, interaction: { kind: 'approval', summary: '请确认', raw: 'secret' } }
+      : { state: 'idle', lastSeq: 3 };
+    return { lastSeq: 3, records: turn(requestId).slice(+query.fromSeq, +query.toSeq + 1) };
+  });
+  const sent = await run(['ask', '--session', 's', '--prompt', 'follow up', '--request-id', requestId, '--json']);
+  assert.equal(sent.code, 2, sent.err);
+  assert.deepEqual(calls[0], { method: 'POST', path: '/v1/sessions/s/messages', query: {}, body: { prompt: 'follow up', idempotencyKey: requestId } });
+  const data = JSON.parse(sent.out);
+  assert.deepEqual(data.interaction, { kind: 'approval', summary: '请确认' });
+  assert.equal(data.answer, null);
+  assert.equal(data.turn, 1);
+  assert.equal(data.resume, "dshctl --profile web ask --resume --session s --after-seq -1 --request-id='key '\\'' $HOME' --json");
+  assert.equal(data.lastSeq, 2);
+  const args = ['--profile', 'web', 'ask', '--resume', '--session', 's', '--after-seq', '-1', '--request-id', requestId];
+  const timeout = await run([...args, '--timeout', '0', '--json']);
+  assert.equal(timeout.code, 124, timeout.err);
+  assert.equal(JSON.parse(timeout.out).resume, data.resume);
+  pending = false;
+  const done = await run(args);
+  assert.equal(done.code, 0, done.err);
+  assert.match(done.out, /status=completed.*@dsh-session\(web, s\).*\n答案$/);
+  assert.deepEqual(calls.slice(1).map(c => c.method), ['GET', 'GET', 'GET', 'GET']);
+  assert.equal(calls.at(-1)?.query.fromSeq, '0');
+});
+
+test('ask preserves recovery coordinates on dropped replies and partial creation without replay or profile switch', async t => {
+  const { calls, listen, run } = await fixture(t);
+  let mode = 'partial';
+  await listen('desktop', () => assert.fail('unexpected fallback'));
+  await listen('web', ({ method }) => {
+    if (mode === 'partial') return { error: { code: 'partially_applied', message: 'created', details: { sessionId: 's', bound: false } } };
+    if (method === 'POST' && mode === 'read') return { sessionId: 's', requestId: 'k', baseSeq: 17, state: 'accepted' };
+    return undefined;
+  });
+  const args = ['ask', '--workspace-id', 'ws', '--prompt', 'do it', '--json'];
+  const partial = await run(args);
+  assert.equal(partial.code, 1);
+  const { details } = JSON.parse(partial.err).error;
+  assert.equal(details.sessionId, 's');
+  assert.equal(details.profile, 'web');
+  assert.deepEqual(calls[0].body, { workspaceId: 'ws', prompt: 'do it', idempotencyKey: details.requestId });
+  mode = 'write';
+  const lost = await run(['ask', '--session', 's', '--prompt', 'follow up', '--json']);
+  assert.equal(lost.code, 1);
+  assert.equal(JSON.parse(lost.err).error.details.requestId, (calls[1].body as any).idempotencyKey);
+  mode = 'read';
+  const disconnected = await run([...args, '--request-id', 'k']);
+  assert.equal(disconnected.code, 1);
+  assert.match(JSON.parse(disconnected.err).resume, /--profile web ask --resume --session s --after-seq 17 --request-id=k/);
+  assert.deepEqual(calls.map(c => c.method), ['POST', 'POST', 'POST', 'GET']);
+});
+
+test('ask total deadline bounds a stalled socket and does not cancel or dispatch twice', async t => {
+  const { calls, listen, run } = await fixture(t);
+  await listen('web', ({ method }) => method === 'POST'
+    ? { state: 'accepted', requestId: 'job', sessionId: 's', baseSeq: 12 }
+    : new Promise(() => {}));
+  const result = await run(['ask', '--session', 's', '--request-id', 'job', '--prompt', 'go', '--timeout', '0.1', '--json']);
+  assert.equal(result.code, 124, result.err);
+  assert.match(JSON.parse(result.out).resume, /--after-seq 12 --request-id=job/);
+  assert.deepEqual(calls.map(call => call.method), ['POST', 'GET']);
+  assert.ok(+calls[1].query.timeoutMs <= 100);
+});
+
+test('ask rejects ambiguous or incomplete modes before any socket call', async t => {
+  const { calls, listen, run } = await fixture(t);
+  await listen('web', () => ({}));
+  for (const args of [['--cwd', '.'], ['--session', 's', '--cwd', '.', '--prompt', 'p'], ['--session', 's', '--task', 'T1', '--prompt', 'p'],
+    ['--session', 's', '--model', 'p/m', '--prompt', 'p'], ['--session', 's', '--after-seq', '1', '--prompt', 'p'],
+    ['--resume', '--session', 's'], ['--resume', '--session', 's', '--request-id', 'r', '--after-seq', '0', '--prompt', 'p'],
+    ['--cwd', '.', '--prompt', 'p', '--timeout', 'NaN']]) {
+    const result = await run(['ask', '--json', ...args], 'web');
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.err).error.code, 'invalid_argument');
+  }
+  assert.equal(calls.length, 0);
 });
