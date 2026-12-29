@@ -48,6 +48,14 @@ async function fixture(t: TestContext) {
   return { files, task, actions, state, call, controller, services, home, directory, handler };
 }
 
+test('meta reports the saved Home workspace ID without inferring it from the directory', async t => {
+  const { files, call, home } = await fixture(t);
+  for (const homeWorkspaceId of [null, 'w', 'stale']) {
+    await files.configure({ homeDirectory: home, homeWorkspaceId, tasksDirectory: 'tasks' });
+    assert.equal((await call('GET', 'meta') as { homeWorkspaceId: string | null }).homeWorkspaceId, homeWorkspaceId);
+  }
+});
+
 test('create validates inputs before side effects, binds before admission and keeps the original cursor for retries', async t => {
   const { actions, call, home, files } = await fixture(t);
   const model = { provider: 'p', model: 'm', reasoningEffort: 'high' };

@@ -154,18 +154,19 @@ function buildCall({ name, params, values: v }: Command): Call {
   }
 }
 
-// The existing Host exposes Home's directory and the registered workspaces.
 // DSH stores canonical workspace paths, while Home can be a symlink.
-function homeWorkspace(meta: { homeDirectory?: string; workspaces?: { id: string; cwd: string }[] }) {
-  const { homeDirectory, workspaces } = meta;
+function homeWorkspace(meta: { homeDirectory?: string; homeWorkspaceId?: string | null; workspaces?: { id: string; cwd: string }[] }) {
+  const { homeDirectory, homeWorkspaceId, workspaces } = meta;
   if (!homeDirectory || !isAbsolute(homeDirectory)) {
     throw new CliError('home_not_configured', 'Configure taskmd Home or specify --workspace-id or --cwd.');
   }
   let home = resolve(homeDirectory);
   try { home = realpathSync(home); } catch { /* A registered directory can be temporarily offline. */ }
-  const matches = workspaces?.filter(w => w.cwd === home) ?? [];
-  if (matches.length !== 1 || !matches[0].id) {
-    throw new CliError('home_workspace_unresolved', 'No unique workspace for taskmd Home. Check dshctl meta or specify --workspace-id or --cwd.');
+  // Older Hosts omit the ID. Never fall back to a different workspace for a stale ID.
+  const matches = workspaces?.filter(w => homeWorkspaceId == null ? w.cwd === home : w.id === homeWorkspaceId) ?? [];
+  if (matches.length !== 1 || !matches[0].id || matches[0].cwd !== home) {
+    const reason = homeWorkspaceId == null ? 'No unique workspace for taskmd Home.' : 'Saved workspace is missing or does not match taskmd Home.';
+    throw new CliError('home_workspace_unresolved', `${reason} Check dshctl meta or specify --workspace-id or --cwd.`);
   }
   return matches[0].id;
 }

@@ -94,7 +94,7 @@ dshctl ask --prompt '请只回复 OK' --json
 printf '%s\n' '请列出还没验证的假设' | dshctl ask --session SID --prompt-file - --timeout 600 --json
 ```
 
-`ask` 和 `create` 新建会话时，`--workspace-id ID` 优先于 `--cwd DIR`，同时传入时使用工作区的目录。仅传 `--cwd` 时沿用指定目录。两者都省略时，CLI 在选定的 profile 中按 taskmd Home 目录查找唯一匹配的工作区，用它的 ID 创建会话。Home 未配置或无法唯一匹配时会在创建前报错。续聊和恢复沿用原会话。
+`ask` 和 `create` 新建会话时，`--workspace-id ID` 优先于 `--cwd DIR`，同时传入时使用工作区的目录。仅传 `--cwd` 时沿用指定目录。两者都省略时，CLI 在选定的 profile 中使用 `meta` 返回的 `homeWorkspaceId`，允许多个工作区共用 Home 目录。已保存的 ID 不存在或对应目录与 Home 不符时，创建前报错。只有未保存 ID 或旧版 Host 未返回此字段时，才按 Home 目录查找唯一匹配的工作区。续聊和恢复沿用原会话。
 
 新建时可选 `--task CODE`、`--agent-preset NAME`、`--model PROVIDER/MODEL` 和配套的 `--reasoning-effort LEVEL`。默认不绑任务。`--request-id` 默认为新 UUID。每次新提问使用新 ID。派发一次后固定 profile，每片最多等 300 秒，默认持续等待。`--timeout` 限制派发回执后的等待和读取总秒数。
 

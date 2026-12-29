@@ -225,8 +225,8 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
     if (method === 'GET') fields(body);
     if (method === 'GET' && pathname === '/v1/meta') {
       checkQuery(params);
-      const { homeDirectory, tasksDirectory } = (await files.state()).settings;
-      return { profile: services.profile, pid: process.pid, homeDirectory, tasksDirectory, workspaces: services.workspaces(), models: await services.models() };
+      const { homeDirectory, homeWorkspaceId, tasksDirectory } = (await files.state()).settings;
+      return { profile: services.profile, pid: process.pid, homeDirectory, homeWorkspaceId, tasksDirectory, workspaces: services.workspaces(), models: await services.models() };
     }
     if (method === 'GET' && pathname === '/v1/sessions') {
       checkQuery(params, 'task');

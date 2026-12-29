@@ -117,6 +117,37 @@ test('create and ask default to the Home workspace and pin the profile before po
   assert.deepEqual(calls[5].body, { workspaceId: 'home' });
 });
 
+test('saved Home ID disambiguates shared directories for create and ask', async t => {
+  const { root, calls, listen, run } = await fixture(t);
+  const cwd = await realpath(root);
+  const workspaces = [{ id: 'other', cwd }, { id: 'home', cwd }];
+  await listen('web', ({ method }) => method === 'GET'
+    ? { profile: 'web', homeDirectory: root, homeWorkspaceId: 'home', workspaces }
+    : { sessionId: 's', state: 'accepted', baseSeq: -1, requestId: 'r' });
+  assert.equal((await run(['create'])).code, 0);
+  assert.equal((await run(['ask', '--request-id', 'r', '--prompt', 'go', '--timeout', '0'])).code, 124);
+  assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.body),
+    [{ workspaceId: 'home' }, { workspaceId: 'home', prompt: 'go', idempotencyKey: 'r' }]);
+});
+
+test('stale or conflicting Home ID never falls back to a unique path match', async t => {
+  const { root, calls, listen, run } = await fixture(t);
+  const cwd = await realpath(root);
+  const workspaces = [{ id: 'other', cwd }, { id: 'moved', cwd: resolve('.') }];
+  const ids = ['deleted', 'moved', null];
+  await listen('web', ({ method }) => method === 'GET'
+    ? { profile: 'web', homeDirectory: cwd, homeWorkspaceId: ids.shift(), workspaces }
+    : { sessionId: 's' });
+  for (const args of [['create'], ['ask', '--prompt', 'go']]) {
+    const result = await run([...args, '--json']);
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.err).error.code, 'home_workspace_unresolved');
+  }
+  assert.deepEqual(calls.map(c => c.method), ['GET', 'GET']);
+  assert.equal((await run(['create', '--json'])).code, 0);
+  assert.deepEqual(calls.at(-1)?.body, { workspaceId: 'other' });
+});
+
 test('explicit workspace overrides cwd for both commands without a Home lookup', async t => {
   const { calls, listen, run } = await fixture(t);
   await listen('web', () => ({ sessionId: 's', state: 'accepted', baseSeq: -1, requestId: 'r' }));
