@@ -5,32 +5,19 @@ import { isRemoteJsonValue, Remote, RemoteError, TypertRemoteService } from '@de
 import type {} from '@deepseek-ai/dsh-api-gateway';
 import type {} from '@deepseek-ai/dsh-api-remote-access';
 import type { SessionId } from '@deepseek-ai/dsh-session';
-import { TaskFiles } from '../core/files.js';
-import { controlHandler, type Controller, type Services } from './control.js';
+import { machineBindingsDirectory, TaskFiles } from '../core/files.js';
+import { checkBindingTarget, controlHandler, type Controller, type Services } from './control.js';
 import { startControlServer } from './control-server.js';
-import { TaskError, type Attachment, type CreateTaskInput, type HomeSettings, type State, type TaskChanges, type TaskRecord, type TaskSessionBinding } from '../types.js';
+import { TaskError, type Attachment, type CreateTaskInput, type HomeSettings, type MainSessionBinding, type State, type TaskChanges, type TaskRecord } from '../types.js';
 import type { TaskmdChange, TaskmdRemote, TaskmdFileError } from './remote.js';
 import { registerTaskTools } from './tools.js';
+import { DEFAULT_MAIN_SESSION_PROMPT } from './main-session-prompt.js';
 
-const sessionResource = (_taskId: string, sessionId: string) => sessionId as SessionId;
-const touchedSession = (sessionId: string) => sessionId as SessionId;
+const sessionResource = (_code: string, sessionId: string) => sessionId as SessionId;
 
-interface SessionForkRequest { readonly sessionId: string }
-interface SessionForkValue { readonly sessionId: string }
-interface SessionControllerLike {
-  fork(request: SessionForkRequest): Promise<SessionForkValue>;
-}
-
-/** The child a failed workspace attach already created, if any. */
-function attachFailedChildId(error: unknown): string | undefined {
-  if (!error || typeof error !== 'object') return undefined;
-  const candidate = error as { code?: unknown; details?: unknown; rpcError?: { code?: unknown; details?: unknown } };
-  const code = typeof candidate.code === 'string' ? candidate.code : candidate.rpcError?.code;
-  if (code !== 'session/workspace-attach-failed') return undefined;
-  const details = candidate.details ?? candidate.rpcError?.details;
-  if (!details || typeof details !== 'object') return undefined;
-  const sessionId = (details as { sessionId?: unknown }).sessionId;
-  return typeof sessionId === 'string' ? sessionId : undefined;
+function archivedSessionIds(ctx: Context): readonly string[] {
+  const registry = ctx.get('workspaceRegistry') as { archivedSessionIds?: readonly string[] } | undefined;
+  return registry?.archivedSessionIds ?? [];
 }
 
 // DSH reports plan reviews as ordinary pending questions. Observe the intent
@@ -65,18 +52,26 @@ function observeInteractions(ctx: Context) {
 
 export default class TaskmdHost extends TypertRemoteService implements TaskmdRemote {
   static inject = ['typertGateway', 'remoteAccess', 'profileContext'];
-  static Config = z.object({});
+  static Config = z.object({
+    mainSessionPrompt: z.string().role('textarea').default(DEFAULT_MAIN_SESSION_PROMPT)
+      .description('主会话 Prompt 模板。{{code}}、{{title}}、{{path}} 分别代表任务代号、标题和任务目录。留空使用默认模板。'),
+  });
+  private readonly promptTemplate?: string;
   private readonly files: TaskFiles;
   private readonly initialized: PromiseLike<unknown>;
   private readonly lifetime = new AbortController();
   private readonly pending = new Set<Promise<unknown>>();
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config: { mainSessionPrompt?: string } = {}) {
     super(ctx, 'taskmd');
+    this.promptTemplate = config.mainSessionPrompt?.trim() || undefined;
     // dsh-app-boot provides ProfileContext before the profile plugin tree.
     const profile = ctx.get('profileContext') as { dir: string };
     const localDirectory = join(profile.dir, 'data', 'taskmd');
-    this.files = new TaskFiles({ localDirectory });
+    this.files = new TaskFiles({
+      localDirectory, runtime: 'dsh', profile: basename(profile.dir),
+      bindingsDirectory: machineBindingsDirectory(),
+    });
     this.initialized = ctx.effect(async () => {
       try { await this.files.init(); } catch (error) { this.files.close(); throw error; }
       return async () => {
@@ -86,7 +81,6 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
       };
     }, 'taskmd: files and change stream');
     registerTaskTools(ctx, this);
-    this.watchForks(ctx);
     if (process.platform !== 'win32') ctx.inject(['sessionController'], scope => scope.effect(async () => {
       await this.initialized;
       const controller = scope.get('sessionController') as Controller;
@@ -106,11 +100,7 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
           const registry = scope.get('workspaceRegistry') as { list(): { id: string; path: string; title: string }[] } | undefined;
           return registry?.list().map(({ id, path, title }) => ({ id, cwd: path, title })) ?? [];
         },
-        archivedSessionIds() {
-          const registry = scope.get('workspaceRegistry') as { archivedSessionIds?: readonly string[] } | undefined;
-          try { return [...(registry?.archivedSessionIds ?? [])]; }
-          catch { return []; }
-        },
+        archivedSessionIds: () => archivedSessionIds(scope),
         changes(id, seq) {
           const changes = scope.get('workspaceChanges') as { summary(id: string, seq: number): { files: { path: string }[] } | undefined } | undefined;
           return changes?.summary(id, seq)?.files;
@@ -119,46 +109,6 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
       try { return await startControlServer(localDirectory, handle); }
       catch (error) { console.warn('taskmd: dshctl unavailable', error); return () => {}; }
     }, 'taskmd: local session control'));
-  }
-
-  /**
-   * The Host-side fork guard. The Client wrapper only runs while a Web page is
-   * loaded; this one keeps task ownership intact for forks from any client and
-   * from the moment the Host half reloads.
-   */
-  private watchForks(ctx: Context): void {
-    ctx.inject(['sessionController'], scope => scope.effect(() => {
-      const controller = scope.get('sessionController') as SessionControllerLike | undefined;
-      const original = controller?.fork;
-      if (!controller || typeof original !== 'function') return () => {};
-      const own = Object.prototype.hasOwnProperty.call(controller, 'fork')
-        ? Object.getOwnPropertyDescriptor(controller, 'fork')
-        : undefined;
-      const wrapped = async (request: SessionForkRequest): Promise<SessionForkValue> => {
-        // Capture the task before the fork starts, so an archive during child
-        // creation cannot make the source binding disappear first.
-        const taskId = await this.files.taskForSession(request.sessionId).catch(() => undefined);
-        const bindChild = async (childId: string) => {
-          if (!taskId) return;
-          try { await this.files.bind(taskId, childId); }
-          catch (error) { console.warn('taskmd: binding the forked Session failed', error); }
-        };
-        try {
-          const child = await original.call(controller, request);
-          await bindChild(child.sessionId);
-          return child;
-        } catch (error) {
-          const childId = attachFailedChildId(error);
-          if (childId) await bindChild(childId);
-          throw error;
-        }
-      };
-      try { controller.fork = wrapped; } catch { return () => {}; }
-      return () => {
-        if (own) Object.defineProperty(controller, 'fork', own);
-        else { try { Reflect.deleteProperty(controller, 'fork'); } catch { /* another wrapper owns it */ } }
-      };
-    }, 'taskmd: fork binding'));
   }
 
   async [Service.init](): Promise<void> { await this.initialized; }
@@ -173,32 +123,46 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
       throw error;
     } finally { this.pending.delete(pending); }
   }
+  private async clientState(pending: Promise<State>): Promise<State> {
+    const state = await pending;
+    return this.promptTemplate ? { ...state, mainSessionPrompt: this.promptTemplate } : state;
+  }
   @Remote('state')
-  state(): Promise<State> { return this.run(() => this.files.state()); }
+  state(): Promise<State> { return this.run(() => this.clientState(this.files.state())); }
   @Remote('configure')
   configure(settings: HomeSettings): Promise<State> {
-    return this.run(() => this.files.configure(settings));
+    return this.run(() => this.clientState(this.files.configure(settings)));
   }
   @Remote('read')
-  read(taskId: string): Promise<TaskRecord> { return this.run(() => this.files.read(taskId)); }
+  read(code: string): Promise<TaskRecord> { return this.run(() => this.files.read(code)); }
   @Remote('create')
   create(input: CreateTaskInput): Promise<TaskRecord> { return this.run(() => this.files.create(input)); }
   @Remote('update')
-  update(taskId: string, changes: TaskChanges, expectedVersion: string): Promise<TaskRecord> { return this.run(() => this.files.update(taskId, changes, expectedVersion)); }
+  update(code: string, changes: TaskChanges, expectedVersion: string): Promise<TaskRecord> { return this.run(() => this.files.update(code, changes, expectedVersion)); }
   @Remote('removeTask')
-  removeTask(taskId: string, expectedVersion: string): Promise<string[]> { return this.run(() => this.files.remove(taskId, expectedVersion)); }
+  removeTask(code: string, expectedVersion: string): Promise<string[]> { return this.run(() => this.files.remove(code, expectedVersion)); }
   @Remote('attachment')
-  attachment(taskId: string, href: string): Promise<Attachment> { return this.run(() => this.files.attachment(taskId, href)); }
+  attachment(code: string, href: string): Promise<Attachment> { return this.run(() => this.files.attachment(code, href)); }
+  /** A grant for a local Session ID does not confer access to a foreign host. */
+  private canAccess(binding: MainSessionBinding): boolean {
+    return this.ctx.remoteAccess.allows(binding.local
+      ? { kind: 'session', id: binding.sessionId as SessionId }
+      : { kind: 'global' });
+  }
   @Remote('bindings')
-  bindings(taskId?: string): Promise<TaskSessionBinding[]> {
-    return this.run(async () => (await this.files.bindings(taskId)).filter(binding => this.ctx.remoteAccess.allows({ kind: 'session', id: binding.sessionId as SessionId })));
+  bindings(code?: string): Promise<MainSessionBinding[]> {
+    return this.run(async () => (await this.files.mainSessions(code)).filter(binding => this.canAccess(binding)));
   }
   @Remote({ name: 'bind', resources: { session: sessionResource } })
-  bind(taskId: string, sessionId: string): Promise<void> { return this.run(() => this.files.bind(taskId, sessionId)); }
+  bind(code: string, sessionId: string): Promise<void> {
+    return this.run(async () => {
+      const controller = this.ctx.get('sessionController') as Controller | undefined;
+      await checkBindingTarget(controller, sessionId, this.lifetime.signal, () => archivedSessionIds(this.ctx));
+      await this.files.bindMain(code, sessionId, previous => this.canAccess(previous));
+    });
+  }
   @Remote({ name: 'unbind', resources: { session: sessionResource } })
-  unbind(taskId: string, sessionId: string): Promise<void> { return this.run(() => this.files.unbind(taskId, sessionId)); }
-  @Remote({ name: 'touch', resources: { session: touchedSession } })
-  touch(sessionId: string): Promise<boolean> { return this.run(() => this.files.touch(sessionId)); }
+  unbind(code: string, sessionId: string): Promise<void> { return this.run(() => this.files.unbindMain(code, sessionId)); }
   @Remote({ mode: 'stream' })
   async *watch(signal: AbortSignal): AsyncIterable<TaskmdChange> {
     await this.initialized;

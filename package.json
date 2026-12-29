@@ -1,6 +1,6 @@
 {
   "name": "@homily/taskmd",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "bin": { "dshctl": "./lib/dshctl.js" },
   "private": false,
   "description": "DSH Home task outline, Markdown and Agent conversations",
@@ -31,9 +31,11 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:dsh": "node scripts/build.mjs --dsh-only",
     "typecheck": "tsc --noEmit",
+    "typecheck:dsh": "tsc --project tsconfig.dsh.json",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
-    "prepublishOnly": "node scripts/build.mjs"
+    "prepublishOnly": "node scripts/build.mjs --dsh-only"
   },
   "dsh": {
     "bundle": {

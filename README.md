@@ -1,6 +1,6 @@
 # taskmd
 
-DSH Home 中的任务大纲与关联会话。点击有会话的任务直接进入最近的会话，无会话的任务打开正文。任务只有「归档 / 未归档」两种可见性，不记录待办、进行中、已完成这类状态；Agent 跑没跑由 DSH 的会话状态显示，两者互不写入。
+在 DSH 的 Home 中管理 Markdown 任务。每个任务可以指定一个主会话。点击任务可直达当前 Profile 的有效主会话，点「资料」随时查看或编辑正文。没有主会话、主会话不可达或属于另一个 Profile 时，点击任务只打开资料。
 
 ## 安装与更新
 
@@ -12,11 +12,25 @@ DSH Home 中的任务大纲与关联会话。点击有会话的任务直接进�
 2. 用插件 UI 或 `taskmd` Agent 工具创建任务；任务就是一个文件夹。
 3. 任务正文是文件夹里的 `README.md`，可用编辑器或文件工具直接改；UI 会监听变化、保留草稿，冲突时显示磁盘上的最新正文。
 4. 用 `dshctl` 从本机命令行创建、跟进或读取 DSH 会话，见下文。
-5. 任务关联在输入框工具行里完成：权限选择右边的「关联任务」按钮打开任务列表，可搜索、选择、改绑或解除关联，会话开始后同样可用。新会话选择任务时还会把三行任务 Prompt（标题、任务目录、「请先阅读该目录下的 README.md 与其中的材料」）填入原生输入框供编辑，不自动发送、不创建第二个 Session；已有内容的输入框不会被覆盖。已有其他关联时可直接改绑。
+5. 在输入框点「关联任务」，选已有任务或输入标题新建并关联。新会话和已有对话都会预填主会话 Prompt，检查并补充需求后手动发送。
+
+## 主会话 Prompt
+
+- **新建任务。** 发送预填内容和具体需求后，Agent 会按指导为新任务初始化摘要与正文。
+- **接手已有任务。** 可以先说「把刚才的讨论建成任务」，拿到代号与链接后再手动关联。预填内容会引导 Agent 先读任务材料，再按已有决策继续推进、维护证据与准备交接。
+- **预填和补填。** 在输入框、会话侧栏和任务资料里指定或替换主会话都会触发预填。目标输入框尚未挂载时，在本页下次打开该会话时核对关联后填入，刷新页面会取消待填请求。若正在输入、有选区或无法安全替换旧提示，保留原稿。点输入框里的任务代号，选择「填入主会话 Prompt」可随时补填。已发送的历史不变。CLI 和 Agent 工具只更新关联。
+- **修改模板。** DSH 的 taskmd 插件配置项 `mainSessionPrompt` 支持 `{{code}}`、`{{title}}`、`{{path}}`，分别插入代号、标题、任务目录。留空使用默认模板。模板按 Profile 配置，修改只影响此后的预填。
+
+## 指定或更换主会话
+
+- 本机的 DSH Web、Desktop 指向同一任务目录时共用关联。每项任务最多有一个主会话，每个会话最多关联一项任务。不同 Profile 即使使用相同会话 ID，也会分别识别。
+- 任务大纲和侧栏显示主会话所属的 Profile。本端显示会话状态，其他 Profile 的会话只显示「仅资料」。会话失效、已归档或暂时不可达时，原关联仍然可见，可以手动更换。
+- 在目标会话中选择任务，或在任务资料中指定本端会话，立即生效。比如将 T7 从会话 A 改绑到会话 B，T7 就指向 B。如果 B 原来关联 T8，T8 同时解除关联。多个窗口操作时以最后一次成功写入为准。
+- Fork 出来的会话默认没有任务。更换主会话、解除关联以及归档任务都保留原对话和消息。通过任务面板归档时会解除该任务自己的关联，恢复时需重新指定。
 
 ## 任务文件
 
-一个任务是一个目录，同名冲突时目录名追加 `--<短ID>`。顶层任务在 `<Home>/<tasksDirectory>/<标题>`；子任务的整个目录直接放进父任务目录，逐层嵌套：
+一个任务是一个目录，同名冲突时目录名追加 `--<代号>`。顶层任务在 `<Home>/<tasksDirectory>/<标题>`；子任务的整个目录直接放进父任务目录，逐层嵌套：
 
 ```
 tasks/
@@ -27,29 +41,27 @@ tasks/
       README.md
 ```
 
-身份以目录内 `.task.json` 的完整 `id` 为准：
+`.task.json` 中唯一必填的字段是 `code`，在当前任务根目录下忽略大小写唯一。手工创建时最简可写 `{"code":"T7"}`，排序默认 0，归档默认关闭。插件写入示例如下。
 
 ```json
 {
-  "taskmd": 1,
-  "id": "0f4c…",
-  "parent": null,
+  "code": "T7",
   "order": 0,
   "archived": false,
   "summary": "可选：一句话摘要"
 }
 ```
 
-- 正文是目录内的 `README.md`；没有正文时不创建该文件。目录名就是标题，重命名目录即改标题，`id`、父子关系和 Session 关联不变。
+- 在任务面板修改代号，关联会跟随新代号。直接编辑元数据前请先解绑，手动改号后重新绑定。缺号、重号会在文件提示里报告。重号任务及其子树暂不显示，修正后恢复。
+- 正文是目录内的 `README.md`。目录名就是标题，重命名目录不会改变关联。
 - 目录下的其他文件（脚本、数据、图片）都是任务材料；`.task.json` 只放元数据。
-- `parent` 表示大纲层级，不可引用不存在的父级或成环；同级按 `order`、标题排序。改父级会把任务目录整体搬到新父级目录下（改回顶层则搬回 `<tasksDirectory>/`），子任务随父目录一起移动。
-- 归档隐藏当前任务及其子树，可随时恢复；删除会把任务目录连同整个子树移到 `<Home>/<tasksDirectory>/deleted/`（重名时目录名追加短 ID），需二次确认，恢复时把目录移回任务目录即可。
-- 一个任务可关联多个 Session；一个 Session 在一个任务空间内最多绑定一个主任务，重新绑定会改绑。
+- 父子关系只看目录。工具的 `parent` 参数指定创建或移动的目标父目录，读取时由路径推导。父级改号不改子任务代号，移动任务目录时子树随之移动。同级按 `order`、标题、代号排序。
+- 归档隐藏当前任务及其子树，可随时恢复；删除会把任务目录连同整个子树移到 `<Home>/<tasksDirectory>/deleted/`（重名时目录名追加代号），需二次确认，恢复时把目录移回任务目录即可。
 - 附件用相对任务目录的路径引用，规范化后须留在 Home 内；支持安全图片/文本预览，附件上限 8 MiB，正文上限 1 MiB。
 
-`tasks/` 下只有带 `.task.json` 的非隐藏目录才会被识别为任务；扫描严格只读，不会为缺少 `.task.json` 的目录自动补写元数据，避免云盘多端同步时在空目录窗口抢写冲突副本。手工创建任务请通过 UI / Agent 工具，或先写入包含完整 `id` 的 `.task.json`；嵌套目录同样只有带 `.task.json` 时才算子任务，其余都是父任务的普通材料。目录中出现 `.task (1).json`、`.sync-conflict-*.json` 等同步冲突副本时，扫描会在「文件提示」中告警，请先手动合并或清理冲突副本。不读旧的 `<标题>--<短ID>.md` 文件。
+`tasks/` 下只有带 `.task.json` 的非隐藏目录才会被识别为任务；扫描严格只读，不会为缺少 `.task.json` 的目录自动补写元数据，避免云盘多端同步时在空目录窗口抢写冲突副本。手工创建任务请通过 UI / Agent 工具，或先写入包含唯一 `code` 的 `.task.json`；嵌套目录同样只有带 `.task.json` 时才算子任务，其余都是父任务的普通材料。目录中出现 `.task (1).json`、`.sync-conflict-*.json` 等同步冲突副本时，扫描会在「文件提示」中告警，请先手动合并或清理冲突副本。
 
-Home 设置与 Session 绑定保存在当前 DSH profile 的 `data/taskmd/` 本机 JSON。更新/删除需 `expectedVersion`，冲突后重读并合并。
+Home 设置仍保存在当前 DSH Profile 的 `data/taskmd/`。从 0.17 起，DSH 主会话关联单独保存在本机 `~/.taskmd/main-sessions.json`，按任务根目录的真实路径隔离。首次关联时写入，不读取或迁移旧的 `bindings.json`。旧 AGY 尚未适配新版元数据，升级前请勿用它编辑新版任务。更新或删除任务时用 `expectedVersion` 检查冲突。
 
 ## 本机会话 CLI
 
@@ -77,7 +89,7 @@ printf '%s\n' '请列出还没验证的假设' | dshctl ask --session SID --prom
 
 `ask` 和 `create` 新建会话时，`--workspace-id ID` 优先于 `--cwd DIR`，同时传入时使用工作区的目录。仅传 `--cwd` 时沿用指定目录。两者都省略时，CLI 在选定的 profile 中按 taskmd Home 目录查找唯一匹配的工作区，用它的 ID 创建会话。Home 未配置或无法唯一匹配时会在创建前报错。续聊和恢复沿用原会话。
 
-新建时可选 `--task REF`、`--agent-preset NAME`、`--model PROVIDER/MODEL` 和配套的 `--reasoning-effort LEVEL`。默认不绑任务。`--request-id` 默认为新 UUID。每次新提问使用新 ID。派发一次后固定 profile，每片最多等 300 秒，默认持续等待。`--timeout` 限制派发回执后的等待和读取总秒数。
+新建时可选 `--task CODE`、`--agent-preset NAME`、`--model PROVIDER/MODEL` 和配套的 `--reasoning-effort LEVEL`。默认不绑任务。`--request-id` 默认为新 UUID。每次新提问使用新 ID。派发一次后固定 profile，每片最多等 300 秒，默认持续等待。`--timeout` 限制派发回执后的等待和读取总秒数。
 
 - `0` 表示已按 `requestId` 找到本轮用户消息、成功的 `turn/end` 和最终 `answer`。另返回 `profile`、`sessionId`、`sessionRef`、`baseSeq`、`lastSeq`、`status`、本轮 `userInstructions` 和尽力提取的 `touchedFiles`。`truncated` 表示内容已截断，长答案可用 `dshctl read SID --seq ANSWER_SEQ` 按 `answerSeq` 取回。
 - `2` 时把 `interaction` 转给用户在 DSH 处理。`124` 表示总等待超时。两者都不取消会话，执行返回的 `resume` 命令只等待和读取，不再发送。手工恢复要保留原 profile、请求 ID 和派发前的 **baseSeq**，不要改用 `lastSeq`。
@@ -115,7 +127,8 @@ fi
 ```
 
 - `--profile` 优先于 `DSH_PROFILE`。两者均未指定时优先连接 web，只有 web 的套接字不存在或拒绝连接时才尝试 desktop。多步协作建议固定 profile。仅使用当前系统用户可访问的 Unix socket `<profile>/data/taskmd/control.sock`（0600），同一系统账户下的本地进程有权读会话、发送消息和中断回合。不要转发该接口。
-- `create` 支持 `--agent-preset`、`--model provider/name` 和 `--reasoning-effort`，按 `meta` 中的可选值填写。省略提示词会创建空白会话。`bind <任务> <sid>` 可改绑，`unbind <任务> <sid>` 解除关联。任务可用 UUID、代号或目录路径，单段目录用 `./` 前缀。绑定不会自动注入任务正文。`fork <sid>` 复制至最近完成的回合并继承关联，`cancel <sid>` 中断当前回合。
+- `bind T7 SID` 指定主会话，`unbind T7 SID` 解除本端关联。所有任务参数只接受已保存的代号。`bind` 和带 `--task` 的新建操作都直接覆盖，回执用 `taskCode` 标识任务。`sessions --task T7` 仅返回当前 Profile 的会话。
+- `create` 省略提示词时会创建空白会话。`fork <sid>` 复制至最近完成的回合，子会话不继承关联。`cancel <sid>` 中断当前回合。
 - 创建和发送可用 `--request-id`。插件仅在本次加载期间保留最近 1024 条带标识的回执，重试会返回原游标。DSH 另按会话持久去重消息。丢失创建响应时应先查会话，部分成功的错误会带上 `sessionId`。请求体上限 1 MiB。
 - `wait` 使用 Host 原生等待，`--after-seq` 限定摘要范围。退出码 `0` 表示已空闲，`2` 表示等审批、提问或评审，`124` 表示超时，等待结束不会取消会话。其他错误返回 `1`。加 `--json` 时结果写标准输出，错误写标准错误。
 - `read` 默认读取全部对话。`--last` 只看最后一次最终回复，`--last-turn` 和 `--tail N` 按回合截取，`--after-seq N` 不含 N，`--seq N` 或 `--seq N..M` 包含端点。`--view compact` 加入工具摘要和已知文件，冷会话可能缺少仅由 shell 修改的文件。`--view full` 保留未截断事件，默认过滤思考块。`--include-thinking` 仅适用于 full。工具原文可能含敏感数据。无任务过滤的 `sessions` 对冷会话返回缓存游标（`cached`），精确增量同步使用 `read` 返回的 `lastSeq`。
@@ -126,10 +139,10 @@ fi
 
 | action | 用途 |
 | --- | --- |
-| `create` / `delete` | 创建任务 / 级联删除子树（`delete` 可省略 `expectedVersion`，省略时用当前文件哈希） |
+| `create` / `delete` | `parent` 用父任务代号，`code` 留空时自动分配。按 `code` 级联删除，省略 `expectedVersion` 时使用当前文件哈希 |
 | `configure` | 设置 Home 与相对任务目录 |
-| `bindings` / `bind` / `unbind` | 查询/修改本机会话关联 |
-| `attachment` | 读取任务中的相对附件 |
+| `bindings` / `bind` / `unbind` | 按 `code` 查询，或用 `code` 和 `sessionId` 直接绑定、解绑 |
+| `attachment` | 按 `code` 和相对路径 `href` 读取任务附件 |
 
 `read`、`update`、`list` 已从 Agent 工具中关闭（实现仍保留在核心与 UI remote，需要时再打开）。正文、`summary` 以及标题、层级、排序、归档等元数据都直接编辑任务目录里的文件；工具不隐式创建任务或向 Session 发消息。
 
@@ -142,9 +155,9 @@ fi
 ```bash
 pnpm install --frozen-lockfile
 pnpm typecheck
-pnpm build
+pnpm build:dsh
 pnpm test
 pnpm peers check
 ```
 
-构建生成 `lib/index.js`（Host）、`lib/dshctl.js`（CLI）和 `lib/client.js`（Client），随仓库分发；改源码后必须构建。Host 的 Cordis、DSH 协议与工具包，以及 Client 的 React、client-store 由宿主提供。发布流程见 [docs/publishing.md](docs/publishing.md)。
+`pnpm build:dsh` 只生成 DSH 使用的 `lib/index.js`（Host）、`lib/dshctl.js`（CLI）和 `lib/client.js`（Client）。完整的 `pnpm build` 还会重建 AGY 插件。Host 的 Cordis、DSH 协议与工具包，以及 Client 的 React、client-store 由宿主提供。发布流程见 [docs/publishing.md](docs/publishing.md)。

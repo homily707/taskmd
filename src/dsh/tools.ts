@@ -12,15 +12,14 @@ import type { TaskmdRemote } from './remote.js';
 export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
   return defineTool({
     name: 'taskmd',
-    description: 'Organize Home task folders and their DSH conversation links. Each task is a folder under tasksDirectory; a child task folder lives inside its parent task folder (with optional scripts, data, or README.md inside). Use this tool for create, delete, configure, attachment and Session binding operations.',
+    description: 'Manage Home tasks. When asked to turn a discussion into a task, create it with a title, summary and concise body. Return its code, title and a link to README.md. Creation leaves it unbound. Bind only on explicit request. Binding immediately replaces both previous associations. Only local sessions can open or unbind here.',
     parameters: {
       action: { type: 'string', required: true, enum: ['create', 'delete', 'configure', 'bindings', 'bind', 'unbind', 'attachment'] },
-      taskId: { type: 'string', description: 'Task ID for delete, bind, unbind or attachment.' },
       title: { type: 'string', description: 'Folder name / title of a new task.' },
-      code: { type: 'string', description: 'Optional unique short code for a new task (e.g. AM0, AM0.1). Auto-assigned when omitted.' },
+      code: { type: 'string', description: 'Task code (e.g. AM0, AM0.1). Required for bind, unbind, delete and attachment. Optional filter for bindings. Auto-assigned on create if omitted.' },
       summary: { type: 'string', description: 'Optional one-line digest of a new task.' },
-      body: { type: 'string', description: 'Optional README.md body inside the new task folder.' },
-      parent: { type: 'string', description: 'Optional parent ID when creating a task; the new folder is created inside the parent task folder.' },
+      body: { type: 'string', description: 'Optional README.md. Capture the goal, confirmed decisions and rationale, evidence links and next steps. Keep proposals distinct.' },
+      parent: { type: 'string', description: 'Optional parent task code. Creates the new folder inside the parent task folder.' },
       expectedVersion: { type: 'string', description: 'Optional for delete: the version you last read. If omitted, the tool uses the current task version.' },
       sessionId: { type: 'string', description: 'DSH Session ID to bind or unbind. Does not create or send a message.' },
       homeDirectory: { type: 'string', description: 'Existing absolute Home path for configure.' },
@@ -37,11 +36,16 @@ export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
       };
       let value: unknown;
       switch (args.action) {
-        case 'create': value = await api.create({ title: required(args.title, 'title'), body: args.body, parent: args.parent, summary: args.summary, ...(args.code !== undefined ? { code: args.code } : {}) }); break;
+        case 'create': {
+          value = await api.create({
+            title: required(args.title, 'title'), body: args.body, parent: args.parent, summary: args.summary, code: args.code,
+          });
+          break;
+        }
         case 'delete': {
-          const taskId = required(args.taskId, 'taskId');
-          const version = args.expectedVersion ?? (await api.read(taskId)).version;
-          value = { deleted: await api.removeTask(taskId, version) };
+          const code = required(args.code, 'code');
+          const version = args.expectedVersion ?? (await api.read(code)).version;
+          value = { deleted: await api.removeTask(code, version) };
           break;
         }
         case 'configure': {
@@ -49,10 +53,13 @@ export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
           value = { settings: state.settings, taskCount: state.tasks.length, diagnostics: state.diagnostics };
           break;
         }
-        case 'bindings': value = await api.bindings(args.taskId); break;
-        case 'bind': await api.bind(required(args.taskId, 'taskId'), required(args.sessionId, 'sessionId')); value = { bound: true }; break;
-        case 'unbind': await api.unbind(required(args.taskId, 'taskId'), required(args.sessionId, 'sessionId')); value = { unbound: true }; break;
-        case 'attachment': value = await api.attachment(required(args.taskId, 'taskId'), required(args.href, 'href')); break;
+        case 'bindings': value = await api.bindings(args.code); break;
+        case 'bind': await api.bind(required(args.code, 'code'), required(args.sessionId, 'sessionId')); value = { bound: true }; break;
+        case 'unbind': await api.unbind(required(args.code, 'code'), required(args.sessionId, 'sessionId')); value = { unbound: true }; break;
+        case 'attachment': {
+          value = await api.attachment(required(args.code, 'code'), required(args.href, 'href'));
+          break;
+        }
         default: throw new Error('Unknown taskmd action');
       }
       return JSON.parse(JSON.stringify(value));

@@ -9,21 +9,22 @@ import { collect, resumeCommand, type Receipt } from './ask.js';
 
 const help = `dshctl [--profile NAME] [--json] COMMAND
   meta
-  sessions [--task REF]
-  ask [--workspace-id ID] [--cwd DIR] [--task REF] [--agent-preset NAME]
+  sessions [--task CODE]
+  ask [--workspace-id ID] [--cwd DIR] [--task CODE] [--agent-preset NAME]
       [--model PROVIDER/MODEL [--reasoning-effort LEVEL]] PROMPT [--request-id KEY] [--timeout SECONDS]
   ask --session SID PROMPT [--request-id KEY] [--timeout SECONDS]
   ask --resume --session SID --after-seq BASE --request-id KEY [--timeout SECONDS]
-  create [--workspace-id ID] [--cwd DIR] [--task REF] [--agent-preset NAME]
+  create [--workspace-id ID] [--cwd DIR] [--task CODE] [--agent-preset NAME]
          [--model PROVIDER/MODEL [--reasoning-effort LEVEL]] [PROMPT] [--request-id KEY]
-  (bind | unbind) REF SID
+  (bind | unbind) CODE SID
   send SID PROMPT [--mode queue] [--request-id KEY]
   wait SID [--after-seq N] [--timeout SECONDS]  (default 300)
   read SID [--last | --last-turn | --tail N | --after-seq N | --seq N[..M]]
            [--view dialogue|compact|full] [--max-chars N] [--include-thinking (full only)]
   (cancel | fork) SID
 
-REF is a task UUID, code or directory (use ./ for ambiguous names).
+CODE is a stored task code (case-insensitive).
+Binding replaces any previous link for the task or session. Forks start unbound.
 PROMPT is --prompt TEXT or --prompt-file PATH (use - for stdin).
 New sessions use --workspace-id first, then --cwd, then the taskmd Home workspace.
 Try: dshctl ask --prompt 'Summarize this project' --json
@@ -59,8 +60,9 @@ function integer(value: string, min: number, label: string) {
   check(/^-?\d+$/.test(value) && Number.isSafeInteger(n) && n >= min, `${label} must be an integer >= ${min}`);
   return n;
 }
-function taskRef(value: string) {
-  return isValidTaskCode(value) || /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value) ? value : resolve(value);
+function taskCode(value: string) {
+  check(isValidTaskCode(value), 'Expected a stored task code, e.g. T7 or T7.1');
+  return value.trim();
 }
 
 function parse(argv: string[]) {
@@ -91,7 +93,7 @@ const transportGraceMs = 30_000;
 
 function buildCall({ name, params, values: v }: Command): Call {
   const sessions = '/v1/sessions';
-  const task = v.task && taskRef(v.task);
+  const task = v.task && taskCode(v.task);
   const sid = name === 'ask' ? v.session : params.at(-1);
   check(sid !== '.' && sid !== '..', 'Invalid session ID');
   const session = `${sessions}/${encodeURIComponent(sid ?? '')}`;
@@ -101,7 +103,7 @@ function buildCall({ name, params, values: v }: Command): Call {
     case 'meta': return { method: 'GET', path: '/v1/meta' };
     case 'sessions': return { method: 'GET', path: task ? `${sessions}?${new URLSearchParams({ task })}` : sessions };
     case 'bind': case 'unbind':
-      return { method: name === 'bind' ? 'POST' : 'DELETE', path: '/v1/bindings', body: { task: taskRef(params[0]), sessionId: sid } };
+      return { method: name === 'bind' ? 'POST' : 'DELETE', path: '/v1/bindings', body: { task: taskCode(params[0]), sessionId: sid } };
     case 'fork': case 'cancel': return { method: 'POST', path: `${session}/${name}` };
     case 'ask': case 'create': case 'send': {
       check(!v.prompt || !v['prompt-file'], 'Choose --prompt or --prompt-file');
@@ -257,10 +259,10 @@ async function ask(command: Command) {
       receipt = { profile, sessionId, requestId, baseSeq: ack.baseSeq };
     } catch (cause) {
       const error = cause as NodeJS.ErrnoException;
-      const details = cause instanceof CliError ? cause.details as { sessionId?: string; taskId?: string; bound?: boolean } | undefined : undefined;
+      const details = cause instanceof CliError ? cause.details as { sessionId?: string; taskCode?: string; bound?: boolean } | undefined : undefined;
       sessionId ??= details?.sessionId;
       throw new CliError(error.code ?? 'dispatch_error', error.message, { profile, requestId, sessionId,
-        taskId: details?.taskId, bound: details?.bound, hint: 'Check sessions and history before resending. The write was not retried.' });
+        taskCode: details?.taskCode, bound: details?.bound, hint: 'Check sessions and history before resending. The write was not retried.' });
     }
   }
   const result = await collect(receipt, timeoutMs, !!v.resume, call => invoke(receipt.profile, { method: 'GET', ...call }));

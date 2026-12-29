@@ -1,85 +1,176 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TaskRecord, TaskSessionBinding } from '../src/types.js';
-import { bindTaskToSession, taskPickerRows, type DraftActions } from '../src/ui/composer-task-pill.js';
+import { taskPickerRows } from '../src/ui/composer-task-pill.js';
+import { bindTaskToSession, MainSessionDrafts, type DraftActions } from '../src/ui/main-session-draft.js';
+import { mainSessionPrompt } from '../src/dsh/main-session-prompt.js';
+import { initialPrompt } from '../src/core/prompt.js';
 
 function record(id = 'task-1'): TaskRecord {
   return {
-    task: { id, title: 'Existing task', body: '## 目标\n保存进展', parent: null, archived: false, order: 0 },
+    task: { code: 'Am0.1', title: 'Existing task', body: '## 目标\n保存进展', parent: null, archived: false, order: 0 },
     version: 'v1', path: `/home/tasks/${id}`,
   };
 }
-function fixture(options: { draft?: string; bindings?: TaskSessionBinding[]; changed?: boolean; selected?: boolean } = {}) {
+function fixture(options: { changed?: boolean; selected?: boolean; draft?: string; locked?: boolean; previous?: TaskRecord; template?: string } = {}) {
   const edits: string[] = [];
   const bound: [string, string][] = [];
   const calls: string[] = [];
   const target = record();
+  const draft = options.draft ?? '';
   const editor: DraftActions = {
-    captureInsertion() { calls.push('capture'); return { start: 0, end: options.selected ? 3 : 0, draftRev: 3 }; },
-    insertText(text, span) { calls.push('insert'); assert.equal(span.draftRev, 3); if (options.changed) return false; edits.push(text); return true; },
+    captureInsertion() { calls.push('capture'); return { start: options.selected ? 0 : draft.length, end: draft.length, draftRev: 3 }; },
+    insertText(text, span) { calls.push('insert'); assert.equal(span.draftRev, 3); if (options.changed) return false; edits.push(draft.slice(0, span.start) + text + draft.slice(span.end)); return true; },
     persistDraft() { calls.push('persist'); },
   };
-  const port = { async readTask(id: string) { calls.push('read'); assert.equal(id, target.task.id); return target; } };
   const sessions = {
-    async bind(taskId: string, sessionId: string) { calls.push('bind'); bound.push([taskId, sessionId]); },
+    drafts: new MainSessionDrafts(),
+    async bind(...args: [string, string]) { calls.push('bind'); bound.push(args); },
   };
-  return { port, sessions, editor, calls, edits, bound, target, bindings: options.bindings ?? [] };
+  const detach = sessions.drafts.attach('session-1', {
+    actions: editor, read: () => ({ draft, plain: !options.locked, previous: options.previous, template: options.template }),
+  });
+  return { sessions, editor, calls, edits, bound, target, detach };
 }
 
-test('a blank Session binding inserts the task prompt without sending or creating a Session', async () => {
+test('a blank Session binds by stored code and inserts the main session prompt', async () => {
   const f = fixture();
-  const status = await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', f.target.task.id, '', { prompt: true });
+  const status = await bindTaskToSession(f.sessions, 'session-1', f.target);
   assert.equal(status, 'prompt-inserted');
-  assert.deepEqual(f.bound, [['task-1', 'session-1']]);
-  assert.match(f.edits[0]!, /任务目录：\/home\/tasks\/task-1/);
-  assert.doesNotMatch(f.edits[0]!, /保存进展/);
-  assert.deepEqual(f.calls, ['capture', 'read', 'bind', 'insert', 'persist']);
+  assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
+  assert.deepEqual(f.edits, [mainSessionPrompt(f.target)]);
+  assert.deepEqual(f.calls, ['capture', 'bind', 'insert', 'persist']);
 });
 
-test('an ongoing conversation only records the association', async () => {
+test('promoting an ongoing conversation appends the configured prompt without sending', async () => {
+  const f = fixture({ draft: 'draft in progress', template: '接手 {{code}}' });
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'prompt-inserted');
+  assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
+  assert.deepEqual(f.edits, ['draft in progress\n\n接手 Am0.1']);
+  assert.deepEqual(f.calls, ['capture', 'bind', 'insert', 'persist']);
+});
+
+test('a new task binds the returned code without reading the task or listing bindings', async () => {
   const f = fixture();
-  assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', 'draft in progress', { prompt: false }), 'bound');
-  assert.deepEqual(f.bound, [['task-1', 'session-1']]);
+  const create = async () => { f.calls.push('create'); return record('new-folder'); };
+  await bindTaskToSession(f.sessions, 'session-1', create);
+  assert.deepEqual(f.calls, ['capture', 'create', 'bind', 'insert', 'persist']);
+  assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
+  assert.match(f.edits[0]!, /\/home\/tasks\/new-folder/);
+});
+
+test('a directory mention does not prevent adding the actual prompt', async () => {
+  const f = fixture({ draft: 'my notes /home/tasks/task-1' });
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'prompt-inserted');
+  assert.equal(f.edits[0], `my notes /home/tasks/task-1\n\n${mainSessionPrompt(f.target)}`);
+});
+
+test('a session switch prevents cross-conversation draft edits', async () => {
+  const f = fixture();
+  const result = bindTaskToSession(f.sessions, 'session-1', f.target);
+  f.detach();
+  assert.equal(await result, 'draft-changed');
   assert.deepEqual(f.edits, []);
-  assert.deepEqual(f.calls, ['read', 'bind']);
 });
 
-test('existing user draft is preserved with a separator and task prompt at its caret', async () => {
-  const f = fixture();
-  assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', 'my notes', { prompt: true }), 'prompt-inserted');
-  assert.ok(f.edits[0]?.startsWith('\n\n任务：'));
-});
-
-test('rebinding a Session to another task replaces the association', async () => {
-  const f = fixture({ bindings: [{ taskId: 'another', sessionId: 'session-1', createdAt: '' }] });
-  assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', '', { prompt: true }), 'prompt-inserted');
-  assert.deepEqual(f.bound, [['task-1', 'session-1']]);
-});
-
-test('reopening a bound blank Session does not duplicate an injected prompt', async () => {
-  const f = fixture({ bindings: [{ taskId: 'task-1', sessionId: 'session-1', createdAt: '' }] });
-  assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', '任务目录：/home/tasks/task-1\nnotes', { prompt: true }), 'already-present');
+test('binding does not duplicate the full prompt with surrounding notes', async () => {
+  const f = fixture({ draft: mainSessionPrompt(record()) + '\nnotes' });
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'already-present');
   assert.deepEqual(f.edits, []);
   assert.equal(f.calls.includes('insert'), false);
 });
 
 test('concurrent edits prevent prompt injection but do not erase the bound Session', async () => {
   const f = fixture({ changed: true });
-  assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', '', { prompt: true }), 'draft-changed');
-  assert.deepEqual(f.bound, [['task-1', 'session-1']]);
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'draft-changed');
+  assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
   assert.equal(f.calls.includes('persist'), false);
 });
 
 test('selected text is never replaced by a prompt', async () => {
-  const f = fixture({ selected: true });
-  assert.equal(await bindTaskToSession(f.port, f.sessions, f.editor, 'session-1', 'task-1', 'user selection', { prompt: true }), 'draft-changed');
+  const f = fixture({ selected: true, draft: 'user selection' });
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'draft-changed');
   assert.equal(f.calls.includes('insert'), false);
   assert.equal(f.bound.length, 1);
 });
 
+test('an existing binding can refill or upgrade a legacy draft without binding again', () => {
+  const f = fixture({ draft: initialPrompt(record()) });
+  assert.equal(f.sessions.drafts.capture('session-1')?.(f.target), 'prompt-inserted');
+  assert.deepEqual(f.edits, [mainSessionPrompt(f.target)]);
+  assert.deepEqual(f.bound, []);
+});
+
+test('rebinding swaps the previous untouched prompt', async () => {
+  const old = record('old'); old.task.code = 'Old';
+  const f = fixture({ draft: mainSessionPrompt(old), previous: old });
+  await bindTaskToSession(f.sessions, 'session-1', f.target);
+  assert.deepEqual(f.edits, [mainSessionPrompt(f.target)]);
+});
+
+test('a locked composer or failed bind cannot write a draft', async () => {
+  const f = fixture({ locked: true });
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'draft-changed');
+  assert.deepEqual(f.calls, ['bind']);
+  const g = fixture();
+  g.sessions.bind = async () => { throw new Error('denied'); };
+  await assert.rejects(bindTaskToSession(g.sessions, 'session-1', g.target), /denied/);
+  assert.deepEqual(g.calls, ['capture']);
+});
+
+test('assigning another session waits for that session, verifies the owner and fills only once', async () => {
+  const f = fixture();
+  const drafts = f.sessions.drafts;
+  assert.equal(await bindTaskToSession(f.sessions, 'other', f.target), 'deferred');
+  assert.equal(drafts.resume('session-1', f.target), undefined);
+  assert.deepEqual(f.calls, ['bind']);
+  drafts.attach('other', { actions: f.editor, read: () => ({ plain: true, draft: '' }) });
+  assert.equal(drafts.resume('other', f.target, '您好 {{code}}'), 'prompt-inserted');
+  assert.equal(drafts.resume('other', f.target), undefined);
+  assert.deepEqual(f.edits, ['您好 Am0.1']);
+  drafts.defer('other', 'OLD', f.target.path);
+  assert.equal(drafts.resume('other', f.target), undefined);
+  drafts.defer('other', 'Am0.1', f.target.path);
+  drafts.forget('other', 'Am0.1');
+  assert.equal(drafts.resume('other', f.target), undefined);
+  assert.equal(f.edits.length, 1);
+});
+
+test('rebinding T10 to T1 replaces only the exact old block and keeps handwritten notes', async () => {
+  const old = record('old'); old.task.code = 'T10';
+  const f = fixture({ draft: 'notes\n\n接手 T10\nkeep me', previous: old, template: '接手 {{code}}' });
+  f.target.task.code = 'T1';
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'prompt-inserted');
+  assert.deepEqual(f.edits, ['notes\n\n接手 T1\nkeep me']);
+});
+
+test('an ambiguous previous prompt or caret inside it leaves the draft alone', async () => {
+  const old = record('old'); old.task.code = 'Old';
+  const f = fixture({ draft: mainSessionPrompt(old), previous: old });
+  f.editor.captureInsertion = () => ({ start: 3, end: 3, draftRev: 3 });
+  assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'conflicting-prompt');
+  assert.deepEqual(f.edits, []);
+});
+
+test('deferred insertion preserves typing during owner reads, and ignores another Home', async () => {
+  const f = fixture();
+  const drafts = f.sessions.drafts;
+  let draft = '';
+  const attach = () => drafts.attach('s', { actions: f.editor, read: () => ({ plain: true, draft }) });
+  await bindTaskToSession(f.sessions, 's', f.target);
+  const detach = attach();
+  draft = 'already typing';
+  assert.equal(drafts.resume('s', f.target), 'draft-changed');
+  detach();
+  await bindTaskToSession(f.sessions, 's', f.target);
+  attach();
+  assert.equal(drafts.resume('s', { ...f.target, path: '/another/home' }), undefined);
+  assert.deepEqual(f.edits, []);
+});
+
 test('composer task picker lists each parent with its own children in outline order', () => {
   const task = (id: string, title: string, parent: string | null, order: number, summary?: string): TaskRecord => ({
-    task: { id, title, parent, order, archived: false, body: '', code: id.toUpperCase(), summary },
+    task: { code: id, title, parent, order, archived: false, body: '', summary },
     version: 'v1',
     path: `/home/tasks/${id}`,
   });
@@ -89,14 +180,14 @@ test('composer task picker lists each parent with its own children in outline or
     task('t1.2', 'T1.2', 't1', 1), task('ob.2', 'OB.2', 'ob', 1),
     task('ob.3', 'OB.3', 'ob', 2), task('t1.3', 'T1.3', 't1', 2),
   ];
-  assert.deepEqual(taskPickerRows(records).map(row => row.task.id), [
+  assert.deepEqual(taskPickerRows(records).map(row => row.task.code), [
     'ob', 'ob.1', 'ob.2', 'ob.3', 't1', 't1.1', 't1.2', 't1.3',
   ]);
-  assert.deepEqual(taskPickerRows(records, 'T1.2').map(row => row.task.id), ['t1', 't1.2']);
-  assert.deepEqual(taskPickerRows([task('a', 'A', null, 0, 'find me')], 'find me').map(row => row.task.id), ['a']);
+  assert.deepEqual(taskPickerRows(records, 'T1.2').map(row => row.task.code), ['t1', 't1.2']);
+  assert.deepEqual(taskPickerRows([task('a', 'A', null, 0, 'find me')], 'find me').map(row => row.task.code), ['a']);
 });
 
-test('pill shows the bound task title and falls back to the picker label', async () => {
+test('pill resolves the stored code, ignoring directory names and remote namesakes', async () => {
   const { createElement } = await import('react');
   const { act, create } = await import('react-test-renderer');
   const { ComposerTaskPill } = await import('../src/ui/composer-task-pill.js');
@@ -107,7 +198,7 @@ test('pill shows the bound task title and falls back to the picker label', async
     tasks: [record('a')],
     diagnostics: [],
   };
-  const port = { getState: async () => state, readTask: async () => record(), createTask: async () => record(), subscribe: () => () => {} };
+  const port = { getState: async () => state, subscribe: () => () => {} };
   const mount = async (bindings: TaskSessionBinding[]) => {
     const sessions = { list: async () => bindings, bind: async () => {}, unbind: async () => {}, open: async () => {}, workspaces: async () => [] };
     let view!: import('react-test-renderer').ReactTestRenderer;
@@ -119,5 +210,8 @@ test('pill shows the bound task title and falls back to the picker label', async
     return label;
   };
   assert.equal(await mount([]), '关联任务');
-  assert.equal(await mount([{ taskId: 'a', sessionId: 'session-1', createdAt: '' }]), 'Existing task');
+  // A missing code can still be unbound. Never match it to a directory name.
+  assert.equal(await mount([{ taskId: 'a', sessionId: 'session-1' }]), 'a');
+  assert.equal(await mount([{ taskId: 'Am0.1', sessionId: 'session-1', local: false }]), '关联任务');
+  assert.equal(await mount([{ taskId: 'Am0.1', sessionId: 'session-1' }]), 'Am0.1 · Existing task');
 });

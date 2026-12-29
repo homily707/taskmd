@@ -69,12 +69,12 @@ test('profile discovery prefers web, falls back to desktop and honors explicit s
 test('create and send preserve prompts, cwd, model, task and request keys', async t => {
   const { root, calls, listen, run } = await fixture(t);
   await listen('desktop', () => ({ sessionId: 's', baseSeq: -1 }));
-  const created = await run(['create', '--json', '--cwd', '..', '--task', './任务 A', '--model', 'p/org/m', '--reasoning-effort', 'high',
+  const created = await run(['create', '--json', '--cwd', '..', '--task', 'Task-A', '--model', 'p/org/m', '--reasoning-effort', 'high',
     '--request-id', 'once', '--agent-preset', 'agent', '--prompt-file', '-'], '', '你好\nline two\n');
   assert.equal(created.code, 0, created.err);
   assert.deepEqual(JSON.parse(created.out), { sessionId: 's', baseSeq: -1 });
   assert.deepEqual(calls[0], { method: 'POST', path: '/v1/sessions', query: {}, body: {
-    task: resolve('任务 A'), cwd: resolve('..'), model: { provider: 'p', model: 'org/m', reasoningEffort: 'high' },
+    task: 'Task-A', cwd: resolve('..'), model: { provider: 'p', model: 'org/m', reasoningEffort: 'high' },
     idempotencyKey: 'once', agentPreset: 'agent', prompt: '你好\nline two\n',
   } });
   const file = join(root, 'prompt');
@@ -140,16 +140,15 @@ test('missing, unmatched and ambiguous Home never issue a write', async t => {
 
 test('task filters, bindings and session actions use the right HTTP verbs and paths', async t => {
   const { calls, listen, run } = await fixture(t);
-  await listen('web', () => ({ sessions: [{ sessionId: 's', state: 'running', lastSeq: 42 }] }));
-  const uuid = '44a690b0-fb28-4961-967f-37e8ecbe03ab';
-  assert.match((await run(['sessions', '--task', 'tasks/a & b'])).out, /sessionId=s.*lastSeq=42/);
-  assert.deepEqual(calls[0].query, { task: resolve('tasks/a & b') });
-  for (const args of [['bind', 'T7', 's'], ['unbind', uuid, 's'], ['fork', 's'], ['cancel', 's']]) {
+  await listen('web', () => ({ sessions: [{ sessionId: 's', taskCode: 'T7', state: 'running', lastSeq: 42 }] }));
+  assert.match((await run(['sessions', '--task', 't7'])).out, /sessionId=s.*taskCode=T7.*lastSeq=42/);
+  assert.deepEqual(calls[0].query, { task: 't7' });
+  for (const args of [['bind', 'T7', 's'], ['unbind', 't7', 's'], ['fork', 's'], ['cancel', 's']]) {
     assert.equal((await run(args)).code, 0);
   }
   assert.deepEqual(calls.map(c => [c.method, c.path, c.body]), [
     ['GET', '/v1/sessions', undefined], ['POST', '/v1/bindings', { task: 'T7', sessionId: 's' }],
-    ['DELETE', '/v1/bindings', { task: uuid, sessionId: 's' }], ['POST', '/v1/sessions/s/fork', undefined], ['POST', '/v1/sessions/s/cancel', undefined],
+    ['DELETE', '/v1/bindings', { task: 't7', sessionId: 's' }], ['POST', '/v1/sessions/s/fork', undefined], ['POST', '/v1/sessions/s/cancel', undefined],
   ]);
 });
 
@@ -197,6 +196,7 @@ test('invalid command combinations fail locally and return structured errors', a
   await listen('desktop', () => ({}));
   for (const args of [['read', 's', '--seq', '3..2'], ['read', 's', '--tail', '1', '--last'], ['read', 's', '--include-thinking'],
     ['send', 's'], ['send', 's', '--prompt', 'a', '--prompt-file', '-'], ['create', '--cwd', '.', '--model', 'm'],
+    ['sessions', '--task', 'tasks/a'], ['bind', '44a690b0-fb28-4961-967f-37e8ecbe03ab', 's'], ['create', '--task', './T7'],
     ['create', '--workspace-id', ''], ['fork', 's', '--task', 'T7'], ['meta', '--profile', '../other']]) {
     const r = await run([...args, '--json']);
     assert.equal(r.code, 1, args.join(' '));

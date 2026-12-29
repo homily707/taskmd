@@ -3,22 +3,22 @@ import type { Attachment } from '../types.js';
 import type { TaskPort } from './port.js';
 import { failure } from './shared.js';
 
-function AttachmentView({ href, label, image, taskId, port }: { href: string; label: string; image: boolean; taskId: string; port: TaskPort }) {
+function AttachmentView({ href, label, image, taskCode, port }: { href: string; label: string; image: boolean; taskCode: string; port: TaskPort }) {
   const [attachment, setAttachment] = useState<Attachment>();
   const [error, setError] = useState('');
   const [opened, setOpened] = useState(image);
   useEffect(() => {
     if (!opened) return;
     let active = true;
-    void port.readAttachment(taskId, href).then(value => { if (active) setAttachment(value); }, cause => { if (active) setError(failure(cause)); });
+    void port.readAttachment(taskCode, href).then(value => { if (active) setAttachment(value); }, cause => { if (active) setError(failure(cause)); });
     return () => { active = false; };
-  }, [port, taskId, href, opened]);
+  }, [port, taskCode, href, opened]);
   const content = attachment?.dataUrl ? <img src={attachment.dataUrl} alt={label} loading="lazy" /> : attachment?.content !== undefined ? <code className="taskmd-attachment-text" tabIndex={0} role="region" aria-label={label}>{attachment.content}</code> : <span>{error || '正在读取附件…'}</span>;
   return image ? content : <span className="taskmd-attachment"><button onClick={() => setOpened(value => !value)} aria-expanded={opened}>{label}</button>{opened && content}</span>;
 }
 
 /** Markdown is rendered as React text nodes; raw HTML and executable URLs stay inert. */
-export function MarkdownPreview({ text, taskId, port }: { text: string; taskId?: string; port?: TaskPort }) {
+export function MarkdownPreview({ text, taskCode, port }: { text: string; taskCode?: string; port?: TaskPort }) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let index = 0;
@@ -40,7 +40,7 @@ export function MarkdownPreview({ text, taskId, port }: { text: string; taskId?:
         const label = link?.[2] ?? token;
         const relative = !!href && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href);
         if (/^https?:\/\//i.test(href)) result.push(image ? <img key={`i${key++}`} src={href} alt={label} loading="lazy" /> : <a key={`l${key++}`} href={href} target="_blank" rel="noreferrer">{label}</a>);
-        else if (relative && taskId && port) result.push(<AttachmentView key={`${taskId}:${href}:${key++}`} href={href} label={label} image={image} taskId={taskId} port={port} />);
+        else if (relative && taskCode && port) result.push(<AttachmentView key={`${taskCode}:${href}:${key++}`} href={href} label={label} image={image} taskCode={taskCode} port={port} />);
         else result.push(label);
       }
       cursor = match.index! + token.length;

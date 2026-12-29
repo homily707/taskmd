@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { resolveTaskCodes, taskCodeKey } from '../core/codes.js';
+import { isValidTaskCode } from '../core/codes.js';
+import { assertSessionId } from '../core/bindings.js';
 import type { TaskFiles } from '../core/files.js';
 import { TaskError } from '../types.js';
 import { assistantText, readHistory } from './history.js';
@@ -34,6 +35,22 @@ export interface Services {
   validateModel(model: Model): Promise<unknown>;
   changes(sessionId: string, seq: number): readonly { path: string }[] | undefined;
   interaction(sessionId: string): { kind: string; summary: string } | undefined;
+}
+
+/** Validate a pasted ID against this profile before releasing either existing owner. */
+export async function checkBindingTarget(
+  controller: Pick<Controller, 'state'> | undefined, sessionId: string, signal: AbortSignal,
+  archivedSessionIds?: () => readonly string[],
+): Promise<void> {
+  assertSessionId(sessionId);
+  if (!controller) throw new TaskError('service_unavailable', '暂时无法核对本端会话，请稍后重试。');
+  try { await controller.state({ sessionId }, signal); }
+  catch {
+    signal.throwIfAborted();
+    throw new TaskError('session_unavailable', '找不到该会话或暂时无法访问，请核对本端会话 ID。');
+  }
+  signal.throwIfAborted();
+  if (archivedSessionIds?.().includes(sessionId)) throw new TaskError('session_archived', '该会话已归档，请先恢复或选择其他会话。');
 }
 
 function invalid(message: string): never { throw new TaskError('invalid_request', message); }
@@ -74,15 +91,10 @@ function integer(raw: string) {
 function checkQuery(params: URLSearchParams, ...keys: string[]) {
   for (const name of params.keys()) if (!keys.includes(name) || params.getAll(name).length !== 1) invalid(`Unexpected or repeated parameter: ${name}`);
 }
-async function resolveTask(files: TaskFiles, ref: string) {
-  const { tasks } = await files.state();
-  const codes = resolveTaskCodes(tasks.map(r => r.task));
-  const path = isAbsolute(ref) ? await realpath(ref) : undefined;
-  const matches = tasks.filter(r => path ? r.path === path : r.task.id === ref.toLowerCase() || taskCodeKey(codes.get(r.task.id)!) === taskCodeKey(ref));
-  if (matches.length > 1) throw new TaskError('ambiguous_task', `Multiple tasks match ${ref}. Use a UUID or path.`);
-  if (!matches.length) throw new TaskError('task_not_found', `Unknown task: ${ref}`);
-  const { task: { id, title } } = matches[0];
-  return { id, title, code: codes.get(id), path: matches[0].path };
+async function resolveTask(files: TaskFiles, code: string) {
+  if (!isValidTaskCode(code)) invalid('Expected a stored task code.');
+  const { task, path } = await files.resolveCode(code);
+  return { code: task.code, title: task.title, path, ...(task.archived ? { archived: true } : {}) };
 }
 function header(row?: Summary) {
   const values = row?.projections?.values;
@@ -138,7 +150,9 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
     const { cwd, workspaceId, model, agentPreset, task, prompt } = input;
     if (!!cwd === !!workspaceId) invalid('Specify exactly one of cwd and workspaceId.');
     if (cwd && (!isAbsolute(cwd) || !(await stat(cwd)).isDirectory())) invalid('Expected an absolute directory.');
-    const taskId = task && (await resolveTask(files, task)).id;
+    const target = task ? await resolveTask(files, task) : undefined;
+    const taskCode = target?.code;
+    if (target?.archived) throw new TaskError('task_archived', '该任务已归档，请先恢复任务。');
     if (model) {
       const match = (await services.models()).find(m => m.provider === model.provider && m.model === model.model);
       if (!match || (model.reasoningEffort && !match.efforts.includes(model.reasoningEffort))) {
@@ -157,17 +171,17 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
         if ('error' in result) throw result.error;
         result.agent.model.select(model);
       }
-      if (taskId) { await files.bind(taskId, sessionId); bound = true; }
-      return { ...await submit(sessionId, prompt, input.idempotencyKey ?? randomUUID(), signal), taskId, bound };
+      if (taskCode) { await files.bindMain(taskCode, sessionId); bound = true; }
+      return { ...await submit(sessionId, prompt, input.idempotencyKey ?? randomUUID(), signal), taskCode, bound };
     } catch (error) {
       sessionId ??= (error as { details?: Session }).details?.sessionId;
       if (!sessionId) throw error;
-      throw new TaskError('partially_applied', `Session ${sessionId} created. Inspect it before retrying. ${String(error)}`, { sessionId, taskId, bound });
+      throw new TaskError('partially_applied', `Session ${sessionId} created. Inspect it before retrying. ${String(error)}`, { sessionId, taskCode, bound });
     }
   }
-  async function sessions(ref: string | null, signal: AbortSignal) {
-    const task = ref === null ? undefined : await resolveTask(files, ref);
-    const bindings = new Map((await files.bindings(task?.id)).map(b => [b.sessionId, b.taskId]));
+  async function sessions(code: string | null, signal: AbortSignal) {
+    const task = code === null ? undefined : await resolveTask(files, code);
+    const bindings = new Map((await files.mainSessions(task?.code)).filter(b => b.local).map(b => [b.sessionId, b.code]));
     const archived = new Set(services.archivedSessionIds?.() ?? []);
     const { items } = await controller.list({}, signal);
     const result = [];
@@ -179,13 +193,13 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
       const current = task || row.agentAvailable || row.running
         ? status(sessionId, await controller.state({ sessionId }, signal))
         : { live: false, state: 'idle', lastSeq: row.projections?.asOfSeq ?? null, cached: true };
-      result.push({ sessionId, taskId: bindings.get(sessionId), updatedAt, ...(row.blank ? { blank: true } : {}), ...header(row), ...current });
+      result.push({ sessionId, taskCode: bindings.get(sessionId), updatedAt, ...(row.blank ? { blank: true } : {}), ...header(row), ...current });
       bindings.delete(sessionId);
     }
     if (task) {
-      for (const [sessionId, taskId] of bindings) {
+      for (const [sessionId, taskCode] of bindings) {
         if (archived.has(sessionId)) continue;
-        result.push({ sessionId, taskId, state: 'unavailable', live: false });
+        result.push({ sessionId, taskCode, state: 'unavailable', live: false });
       }
     }
     return { task, sessions: result };
@@ -226,14 +240,14 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
     if (pathname === '/v1/bindings' && (method === 'POST' || method === 'DELETE')) {
       const input = fields(body, 'task', 'sessionId');
       const sessionId = session(input.sessionId);
-      const taskId = (await resolveTask(files, text(input.task, 'task'))).id;
+      const taskCode = (await resolveTask(files, text(input.task, 'task'))).code;
       if (method === 'POST') {
-        await controller.state({ sessionId }, signal);
-        await files.bind(taskId, sessionId);
-        return { sessionId, taskId, bound: true };
+        await checkBindingTarget(controller, sessionId, signal, services.archivedSessionIds);
+        await files.bindMain(taskCode, sessionId);
+        return { sessionId, taskCode, bound: true };
       }
-      await files.unbind(taskId, sessionId);
-      return { sessionId, taskId, unbound: true };
+      await files.unbindMain(taskCode, sessionId);
+      return { sessionId, taskCode, unbound: true };
     }
     const match = /^\/v1\/sessions\/([^/]+)\/(messages|wait|fork|cancel)$/.exec(pathname);
     if (!match) invalid('Unknown endpoint.');
@@ -242,7 +256,7 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
       case 'GET messages': {
         const history = await readHistory(controller, sessionId, params, signal, seq => services.changes(sessionId, seq));
         const row = history.view === 'compact' ? (await controller.list({}, signal)).items.find(s => s.sessionId === sessionId) : undefined;
-        return { profile: services.profile, sessionId, taskId: await files.taskForSession(sessionId), ...header(row), ...history };
+        return { profile: services.profile, sessionId, taskCode: await files.mainTaskCode(sessionId), ...header(row), ...history };
       }
       case 'POST messages': {
         const message = fields(body, 'prompt', 'mode', 'idempotencyKey');
@@ -257,10 +271,8 @@ export function controlHandler(files: TaskFiles, services: Services): Handler {
       }
       case 'POST fork': {
         fields(body);
-        const taskId = await files.taskForSession(sessionId);
         const child = await controller.fork({ sessionId });
-        if (taskId && !await files.taskForSession(child.sessionId)) await files.bind(taskId, child.sessionId);
-        return { parentSessionId: sessionId, sessionId: child.sessionId, taskId };
+        return { parentSessionId: sessionId, sessionId: child.sessionId };
       }
       default: invalid('Unsupported method.');
     }

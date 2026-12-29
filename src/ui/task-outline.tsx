@@ -11,6 +11,8 @@ import {
   type SessionPopoverPlacement,
 } from './session-popover.js';
 import { failure, sessionLabel, subtreeViews, useAgentView } from './shared.js';
+import { mainSession, openMainSession } from './main-session.js';
+import { MainSessionBadge, TaskMaterials } from './session-controls.js';
 
 export function TaskOutline({
   state,
@@ -30,7 +32,7 @@ export function TaskOutline({
   state: State;
   port: TaskPort;
   selected?: string;
-  onSelect(id: string): void;
+  onSelect(id: string, navigationError?: string): void;
   onChanged(): Promise<void>;
   agent: ReturnType<typeof useAgentView>;
   sessions?: SessionCapability;
@@ -61,8 +63,8 @@ export function TaskOutline({
     hoverPicker,
   } = useSessionPicker();
   const rows = outlineRows(state.tasks, collapsed, archived, query);
-  const subtree = useMemo(() => subtreeViews(state.tasks.map(record => record.task), agent.views), [state, agent.views]);
-  const pickerTask = picker ? state.tasks.find(record => record.task.id === picker.taskId) : undefined;
+  const subtree = useMemo(() => sessions?.mainSessionOnly ? agent.views : subtreeViews(state.tasks.map(record => record.task), agent.views), [sessions, state, agent.views]);
+  const pickerTask = picker ? state.tasks.find(record => record.task.code === picker.taskId) : undefined;
   return <nav aria-label="任务大纲" className="taskmd-outline">
     <div className="taskmd-filters">
       <label className="taskmd-visually-hidden" htmlFor={`${ids}-search`}>搜索任务</label>
@@ -74,30 +76,33 @@ export function TaskOutline({
         event.preventDefault(); if (busy || !title.trim()) return;
         setBusy(true); setError('');
         void port.createTask({ title: title.trim(), parent: parent || null, ...(code.trim() ? { code: code.trim() } : {}) }).then(async record => {
-          setTitle(''); setCode(''); await onChanged(); onSelect(record.task.id);
+          setTitle(''); setCode(''); await onChanged(); onSelect(record.task.code);
         }).catch(cause => setError(failure(cause))).finally(() => setBusy(false));
       }}>
         <label htmlFor={`${ids}-title`}>任务标题</label><input id={`${ids}-title`} aria-label="任务标题" required value={title} onChange={event => setTitle(event.target.value)} />
         <label htmlFor={`${ids}-code`}>代号（可选，留空自动分配）</label><input id={`${ids}-code`} aria-label="任务代号" placeholder="如 AM0 或 AM0.1" value={code} onChange={event => setCode(event.target.value)} />
         <label htmlFor={`${ids}-parent`}>父任务（可选）</label><select id={`${ids}-parent`} value={parent} onChange={event => setParent(event.target.value)}>
-          <option value="">顶层任务</option>{state.tasks.filter(record => !record.task.archived).map(({ task }) => <option key={task.id} value={task.id}>{task.title}</option>)}
+          <option value="">顶层任务</option>{state.tasks.filter(record => !record.task.archived).map(({ task }) => <option key={task.code} value={task.code}>{task.code} · {task.title}</option>)}
         </select><button disabled={busy || !title.trim() || !state.settings.homeDirectory}>创建任务</button>
       </form>
     </details>
-    {(error || agent.error) && <p role="alert" className="taskmd-error">{error || agent.error}</p>}
+    {(error || agent.error) && <p role="alert" className="taskmd-error">{error || agent.error}
+      {sessions?.mainSessionOnly && agent.error && <button type="button" onClick={agent.refresh}>重试</button>}
+    </p>}
     <ul className="taskmd-tree taskmd-outline-tree">{rows.map(({ task, code: taskCode, depth, hasChildren }) => {
-      const bindings = agent.bindingsByTask.get(task.id) ?? [];
-      const boundStatuses = bindings
+      const bindings = agent.bindingsByTask.get(taskCode) ?? [];
+      const main = sessions?.mainSessionOnly && !task.archived ? mainSession(bindings[0], agent.statuses) : undefined;
+      const boundStatuses = (sessions?.mainSessionOnly ? [] : bindings)
         .map(binding => agent.statuses.get(binding.sessionId))
         .filter((status): status is SessionStatus => !!status);
-      const badge = onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : undefined;
-      const view = subtree.get(task.id);
-      const chip = view ? chipLabel(view, view.statuses.length) : undefined;
-      return <li key={task.id} style={{ '--task-depth': depth } as CSSProperties}>
+      const badge = !sessions?.mainSessionOnly && onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : undefined;
+      const view = subtree.get(taskCode);
+      const chip = !sessions?.mainSessionOnly && view ? chipLabel(view, view.statuses.length) : undefined;
+      return <li key={task.code} style={{ '--task-depth': depth } as CSSProperties}>
         <div
-          className={`taskmd-outline-row${selected === task.id ? ' is-selected' : ''}${task.archived ? ' is-archived' : ''}`}
+          className={`taskmd-outline-row${selected === task.code ? ' is-selected' : ''}${task.archived ? ' is-archived' : ''}`}
           onMouseEnter={event => {
-            if (onOpenSession && bindings.length) hoverPicker(task.id, event.currentTarget);
+            if (badge) hoverPicker(task.code, event.currentTarget);
           }}
           onMouseLeave={() => {
             if (onOpenSession) scheduleClose();
@@ -107,21 +112,29 @@ export function TaskOutline({
             event.preventDefault();
             clearHover();
             setPicker(undefined);
-            onTaskContextMenu(task.id, { x: event.clientX, y: event.clientY });
+            onTaskContextMenu(task.code, { x: event.clientX, y: event.clientY });
           }}
         >
-          {hasChildren ? <button type="button" className="taskmd-fold" aria-label={`${collapsed.has(task.id) ? '展开' : '收起'} ${task.title}`} aria-expanded={!collapsed.has(task.id)} onClick={() => setCollapsed(previous => {
-            const next = new Set(previous); if (next.has(task.id)) next.delete(task.id); else next.add(task.id); return next;
-          })}>{collapsed.has(task.id) ? '▸' : '▾'}</button> : <span className="taskmd-fold" aria-hidden="true" />}
-          {taskCode && <span className="taskmd-code-badge" title={`任务代号：${taskCode}`}>{taskCode}</span>}
+          {hasChildren ? <button type="button" className="taskmd-fold" aria-label={`${collapsed.has(task.code) ? '展开' : '收起'} ${task.title}`} aria-expanded={!collapsed.has(task.code)} onClick={() => setCollapsed(previous => {
+            const next = new Set(previous); if (next.has(task.code)) next.delete(task.code); else next.add(task.code); return next;
+          })}>{collapsed.has(task.code) ? '▸' : '▾'}</button> : <span className="taskmd-fold" aria-hidden="true" />}
+          {!sessions?.mainSessionOnly && <span className="taskmd-code-badge" title={`任务代号：${taskCode}`}>{taskCode}</span>}
           <button
             type="button"
             className="taskmd-outline-label"
-            aria-current={selected === task.id ? 'page' : undefined}
+            aria-current={selected === task.code ? 'page' : undefined}
+            aria-label={main ? `${taskCode} ${task.title}，${main.host}，${main.label}，${main.hint}` : undefined}
             onClick={() => {
               clearHover();
               setPicker(undefined);
-              onSelect(task.id);
+              if (sessions?.mainSessionOnly) setError('');
+              if (main?.canOpen && sessions) {
+                void openMainSession(sessions, main.binding).catch(cause => {
+                  onSelect(task.code, failure(cause));
+                });
+                return;
+              }
+              onSelect(task.code);
             }}
             onKeyDown={event => {
               if (!onTaskContextMenu) return;
@@ -130,21 +143,26 @@ export function TaskOutline({
               clearHover();
               setPicker(undefined);
               const rect = event.currentTarget.getBoundingClientRect();
-              onTaskContextMenu(task.id, { x: rect.left + 16, y: rect.bottom + 4 });
+              onTaskContextMenu(task.code, { x: rect.left + 16, y: rect.bottom + 4 });
             }}
           >
-            <strong>{task.title}</strong>{task.archived && <small>已归档</small>}
+            {sessions?.mainSessionOnly
+              ? <span className="taskmd-row-title"><span className="taskmd-code-badge">{taskCode}</span><strong>{task.title}</strong></span>
+              : <strong>{task.title}</strong>}
+            {task.archived && <small>已归档</small>}
+            {main && <MainSessionBadge main={main} />}
           </button>
+          {sessions?.mainSessionOnly && <TaskMaterials title={task.title} onOpen={() => (onOpenTask ?? onSelect)(task.code)} />}
           {badge ? (
             <button
               type="button"
               className={`taskmd-session-badge is-${badge.level}`}
               aria-label={`${task.title} 的 ${bindings.length} 个会话${chip ? `，${chip}` : ''}`}
               title={chip ? `${chip} · ${bindings.length} 个会话` : `${bindings.length} 个会话`}
-              aria-expanded={picker?.taskId === task.id}
+              aria-expanded={picker?.taskId === task.code}
               onClick={event => {
                 event.stopPropagation();
-                openPicker(task.id, event.currentTarget, true);
+                openPicker(task.code, event.currentTarget, true);
               }}
             >
               {badge.text}

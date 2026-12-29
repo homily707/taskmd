@@ -2,9 +2,11 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { TaskError, type State, type Task, type TaskChanges, type TaskRecord } from '../src/types.js';
+import { TaskError, type State, type Task, type TaskChanges, type TaskRecord, type TaskSessionBinding } from '../src/types.js';
 import type { SessionCapability, TaskPort } from '../src/ui/port.js';
 import { TaskmdApp, TaskmdDetailPanel, TaskmdSidebar } from '../src/ui/taskmd-app.js';
+import { ComposerTaskPill } from '../src/ui/composer-task-pill.js';
+import { MainSessionDrafts } from '../src/ui/main-session-draft.js';
 import { TaskmdLeftSidebar } from '../src/ui/left-sidebar.js';
 import { outlineRows, movedOrder } from '../src/ui/outline-model.js';
 import { MarkdownPreview } from '../src/ui/markdown-preview.js';
@@ -13,44 +15,47 @@ import { TaskProperties } from '../src/ui/task-properties.js';
 import { clearLocal } from '../src/ui/task-editing.js';
 
 let serial = 0;
-function record(id: string, changes: Partial<Task> = {}, path = `/home/test-${++serial}/tasks/${id}`): TaskRecord {
-  return { task: { id, title: `Task ${id}`, parent: null, order: 0, archived: false, body: '# Saved body', ...changes }, version: 'v1', path };
+function record(code: string, changes: Partial<Task> = {}, path = `/home/test-${++serial}/tasks/${code}`): TaskRecord {
+  return { task: { code, title: `Task ${code}`, parent: null, order: 0, archived: false, body: '# Saved body', ...changes }, version: 'v1', path };
 }
 function fixture(records = [record('a')]) {
   let state: State = { settings: { homeDirectory: '/home', homeWorkspaceId: 'home', tasksDirectory: 'tasks' }, tasks: records, diagnostics: [] };
   const listeners = new Set<() => void>();
-  const updates: { id: string; changes: TaskChanges; version: string }[] = [];
+  const updates: { code: string; changes: TaskChanges; version: string }[] = [];
   const emit = () => { for (const fn of listeners) fn(); };
   const port: TaskPort = {
     getState: async () => state,
     configure: async settings => { state = { ...state, settings }; emit(); return state; },
-    readTask: async id => { const value = state.tasks.find(item => item.task.id === id); if (!value) throw new TaskError('not_found', 'missing'); return value; },
+    readTask: async code => { const value = state.tasks.find(item => item.task.code === code); if (!value) throw new TaskError('not_found', 'missing'); return value; },
     createTask: async input => { const value = record(`new-${serial}`, { title: input.title, parent: input.parent ?? null, body: input.body ?? '' }); state = { ...state, tasks: [...state.tasks, value] }; emit(); return value; },
-    updateTask: async (id, changes, version) => {
-      updates.push({ id, changes, version });
-      const previous = await port.readTask(id);
+    updateTask: async (code, changes, version) => {
+      updates.push({ code, changes, version });
+      const previous = await port.readTask(code);
       if (previous.version !== version) throw new TaskError('version_conflict', '文件已变化');
       const next = { ...previous, version: `v${Number(previous.version.slice(1)) + 1}`, task: { ...previous.task, ...changes } };
-      state = { ...state, tasks: state.tasks.map(item => item.task.id === id ? next : item) }; emit(); return next;
+      state = { ...state, tasks: state.tasks.map(item => item.task.code === code ? next : item) }; emit(); return next;
     },
-    deleteTask: async (id, _version) => {
-      const doomed = new Set([id]);
+    deleteTask: async (code, _version) => {
+      const doomed = new Set([code]);
       for (let growing = true; growing;) {
         growing = false;
-        for (const item of state.tasks) if (item.task.parent && doomed.has(item.task.parent) && !doomed.has(item.task.id)) { doomed.add(item.task.id); growing = true; }
+        for (const item of state.tasks) if (item.task.parent && doomed.has(item.task.parent) && !doomed.has(item.task.code)) { doomed.add(item.task.code); growing = true; }
       }
       const removed = [...doomed];
-      state = { ...state, tasks: state.tasks.filter(item => !doomed.has(item.task.id)) }; emit(); return removed;
+      state = { ...state, tasks: state.tasks.filter(item => !doomed.has(item.task.code)) }; emit(); return removed;
     },
     readAttachment: async () => ({ path: '/home/image.png', mime: 'image/png', dataUrl: 'data:image/png;base64,YQ==' }),
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
-  return { port, updates, state: () => state, external(id: string, changes: TaskChanges) {
-    state = { ...state, tasks: state.tasks.map(item => item.task.id === id ? { ...item, version: `v${Number(item.version.slice(1)) + 1}`, task: { ...item.task, ...changes } } : item) }; emit();
+  return { port, updates, state: () => state, external(code: string, changes: TaskChanges) {
+    state = { ...state, tasks: state.tasks.map(item => item.task.code === code ? { ...item, version: `v${Number(item.version.slice(1)) + 1}`, task: { ...item.task, ...changes } } : item) }; emit();
   } };
 }
 function sessions(overrides: Partial<SessionCapability> = {}): SessionCapability {
-  return { list: async () => [], open: async () => {}, bind: async () => {}, unbind: async () => {}, workspaces: async () => [{ workspaceId: 'home', path: '/home', title: 'Home repo' }, { workspaceId: 'other', path: '/other', title: 'Other repo' }], ...overrides };
+  return { mainSessionOnly: true, list: async () => [], open: async () => {}, bind: async () => {}, unbind: async () => {}, workspaces: async () => [{ workspaceId: 'home', path: '/home', title: 'Home repo' }, { workspaceId: 'other', path: '/other', title: 'Other repo' }], ...overrides };
+}
+function owner(code: string, sessionId: string, overrides: Partial<TaskSessionBinding> = {}): TaskSessionBinding {
+  return { taskId: code, sessionId, runtime: 'dsh', profile: 'lab', local: true, ...overrides };
 }
 beforeEach(() => clearLocal());
 async function mount(t: { after(fn: () => void): void }, element: React.ReactElement) {
@@ -72,10 +77,10 @@ async function body(view: ReactTestRenderer, value: string) {
 
 test('outline hides archived subtrees and preserves ancestors in search', () => {
   const records = [record('p'), record('c', { parent: 'p' }), record('hidden', { archived: true }), record('hc', { parent: 'hidden' })];
-  assert.deepEqual(outlineRows(records).map(row => row.task.id), ['p', 'c']);
-  assert.deepEqual(outlineRows(records, new Set(), false, 'Task c').map(row => row.task.id), ['p', 'c']);
+  assert.deepEqual(outlineRows(records).map(row => row.task.code), ['p', 'c']);
+  assert.deepEqual(outlineRows(records, new Set(), false, 'Task c').map(row => row.task.code), ['p', 'c']);
   assert.equal(outlineRows(records, new Set(), true).length, 4);
-  assert.deepEqual(outlineRows(records, new Set(['p'])).map(row => row.task.id), ['p']);
+  assert.deepEqual(outlineRows(records, new Set(['p'])).map(row => row.task.code), ['p']);
 });
 test('archived task rows are visually marked as archived', async t => {
   const f = fixture([record('live'), record('old', { archived: true })]);
@@ -94,55 +99,91 @@ test('sibling order moves use a single numeric update', () => {
   assert.equal(movedOrder(tasks, 'c', -1), 5);
   assert.equal(movedOrder(tasks, 'a', -1), undefined);
 });
-test('archived Session bindings are hidden from task detail', async t => {
+test('an archived main session remains visible with an explicit replacement affordance', async t => {
   const f = fixture([record('a')]);
   const capability = sessions({
-    list: async () => [{ taskId: 'a', sessionId: 'archived-session', createdAt: '2026-01-01T00:00:00Z' }],
+    list: async () => [owner('a', 'archived-session')],
     statuses: () => ({
       get: () => new Map([['archived-session', { sessionId: 'archived-session', running: false, archived: true }]]),
       subscribe: () => () => {},
     }),
   });
-  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskId: 'a' }));
-  assert.doesNotMatch(text(view.root), /archived-session/);
-  assert.match(text(view.root), /尚未关联 Session/);
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskCode: 'a' }));
+  assert.match(text(view.root), /archived-session/);
+  assert.match(text(view.root), /已归档/);
+  assert.match(text(view.root), /重新指定主会话/);
+  assert.equal(view.root.findAllByProps({ className: 'taskmd-main-link' }).length, 0);
 });
-test('Session bindings without a live status are hidden from task detail', async t => {
+test('detail distinguishes an unavailable catalog and a known deleted owner', async t => {
   const f = fixture([record('a')]);
+  let ready = false;
+  let refresh!: () => void;
   const capability = sessions({
-    list: async () => [{ taskId: 'a', sessionId: 'deleted-session', createdAt: '2026-01-01T00:00:00Z' }],
+    list: async () => [owner('a', 'deleted-session')],
     statuses: () => ({
-      get: () => new Map(),
-      subscribe: () => () => {},
+      get: bindings => ready && bindings?.some(binding => binding.sessionId === 'deleted-session')
+        ? new Map([['deleted-session', { sessionId: 'deleted-session', running: false, missing: true }]]) : new Map(),
+      subscribe: fn => { refresh = fn; return () => {}; },
     }),
   });
-  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskId: 'a' }));
-  assert.doesNotMatch(text(view.root), /deleted-session/);
-  assert.match(text(view.root), /尚未关联 Session/);
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskCode: 'a' }));
+  assert.match(text(view.root), /不可达/);
+  ready = true;
+  await act(async () => refresh());
+  assert.match(text(view.root), /已失效/);
+  assert.match(text(view.root), /deleted-session/);
+  assert.equal(view.root.findAllByProps({ className: 'taskmd-main-link' }).length, 0);
 });
-test('task row enters its first Session; a sessionless task opens Markdown', async t => {
-  const f = fixture([record('a'), record('b')]);
+test('left sidebar rechecks the stored code for local navigation and opens materials by code', async t => {
+  const f = fixture([record('a'), record('b'), record('c'), record('d')]);
   const openedTasks: string[] = []; const openedSessions: string[] = [];
+  const local = owner('a', 's1');
+  const owners = [local, owner('c', 's1', { local: false, profile: 'prod' }), owner('unrelated', 'a'), owner('T1', 'b')];
+  const checked: string[] = [];
   const capability = sessions({
-    list: async () => [
-      { taskId: 'a', sessionId: 's1', createdAt: '2026-01-01T00:00:00Z' },
-      { taskId: 'a', sessionId: 's2', createdAt: '2026-01-02T00:00:00Z' },
-    ],
+    list: async code => { if (code) checked.push(code); return code ? owners.filter(item => item.taskId === code) : owners; },
+    statuses: () => ({ get: () => new Map(['s1', 'a', 'b'].map(sessionId => [sessionId, { sessionId, running: true }])), subscribe: () => () => {} }),
     open: async id => { openedSessions.push(id); },
   });
   const view = await mount(t, createElement(TaskmdLeftSidebar, { port: f.port, sessions: capability, wide: true, expandSidebar() {}, showSessions() {}, onOpenTask: id => openedTasks.push(id) }));
-  // The whole row is one hit target; the latest binding is entered first.
-  const row = view.root.findAllByType('button').find(node => node.props.className === 'taskmd-nav-hit' && node.props['aria-label'].includes('Task a'))!;
-  await act(async () => { await row.props.onClick(); });
-  assert.deepEqual(openedSessions, ['s2']);
+  const row = (id: string) => view.root.findAllByProps({ className: 'taskmd-nav-hit' }).find(node => node.props['aria-label'].includes(`Task ${id}`))!;
+  await act(async () => row('a').props.onClick());
+  assert.deepEqual(openedSessions, ['s1']);
   assert.deepEqual(openedTasks, []);
-  assert.doesNotMatch(text(view.root), /s1/);
-  const badge = view.root.findAllByType('button').find(node => node.props.className?.includes('taskmd-session-badge') && text(node) === '2')!;
-  assert.ok(badge);
-  const rowB = view.root.findAllByType('button').find(node => node.props.className === 'taskmd-nav-hit' && node.props['aria-label'].includes('Task b'))!;
-  await act(async () => { await rowB.props.onClick(); });
-  assert.deepEqual(openedTasks, ['b']);
-  assert.deepEqual(openedSessions, ['s2']);
+  assert.deepEqual(checked, ['a']);
+  assert.doesNotMatch(row('b').props['aria-label'], /T1|DSH/);
+  assert.match(row('c').props['aria-label'], /DSH · prod，仅资料/);
+  await act(async () => view.root.findByProps({ 'aria-label': '查看和编辑 Task a 的资料' }).props.onClick());
+  for (const id of ['b', 'c', 'd']) await act(async () => row(id).props.onClick());
+  owners[0] = { ...local, sessionId: 'replacement' };
+  await act(async () => row('a').props.onClick());
+  assert.deepEqual(openedTasks, ['a', 'b', 'c', 'd', 'a']);
+  assert.deepEqual(openedSessions, ['s1']);
+  assert.match(text(view.root), /主会话关联已变化/);
+});
+test('outline navigation does not inherit a child owner or local status from a different profile', async t => {
+  const f = fixture([record('parent'), record('child', { parent: 'parent' }), record('other')]);
+  const opened: string[] = [];
+  let cancelled = 0;
+  const capability = sessions({
+    list: async () => [owner('child', 'fork'), owner('other', 'fork', { local: false, profile: 'prod' })],
+    statuses: () => ({ get: () => new Map([['fork', { sessionId: 'fork', running: true, child: true }]]), subscribe: () => () => {} }),
+    open: async id => { opened.push(id); },
+  });
+  const view = await mount(t, createElement(TaskmdApp, { port: f.port, sessions: capability, onShowMaterials: () => { ++cancelled; } }));
+  const row = (id: string) => view.root.findAllByProps({ className: 'taskmd-outline-label' }).find(node => text(node).includes(`Task ${id}`))!;
+  assert.doesNotMatch(text(row('parent')), /运行中/);
+  assert.match(text(row('child')), /DSH · lab运行中/);
+  assert.match(text(row('other')), /DSH · prod仅资料/);
+  await act(async () => row('parent').props.onClick());
+  await act(async () => row('other').props.onClick());
+  assert.deepEqual(opened, []);
+  await act(async () => row('child').props.onClick());
+  assert.deepEqual(opened, ['fork']);
+  await act(async () => view.root.findByProps({ 'aria-label': '查看和编辑 Task child 的资料' }).props.onClick());
+  assert.equal(cancelled, 3);
+  assert.equal(text(view.root.findByProps({ className: 'taskmd-detail-title' })), 'Task child');
+  assert.deepEqual(opened, ['fork']);
 });
 test('left sidebar shows the five most recently updated Sessions, including unbound ones', async t => {
   const f = fixture([record('a')]);
@@ -153,10 +194,7 @@ test('left sidebar shows the five most recently updated Sessions, including unbo
   ]);
   const opened: string[] = [];
   const capability = sessions({
-    list: async () => [
-      { taskId: 'a', sessionId: 's1', createdAt: '2026-01-01T00:00:00Z' },
-      { taskId: 'a', sessionId: 's2', createdAt: '2026-01-02T00:00:00Z' },
-    ],
+    list: async () => [owner('a', 's2')],
     statuses: () => ({ get: () => statuses, subscribe: () => () => {} }),
     open: async id => { opened.push(id); },
   });
@@ -170,9 +208,7 @@ test('left sidebar shows the five most recently updated Sessions, including unbo
   const unbound = view.root.findAllByType('button').find(node => text(node).includes('不在任务里的会话'))!;
   await act(async () => { await unbound.props.onClick(); });
   assert.deepEqual(opened, ['s3']);
-  // The Task row carries one compact, warning-tinted count instead of inline session rows.
-  const badge = view.root.findAllByType('button').find(node => node.props.className === 'taskmd-session-badge is-attention')!;
-  assert.equal(text(badge), '⚠ 2');
+  assert.equal(text(view.root.findByProps({ className: 'taskmd-main-badge' })), 'DSH · lab等你处理');
 });
 test('recent Sessions exclude child Sessions', async t => {
   const f = fixture([record('a')]);
@@ -204,7 +240,7 @@ test('recent Sessions are capped at five rows sorted by latest update', async t 
 });
 test('entering a Session highlights its bound task row; an unbound Session selects nothing', async t => {
   const f = fixture([record('a'), record('b')]);
-  const capability = sessions({ list: async () => [{ taskId: 'b', sessionId: 's-live', createdAt: '2026-01-01T00:00:00Z' }] });
+  const capability = sessions({ list: async () => [owner('b', 's-live')] });
   const props = { port: f.port, sessions: capability, wide: true, expandSidebar() {}, showSessions() {}, onOpenTask() {} };
   const view = await mount(t, createElement(TaskmdLeftSidebar, props));
   // A manual pick highlights its own row while no Session is active.
@@ -221,10 +257,10 @@ test('entering a Session highlights its bound task row; an unbound Session selec
 });
 test('body draft survives navigation and external conflict', async t => {
   const f = fixture([record('a'), record('b')]);
-  const props = { port: f.port, sessions: sessions(), taskId: 'a' };
+  const props = { port: f.port, sessions: sessions(), taskCode: 'a' };
   const view = await mount(t, createElement(TaskmdDetailPanel, props));
   await click(view, '编辑正文'); await body(view, 'my draft');
-  await act(async () => view.update(createElement(TaskmdDetailPanel, { ...props, taskId: 'b' })));
+  await act(async () => view.update(createElement(TaskmdDetailPanel, { ...props, taskCode: 'b' })));
   await act(async () => view.update(createElement(TaskmdDetailPanel, props)));
   assert.equal(view.root.findByProps({ 'aria-label': 'Markdown 正文' }).props.value, 'my draft');
   await act(async () => f.external('a', { body: 'external body' }));
@@ -233,11 +269,34 @@ test('body draft survives navigation and external conflict', async t => {
   await click(view, '已核对，以最新版本为基础保留草稿'); await click(view, '保存正文');
   assert.equal(f.state().tasks[0]!.task.body, 'my draft');
 });
+test('identical codes in different Homes have separate drafts and editor state', async t => {
+  const f = fixture();
+  const home = f.state().settings;
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, taskCode: 'A' }));
+  await click(view, '编辑正文'); await body(view, 'Home A');
+  await act(async () => { await f.port.configure({ ...home, homeDirectory: '/other' }); });
+  assert.doesNotMatch(text(view.root), /草稿未保存/);
+  await click(view, '编辑正文'); await body(view, 'Home B');
+  await act(async () => { await f.port.configure(home); });
+  assert.equal(view.root.findByProps({ 'aria-label': 'Markdown 正文' }).props.value, 'Home A');
+  assert.deepEqual(f.updates, []);
+});
+test('main panel follows the saved code and preserves a body draft through a rename', async t => {
+  const f = fixture();
+  const view = await mount(t, createElement(TaskmdApp, { port: f.port, initialTaskCode: 'A' }));
+  await click(view, '编辑正文'); await body(view, 'before rename');
+  const settings = view.root.findByType(TaskProperties);
+  await act(async () => settings.findAllByType('input')[1]!.props.onChange({ target: { value: 'Next' } }));
+  await act(async () => settings.findByType('form').props.onSubmit({ preventDefault() {} }));
+  assert.equal(view.root.findByProps({ 'aria-label': 'Markdown 正文' }).props.value, 'before rename');
+  await click(view, '保存正文');
+  assert.equal(f.updates[1]?.code, 'Next');
+});
 test('new edits made during save survive completion as a new draft', async t => {
   const f = fixture(); const update = f.port.updateTask; let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   f.port.updateTask = async (...args) => { await gate; return update(...args); };
-  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, taskId: 'a' }));
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, taskCode: 'a' }));
   await click(view, '编辑正文'); await body(view, 'first snapshot');
   const save = view.root.findAllByType('button').find(node => text(node) === '保存正文')!;
   await act(async () => { save.props.onClick(); });
@@ -251,11 +310,11 @@ test('save completion after navigation preserves a newer draft reverted to origi
   const f = fixture([record('a'), record('b')]); const update = f.port.updateTask; let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   f.port.updateTask = async (...args) => { await gate; return update(...args); };
-  const props = { port: f.port, taskId: 'a' };
+  const props = { port: f.port, taskCode: 'a' };
   const view = await mount(t, createElement(TaskmdDetailPanel, props));
   await click(view, '编辑正文'); await body(view, 'submitted snapshot');
   await click(view, '保存正文');
-  await act(async () => view.update(createElement(TaskmdDetailPanel, { ...props, taskId: 'b' })));
+  await act(async () => view.update(createElement(TaskmdDetailPanel, { ...props, taskCode: 'b' })));
   await act(async () => view.update(createElement(TaskmdDetailPanel, props)));
   await body(view, 'newer draft after navigation');
   await act(async () => { release(); });
@@ -268,13 +327,13 @@ test('save completion after navigation preserves a newer draft reverted to origi
 
 test('Sidebar archives, restores and confirms cascade delete', async t => {
   const f = fixture([record('a'), record('child', { parent: 'a' })]);
-  const capability = sessions({ list: async () => [{ taskId: 'a', sessionId: 'current', createdAt: '' }] });
+  const capability = sessions({ list: async () => [owner('a', 'current')] });
   const view = await mount(t, createElement(TaskmdSidebar, { port: f.port, sessions: capability, sessionId: 'current', onOpenTask() {} }));
   assert.match(text(view.root), /Task a/);
   await click(view, '归档任务');
-  assert.equal(f.state().tasks.find(item => item.task.id === 'a')!.task.archived, true);
+  assert.equal(f.state().tasks.find(item => item.task.code === 'a')!.task.archived, true);
   await click(view, '恢复任务');
-  assert.equal(f.state().tasks.find(item => item.task.id === 'a')!.task.archived, false);
+  assert.equal(f.state().tasks.find(item => item.task.code === 'a')!.task.archived, false);
   await click(view, '删除（含 1 个子任务）');
   assert.equal(f.state().tasks.length, 2);
   await click(view, '确认删除');
@@ -283,7 +342,7 @@ test('Sidebar archives, restores and confirms cascade delete', async t => {
 test('relative Markdown image uses attachment port and executable links stay inert', async t => {
   const f = fixture(); const reads: string[] = []; const read = f.port.readAttachment;
   f.port.readAttachment = async (id, href) => { reads.push(`${id}:${href}`); return read(id, href); };
-  const view = await mount(t, createElement(MarkdownPreview, { text: '![diagram](../assets/a.png) [unsafe](javascript:alert) [web](https://example.com)', port: f.port, taskId: 'a' }));
+  const view = await mount(t, createElement(MarkdownPreview, { text: '![diagram](../assets/a.png) [unsafe](javascript:alert) [web](https://example.com)', port: f.port, taskCode: 'a' }));
   assert.deepEqual(reads, ['a:../assets/a.png']); assert.equal(view.root.findByType('img').props.alt, 'diagram');
   assert.deepEqual(view.root.findAllByType('a').map(node => node.props.href), ['https://example.com']);
 });
@@ -317,7 +376,7 @@ test('parent selection excludes descendants and metadata edits apply', async t =
 });
 test('repeated sidebar request reselects the same task after panel navigation', async t => {
   const f = fixture([record('a'), record('b')]);
-  const props = { port: f.port, initialTaskId: 'a', selectionToken: 1 };
+  const props = { port: f.port, initialTaskCode: 'a', selectionToken: 1 };
   const view = await mount(t, createElement(TaskmdApp, props));
   const b = view.root.findAllByType('button').find(node => node.props.className === 'taskmd-outline-label' && text(node).startsWith('Task b'))!;
   await act(async () => b.props.onClick());
@@ -336,27 +395,92 @@ test('unavailable Home leaves explicit configuration controls accessible', async
 });
 
 
-test('right sidebar displays one selected task with a clear task switcher', async t => {
+test('right sidebar opens by code and directly replaces both owners by code', async t => {
   const f = fixture([record('a'), record('b')]);
-  const capability = sessions({ list: async () => [
-    { taskId: 'a', sessionId: 'current', createdAt: '' },
-    { taskId: 'b', sessionId: 'current', createdAt: '' },
-  ] });
+  const writes: unknown[] = [];
+  const capability = sessions({
+    list: async () => [owner('a', 'current', { local: false, profile: 'other' }), owner('b', 'current')],
+    bind: async (...args) => { writes.push(args); },
+  });
   const opened: string[] = [];
   const view = await mount(t, createElement(TaskmdSidebar, { port: f.port, sessions: capability, sessionId: 'current', onOpenTask: id => opened.push(id) }));
   assert.equal(view.root.findAllByProps({ className: 'taskmd-detail-title' }).length, 1);
-  assert.equal(text(view.root.findByProps({ className: 'taskmd-detail-title' })), 'Task a');
-  const switches = view.root.findAllByType('button').filter(node => node.props.className?.includes('taskmd-session-switch'));
-  assert.equal(switches.length, 2);
-  await act(async () => { switches[1]!.props.onClick(); });
   assert.equal(text(view.root.findByProps({ className: 'taskmd-detail-title' })), 'Task b');
   await click(view, '打开完整任务 ↗');
   assert.deepEqual(opened, ['b']);
+  await act(async () => view.root.findByProps({ 'aria-label': '关联任务' }).props.onChange({ target: { value: 'a' } }));
+  await click(view, '改绑当前会话');
+  assert.deepEqual(writes, [['a', 'current']]);
+  assert.equal(view.root.findAllByType('dialog').length, 0);
+});
+
+test('sidebar and detail promotion reach the mounted composer in a nonblank session', async t => {
+  const f = fixture([record('a'), record('b')]);
+  f.state().mainSessionPrompt = '接手 {{code}}';
+  const calls: string[] = [];
+  const capability = sessions({
+    drafts: new MainSessionDrafts(),
+    bind: async (code, id) => { calls.push(`bind ${code} ${id}`); },
+    statuses: () => ({ get: () => new Map([['current', { sessionId: 'current', running: false, blank: false }]]), subscribe: () => () => {} }),
+  });
+  const props = { port: f.port, sessions: capability, sessionId: 'current' };
+  await mount(t, createElement(ComposerTaskPill, {
+    ...props, useInput: select => select({ draft: '', phase: 'plain' }),
+    inputActions: {
+      captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }),
+      insertText(text) { calls.push(text); return true; }, persistDraft() { calls.push('persist'); },
+    },
+  }));
+  const sidebar = await mount(t, createElement(TaskmdSidebar, { ...props, onOpenTask() {} }));
+  await act(async () => sidebar.root.findByProps({ 'aria-label': '关联任务' }).props.onChange({ target: { value: 'a' } }));
+  await click(sidebar, '设当前会话为主会话');
+  const detail = await mount(t, createElement(TaskmdDetailPanel, { ...props, taskCode: 'b' }));
+  await click(detail, '设当前会话为主会话');
+  assert.deepEqual(calls, ['bind a current', '接手 a', 'persist', 'bind b current', '接手 b', 'persist']);
+});
+
+test('task panel directly replaces an external owner with a user-selected fork', async t => {
+  const f = fixture([record('a')]);
+  const writes: unknown[] = [];
+  const capability = sessions({
+    list: async () => [owner('a', 'remote', { local: false, profile: 'work' })],
+    statuses: () => ({ get: () => new Map([['fork', { sessionId: 'fork', running: false, child: true }]]), subscribe: () => () => {} }),
+    bind: async (...args) => { writes.push(args); },
+  });
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskCode: 'a' }));
+  const section = view.root.findByProps({ 'aria-label': '主会话' });
+  assert.equal(section.findAllByProps({ className: 'taskmd-main-link' }).length, 0);
+  assert.doesNotMatch(text(section), /解除关联/);
+  assert.deepEqual(section.findByType('select').findAllByType('option').map(node => node.props.value), ['', 'fork']);
+  await act(async () => section.findByType('select').props.onChange({ target: { value: 'fork' } }));
+  await act(async () => section.findByType('form').props.onSubmit({ preventDefault() {} }));
+  assert.deepEqual(writes, [['a', 'fork']]);
+  assert.equal(view.root.findAllByType('dialog').length, 0);
+});
+
+test('detail unbinds by code, then follows a change of code', async t => {
+  const f = fixture();
+  const unbound: unknown[] = [];
+  const reads: (string | undefined)[] = [];
+  const capability = sessions({
+    list: async key => { reads.push(key); return [owner('a', 'local'), owner('unused', 'wrong'), owner('T1', 'invented')]; },
+    unbind: async (...args) => { unbound.push(args); },
+  });
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: capability, taskCode: 'a' }));
+  await click(view, '解除关联');
+  assert.deepEqual(unbound, [['a', 'local']]);
+  const settings = view.root.findByType(TaskProperties);
+  await act(async () => settings.findAllByType('input')[1]!.props.onChange({ target: { value: 'MiX.2' } }));
+  await act(async () => settings.findByType('form').props.onSubmit({ preventDefault() {} }));
+  assert.deepEqual(f.updates, [{ code: 'a', changes: { code: 'MiX.2' }, version: 'v1' }]);
+  assert.deepEqual(reads, ['a', 'MiX.2']);
+  assert.equal(text(view.root.findByProps({ className: 'taskmd-code-badge' })), 'MiX.2');
+  assert.match(text(view.root.findByProps({ 'aria-label': '主会话' })), /尚未指定主会话/);
 });
 
 test('right detail offers archive and a single Session entry', async t => {
   const f = fixture();
-  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: sessions(), taskId: 'a' }));
+  const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: sessions(), taskCode: 'a' }));
   assert.equal(view.root.findAllByType('button').filter(node => text(node) === '＋ 新建 Session').length, 0);
   await click(view, '归档任务');
   assert.equal(f.state().tasks[0]!.task.archived, true);
@@ -377,7 +501,7 @@ test('unbound session promotes the binding form without changing the bound layou
   assert.equal(form.props.open, true);
   const bound = await mount(t, createElement(TaskmdSidebar, {
     port: f.port,
-    sessions: sessions({ list: async () => [{ taskId: 'a', sessionId: 'bound', createdAt: '' }] }),
+    sessions: sessions({ list: async () => [owner('a', 'bound')] }),
     sessionId: 'bound', onOpenTask() {},
   }));
   const boundForm = bound.root.findAllByType('details').find(node => String(node.props.className).includes('taskmd-bind-panel'))!;

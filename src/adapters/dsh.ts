@@ -2,8 +2,9 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import type {
   SessionCapability, SessionStatus, SessionStatusSource, TaskPort, WorkspaceSummary,
 } from '../ui/port.js';
-import { TaskError, type State, type TaskRecord } from '../types.js';
+import { TaskError, type State, type TaskRecord, type TaskSessionBinding } from '../types.js';
 import { assertSessionReachable } from './session-nav.js';
+import { MainSessionDrafts } from '../ui/main-session-draft.js';
 import type { TYPERT_REMOTE } from '../dsh/remote.js';
 
 export type Dispose = () => void;
@@ -120,15 +121,19 @@ function sessionStatusFace(scope: DshAdapterScope): UiSessionService['sessionSta
 }
 
 /** Merges the Client's session stores into one display-only status snapshot. */
-function collectSessionStatuses(scope: DshAdapterScope): Map<string, SessionStatus> {
+function collectSessionStatuses(scope: DshAdapterScope, bindings: readonly TaskSessionBinding[] = []): Map<string, SessionStatus> {
   const catalog = (scope.get('sessions') as SessionCatalogService | undefined)?.list.getSnapshot();
   const status = sessionStatusFace(scope)?.getSnapshot();
   const archived = new Set((scope.get('workspaces') as WorkspaceService | undefined)
     ?.list.getSnapshot().archivedSessionIds ?? []);
   const result = new Map<string, SessionStatus>();
-  // Keep archived ids even when the catalog no longer carries a row, so the
-  // binding filter can hide them without treating them as missing/deleted.
+  // Keep the reason for an unavailable owner, even once the catalog drops it.
   const ids = new Set<string>([...Object.keys(catalog?.byId ?? {}), ...(status?.keys() ?? []), ...archived]);
+  for (const binding of bindings) {
+    if (!binding.local || archived.has(binding.sessionId)) continue;
+    if (catalog?.phase === 'ready') ids.add(binding.sessionId);
+    else ids.delete(binding.sessionId); // Stale event data alone cannot authorize a jump.
+  }
   for (const id of ids) {
     const entry = catalog?.byId[id];
     const live = status?.get(id);
@@ -175,7 +180,7 @@ export function createSessionStatusSource(scope: DshAdapterScope): SessionStatus
     wire('workspaces', (scope.get('workspaces') as WorkspaceService | undefined)?.list);
   };
   return {
-    get() { ensure(); return collectSessionStatuses(scope); },
+    get(bindings) { ensure(); return collectSessionStatuses(scope, bindings); },
     subscribe(listener) {
       ensure();
       listeners.add(listener);
@@ -249,29 +254,32 @@ export function createDshAdapters(scope: DshAdapterScope, lifetime: AbortControl
       }
       return observe(stateRead, signalFor(signal));
     },
-    readTask(id, signal) {
+    readTask(code, signal) {
       lifetime.signal.throwIfAborted();
-      let pending = taskReads.get(id);
+      let pending = taskReads.get(code);
       if (!pending) {
-        pending = unwrap(remote.read(id));
-        taskReads.set(id, pending);
+        pending = unwrap(remote.read(code));
+        taskReads.set(code, pending);
         const current = pending;
-        const settled = () => { if (taskReads.get(id) === current) taskReads.delete(id); };
+        const settled = () => { if (taskReads.get(code) === current) taskReads.delete(code); };
         void pending.then(settled, settled);
       }
       return observe(pending, signalFor(signal));
     },
     configure: (settings) => unwrap(remote.configure(settings)).finally(invalidate),
     createTask: (input) => unwrap(remote.create(input)).finally(invalidate),
-    updateTask: (id, changes, version) => unwrap(remote.update(id, changes, version)).finally(invalidate),
-    deleteTask: (id, version) => unwrap(remote.removeTask(id, version)).finally(invalidate),
-    readAttachment: (id, href) => unwrap(remote.attachment(id, href)),
+    updateTask: (code, changes, version) => unwrap(remote.update(code, changes, version)).finally(invalidate),
+    deleteTask: (code, version) => unwrap(remote.removeTask(code, version)).finally(invalidate),
+    readAttachment: (code, href) => unwrap(remote.attachment(code, href)),
     subscribe: (listener) => store.subscribe(listener),
   };
   const sessions: SessionCapability = {
-    list(taskId, signal) {
+    mainSessionOnly: true,
+    drafts: new MainSessionDrafts(),
+    async list(code, signal) {
       signalFor(signal).throwIfAborted();
-      return observe(unwrap(remote.bindings(taskId)), signalFor(signal));
+      const rows = await observe(unwrap(remote.bindings(code)), signalFor(signal));
+      return rows.map(({ code: taskId, ...session }) => ({ taskId, ...session }));
     },
     statuses: () => statusSource,
     title(sessionId) {
@@ -283,15 +291,6 @@ export function createDshAdapters(scope: DshAdapterScope, lifetime: AbortControl
       // UI reports why instead of showing an empty conversation.
       assertSessionReachable(scope, sessionId);
       scope.uiWorkspace.openSession(sessionId);
-      // Record the open for recency ordering. A failed touch must not fail the
-      // navigation the user already completed, so it is reported and dropped.
-      try {
-        await unwrap(remote.touch(sessionId));
-      } catch (error) {
-        if (!lifetime.signal.aborted) console.warn('taskmd: recording the session open failed', error);
-        return;
-      }
-      invalidate();
     },
     subscribeTargets(listener) {
       const stops = [
@@ -307,15 +306,14 @@ export function createDshAdapters(scope: DshAdapterScope, lifetime: AbortControl
       const snapshot = service.list.getSnapshot();
       return snapshot.items.map(item => ({ workspaceId: item.workspaceId, path: item.path, title: item.title }));
     },
-    async bind(taskId, sessionId) {
+    async bind(code, sessionId) {
       lifetime.signal.throwIfAborted();
-      await unwrap(remote.bind(taskId, sessionId));
-      invalidate();
+      await unwrap(remote.bind(code, sessionId)).finally(invalidate);
     },
-    async unbind(taskId, sessionId) {
+    async unbind(code, sessionId) {
       lifetime.signal.throwIfAborted();
-      await unwrap(remote.unbind(taskId, sessionId));
-      invalidate();
+      await unwrap(remote.unbind(code, sessionId)).finally(invalidate);
+      sessions.drafts?.forget(sessionId, code);
     },
   };
   /** Drops memoized reads on lifetime end. */

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "taskmd 任务大纲",
-    "description": "在 Home 中用 Markdown 管理任务大纲与四种手动状态，关联多个 DSH Session，并分别查看 Agent 活动。任务通过插件 UI 或 Agent 工具创建。"
+    "description": "在 Home 中用 Markdown 管理任务。点「关联任务」指定主会话，预填可编辑的主会话 Prompt，手动发送。各 DSH Profile 按代号共用唯一关联，重新指定直接覆盖。点任务直达本端会话，点「资料」编辑正文。Fork 不继承关联。"
   }
 }

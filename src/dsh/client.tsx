@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type ComponentT
 import { createPortal } from 'react-dom';
 import { TaskmdApp, TaskmdDetailPanel, TaskmdSidebar } from '../ui/taskmd-app.js';
 import { TaskmdLeftSidebar } from '../ui/left-sidebar.js';
+import { checkMainSession } from '../ui/main-session.js';
 import { ComposerTaskPill, type ComposerTaskProps } from '../ui/composer-task-pill.js';
 import { TaskmdErrorBoundary } from '../ui/error-boundary.js';
 import type { TaskRecord } from '../types.js';
@@ -17,7 +18,7 @@ interface TabProps {
     tab: {
       contentId: string;
       signal: AbortSignal;
-      actions: { openResource(address: string, options?: { kind?: string }): void };
+      actions: { openResource(address: string, options?: { replaceTab?: boolean; revealIfOpened?: boolean }): void };
     };
   };
 }
@@ -103,14 +104,14 @@ const PANEL = 'taskmd';
 const SESSION_TAB = 'taskmd/session';
 const DETAIL_TAB = 'taskmd/task';
 const DETAIL_KIND = 'taskmdTask';
-const addressOf = (id: string) => `dsh-resource://taskmd/${encodeURIComponent(id)}`;
+const addressOf = (code: string) => `dsh-resource://taskmd/${encodeURIComponent(code)}`;
 
-function taskIdOf(address: string): string | undefined {
+function taskCodeOf(address: string): string | undefined {
   try {
     const url = new URL(address);
     if (url.protocol !== 'dsh-resource:' || url.hostname !== 'taskmd' || url.search || url.hash) return;
-    const id = decodeURIComponent(url.pathname.slice(1));
-    return id && !id.includes('/') ? id : undefined;
+    const code = decodeURIComponent(url.pathname.slice(1));
+    return code && !code.includes('/') ? code : undefined;
   } catch {
     return;
   }
@@ -151,7 +152,7 @@ async function setup(ctx: ClientContext): Promise<void> {
 
   // Plugin-lifetime hand-off: a click can unmount the sidebar's task panel
   // before the keyed main panel exists.
-  type TaskOpen = { taskId: string; nonce: number };
+  type TaskOpen = { taskCode: string; nonce: number };
   let taskOpen: TaskOpen | undefined;
   let taskOpenNonce = 0;
   const taskOpenListeners = new Set<() => void>();
@@ -195,8 +196,8 @@ async function setup(ctx: ClientContext): Promise<void> {
   ctx.effect(() => ctx.resources.register({
     protocol: 'taskmd',
     async *open(address, { signal }) {
-      const id = taskIdOf(address);
-      if (!id) { yield { ok: false, error: new Error('Invalid taskmd resource address') }; return; }
+      const code = taskCodeOf(address);
+      if (!code) { yield { ok: false, error: new Error('Invalid taskmd resource address') }; return; }
       const stopped = signalFor(signal);
       let wake: (() => void) | undefined;
       const changed = () => wake?.();
@@ -206,7 +207,7 @@ async function setup(ctx: ClientContext): Promise<void> {
         while (!stopped.aborted) {
           const generation = store.getSnapshot();
           try {
-            const value = await port.readTask(id, stopped);
+            const value = await port.readTask(code, stopped);
             if (stopped.aborted) return;
             if (generation !== store.getSnapshot()) continue;
             yield { ok: true, value };
@@ -230,45 +231,51 @@ async function setup(ctx: ClientContext): Promise<void> {
 
   function Root() {
     const request = useSyncExternalStore(subscribeTaskOpen, getTaskOpen, getTaskOpen);
+    const sessionId = useSyncExternalStore(subscribeMountedSessionId, getMountedSessionId, getMountedSessionId);
     return <TaskmdErrorBoundary label="主面板">
-      <TaskmdApp port={port} sessions={sessions} initialTaskId={request?.taskId} selectionToken={request?.nonce} />
+      <TaskmdApp port={port} sessions={sessions} initialTaskCode={request?.taskCode} selectionToken={request?.nonce}
+        sessionId={sessionId} onShowMaterials={() => { ++activationToken; }} />
     </TaskmdErrorBoundary>;
   }
   function SessionTasks({ sessionId, useTabInfo }: TabProps) {
     const { tab } = useTabInfo();
-    const open = useCallback((id: string) => tab.actions.openResource(addressOf(id), { kind: DETAIL_KIND }), [tab.actions]);
+    const open = useCallback((code: string) => {
+      ++activationToken;
+      tab.actions.openResource(addressOf(code));
+    }, [tab.actions]);
     return <TaskmdErrorBoundary label="任务会话侧栏">
       <TaskmdSidebar port={port} sessions={sessions} sessionId={sessionId} onOpenTask={open} />
     </TaskmdErrorBoundary>;
   }
   function TaskDetail({ sessionId, useTabInfo }: TabProps) {
     const { tab } = useTabInfo();
-    const id = taskIdOf(tab.contentId);
-    return id ? <TaskmdErrorBoundary label="任务详情">
-      <TaskmdDetailPanel key={id} port={port} sessions={sessions} sessionId={sessionId} taskId={id} />
+    const code = taskCodeOf(tab.contentId);
+    return code ? <TaskmdErrorBoundary label="任务详情">
+      <TaskmdDetailPanel key={code} port={port} sessions={sessions} sessionId={sessionId} taskCode={code}
+        onCodeChanged={code => { if (!tab.signal.aborted) tab.actions.openResource(addressOf(code), { replaceTab: true, revealIfOpened: false }); }} />
     </TaskmdErrorBoundary> : <p role="alert">Invalid task address.</p>;
   }
   function TaskTitle({ useTabInfo }: TabProps) {
     const { tab } = useTabInfo();
-    const id = taskIdOf(tab.contentId);
-    const [title, setTitle] = useState(id ?? 'Task');
+    const code = taskCodeOf(tab.contentId);
+    const [title, setTitle] = useState('任务资料');
     useEffect(() => {
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, tab.signal]);
       let request = 0;
       const refresh = () => {
         const current = ++request;
-        if (!id) return;
-        void port.readTask(id, signal).then((record) => {
-          if (!signal.aborted && current === request) setTitle(record.task.title);
+        if (!code) return;
+        void port.readTask(code, signal).then((record) => {
+          if (!signal.aborted && current === request) setTitle([record.task.code, record.task.title].filter(Boolean).join(' · '));
         }, () => {
-          if (!signal.aborted && current === request) setTitle(id);
+          if (!signal.aborted && current === request) setTitle('任务资料');
         });
       };
       const unsubscribe = port.subscribe(refresh);
       refresh();
       return () => { controller.abort(); unsubscribe(); };
-    }, [id, tab.signal]);
+    }, [code, tab.signal]);
     return <span>{title}</span>;
   }
 
@@ -292,30 +299,41 @@ async function setup(ctx: ClientContext): Promise<void> {
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: DETAIL_TAB,
     kind: DETAIL_KIND,
-    title: (address) => taskIdOf(address) ?? 'Task',
+    title: () => '任务资料',
     patterns: ['dsh-resource://taskmd/*'],
-    canOpen: (address) => taskIdOf(address) !== undefined,
+    canOpen: (address) => taskCodeOf(address) !== undefined,
   }), 'taskmd: detail tab type');
 
   // Replace only the Workspace/Session browser, never the DSH sidebar shell.
   // The footer toggle lives outside this single Slot, so switching back always works.
   // The native WorkspaceBrowser remains registered behind our priority -1 occupant.
-  /** Opens one bound Session. */
-  async function activateSession(_taskId: string, sessionId: string): Promise<void> {
+  // A click in another profile may arrive before our change stream. Validate
+  // the exact hand-off, then open only if this is still the latest navigation.
+  const open = sessions.open;
+  sessions.openMain = async binding => {
     const token = ++activationToken;
-    setTaskOpen(undefined);
     try {
-      await sessions.open(sessionId);
+      await checkMainSession(sessions, binding);
+      if (token !== activationToken || lifetime.signal.aborted) return;
+      setTaskOpen(undefined);
+      await open(binding.sessionId);
     } catch (error) {
-      if (token === activationToken) throw error;
-      return;
+      if (token === activationToken && !lifetime.signal.aborted) {
+        invalidate();
+        throw error;
+      }
     }
-  }
+  };
+  sessions.open = sessionId => {
+    ++activationToken;
+    setTaskOpen(undefined);
+    return open(sessionId);
+  };
 
   /** Opens the taskmd main panel with a one-shot request to select and unfold a Task. */
-  function openTaskPanel(taskId: string): void {
+  function openTaskPanel(taskCode: string): void {
     activationToken += 1;
-    setTaskOpen({ taskId, nonce: ++taskOpenNonce });
+    setTaskOpen({ taskCode, nonce: ++taskOpenNonce });
     (ctx.get('layout') as LayoutService | undefined)?.selectPanel(PANEL);
   }
 
@@ -337,7 +355,7 @@ async function setup(ctx: ClientContext): Promise<void> {
     return <TaskmdErrorBoundary label="任务大纲侧栏">
       <TaskmdLeftSidebar port={port} sessions={sessions} wide={wide} activeSessionId={activeSessionId}
         expandSidebar={expandSidebar} showSessions={() => setSidebarMode('sessions')}
-        onActivateSession={activateSession} onOpenTask={openTaskPanel} onSessionMenu={openSessionMenu} />
+        onOpenTask={openTaskPanel} onSessionMenu={openSessionMenu} />
     </TaskmdErrorBoundary>;
   }
   const installTaskSidebar = () => {

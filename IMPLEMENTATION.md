@@ -1,4 +1,18 @@
-# taskmd 0.3.0 implementation contract
+# DSH main sessions (0.17)
+
+DSH Web and Desktop each keep their own Home settings. `TaskmdHost` supplies a profile name, the `dsh` runtime and the machine storage directory to `TaskFiles`. An unconfigured host has no visible bindings. The shared store partitions associations by the canonical task directory. Existing profile binding files are ignored. The AGY adapter still uses its own storage.
+
+Within a directory, each case-insensitive task code maps to `{runtime, profile, sessionId}`. Binding removes any other entry for the same session in that runtime and profile, then assigns the new entry. The last successful write wins. The host checks access and validates the destination. The write lock and atomic rename prevent concurrent writes to unrelated tasks from being lost. Opening a session is read-only.
+
+A task click rechecks the current session and status. The materials button always opens the task. The composer, task details, sidebar, CLI and agent tool all bind directly by code. Forks start unbound. Editing a code in the panel moves its link. Archiving a task clears its own link. Deleting a subtree clears its links across profiles. All conversations remain available.
+
+The Host exposes its `mainSessionPrompt` configuration in the task state. A Client owns a `MainSessionDrafts` instance. Explicit UI association captures the target editor revision before the write and inserts only on success. For an unmounted editor the Client retains a one-shot request until that page opens the target, checking the local binding and path again. No CLI or tool call can send the draft. AGY retains its existing three-line prompt.
+
+Task codes are unique within a task root, ignoring case. The metadata writer stores `code`, `order`, `archived` and optional `summary`. Folder nesting alone determines the parent. A move changes the version of every moved task because the hash covers the absolute folder path, enclosing code, raw metadata and body. Changing a parent code preserves child codes and files. Scans report missing and duplicate codes without writing repairs.
+
+Run `pnpm typecheck:dsh` and `pnpm build:dsh` before testing the compiled gateway and relevant DSH suites. The old AGY reader requires a separate upgrade before it can use these directories. The full repository type check includes that adapter.
+
+# Historical 0.3.0 design (superseded)
 
 Fresh DSH-only Home task workspace. Branch feat/home-workspace-0-3. No graph, old fields/compatibility, independent web, database/index/transaction engine. Task metadata and body in Home/<tasksDirectory>/<title>--<short-id>.md; the frontmatter UUID is the task identity. Default tasksDirectory `tasks`, configurable relative within Home. Home chosen from DSH workspaces, fixed independent of current Session. All Session targets offered from DSH workspace list, default Home. Plain manually-created Markdown is not imported: UI/Agent create through the same Host operation. No claim to cryptographically distinguish a deliberately forged generated document.
 

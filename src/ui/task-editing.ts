@@ -1,4 +1,4 @@
-import type { TaskRecord } from '../types.js';
+import type { HomeSettings } from '../types.js';
 
 export interface BodyDraft { body: string; baseBody: string; version: string }
 const memory = new Map<string, unknown>();
@@ -8,12 +8,13 @@ export function subscribeLocal(key: string, listener: () => void): () => void {
   bucket.add(listener); listeners.set(key, bucket);
   return () => { bucket.delete(listener); if (!bucket.size) listeners.delete(key); };
 }
-/** Test isolation only; production drafts are scoped by task ID. */
+/** Test isolation only. */
 export function clearLocal(): void {
   memory.clear(); listeners.clear();
   try { globalThis.sessionStorage?.clear(); } catch { /* Ignore unavailable storage. */ }
 }
-export const draftKey = (record: TaskRecord) => `taskmd:0.3:draft:${record.task.id}`;
+export const draftKey = (settings: HomeSettings, code: string) =>
+  `taskmd:draft:${JSON.stringify([settings.homeDirectory, settings.tasksDirectory, code.toUpperCase()])}`;
 export function loadLocal<T>(key: string): T | undefined {
   if (memory.has(key)) return memory.get(key) as T;
   try { const raw = globalThis.sessionStorage?.getItem(key); return raw ? JSON.parse(raw) as T : undefined; } catch { return; }
@@ -29,8 +30,8 @@ export function storeLocal(key: string, value: unknown): boolean {
     return true;
   } catch { return false; } finally { notify(); }
 }
-export function readDraft(record: TaskRecord): BodyDraft | undefined {
-  const value = loadLocal<BodyDraft>(draftKey(record));
+export function readDraft(key: string): BodyDraft | undefined {
+  const value = loadLocal<BodyDraft>(key);
   return value && typeof value.body === 'string' && typeof value.baseBody === 'string' && typeof value.version === 'string' ? value : undefined;
 }
 export const isVersionConflict = (cause: unknown) => !!cause && typeof cause === 'object' && 'code' in cause && cause.code === 'version_conflict';

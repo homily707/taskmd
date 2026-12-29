@@ -131,7 +131,7 @@ export const styles = `
 .taskmd-left-footer .taskmd-diagnostics>summary{font-size:10px;min-height:22px}
 .taskmd-left-footer .taskmd-diagnostics ul{font-size:10px;padding-inline-start:16px;margin:4px 0}
 
-/* Task tree: one compact line per Task; Sessions stay behind a badge. */
+/* Task tree: keep the task name and its one destination readable on narrow rails. */
 .taskmd-tree{list-style:none;margin:0;padding:0}
 .taskmd-nav-tree>li{padding-inline-start:calc(var(--task-depth,0) * 10px)}
 .taskmd-nav-row{position:relative;display:flex;align-items:center;gap:3px;min-height:32px;border-radius:6px;padding:1px 2px;transition:background-color 120ms ease-out}
@@ -139,12 +139,18 @@ export const styles = `
 .taskmd-nav-hit{position:absolute!important;inset:0;z-index:0!important;border:0!important;background:transparent!important;padding:0!important;border-radius:6px;cursor:pointer}
 .taskmd-nav-hit:focus-visible{outline:2px solid var(--tm-accent);outline-offset:-2px}
 .taskmd-nav-row>:not(.taskmd-nav-hit){position:relative;z-index:1;pointer-events:none}
-.taskmd-nav-fold,.taskmd-session-badge{pointer-events:auto!important}
+.taskmd-nav-fold,.taskmd-session-badge,.taskmd-materials{pointer-events:auto!important}
 .taskmd-nav-row.is-selected{background:var(--tm-accent-soft);box-shadow:inset 2px 0 0 var(--tm-accent)}
 .taskmd-nav-row.is-busy{opacity:.65}
 .taskmd-nav-fold{width:18px;min-width:18px;height:26px;min-height:26px!important;padding:0!important;border:0!important;background:transparent!important;color:var(--tm-muted);font-size:9px;display:grid;place-items:center;flex:none}
 .taskmd-nav-fold:hover{color:var(--tm-text)!important;background:var(--tm-hover)!important}
-.taskmd-nav-label{flex:1;min-width:0;display:flex;align-items:center;gap:5px;border:0!important;background:transparent!important;padding:2px 1px!important;text-align:start;min-height:28px!important;overflow:hidden}
+.taskmd-nav-label{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:4px 1px;min-height:28px;overflow:hidden}
+.taskmd-row-title,.taskmd-main-badge{display:flex;align-items:center;max-width:100%;min-width:0;gap:5px}
+.taskmd-main-badge{font-size:11px;line-height:1.4;color:var(--tm-muted);white-space:nowrap}
+.taskmd-main-host{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.taskmd-main-badge .is-missing,.taskmd-main-badge .is-archived{color:var(--tm-warn)}
+.taskmd-app .taskmd-materials{flex:none;min-height:26px;min-width:30px;border-color:transparent;padding:3px 5px;font-size:11px;color:var(--tm-muted);background:transparent}
+.taskmd-app .taskmd-materials:is(:hover,:focus-visible){background:var(--tm-hover);color:var(--tm-text)}
 .taskmd-nav-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:450;line-height:1.35}
 .taskmd-nav-row.is-archived .taskmd-nav-title{color:var(--tm-faint)}
 .taskmd-nav-row.is-selected .taskmd-nav-title{color:var(--tm-accent);font-weight:600}
@@ -352,6 +358,11 @@ export const styles = `
 }
 .taskmd-app .taskmd-section-heading{display:flex;align-items:center;gap:7px;margin-bottom:6px}
 .taskmd-app .taskmd-section-heading h3{margin:0;font-size:12px;font-weight:650}
+.taskmd-app .taskmd-main-session .taskmd-section-heading{flex-wrap:wrap}
+.taskmd-app .taskmd-main-session{font-size:12px}
+.taskmd-main-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.taskmd-main-link,.taskmd-main-name{flex:1 1 120px;min-width:0;overflow-wrap:anywhere;text-align:start}
+.taskmd-app .taskmd-main-link{color:var(--tm-accent);background:var(--tm-accent-soft);border-color:transparent}
 .taskmd-app .taskmd-sessions .taskmd-session-list{display:flex;flex-direction:column;gap:3px;margin:0;padding:0}
 .taskmd-app .taskmd-sessions .taskmd-session-row{
   display:flex;flex-wrap:nowrap;align-items:center;min-height:30px;gap:6px;
@@ -380,7 +391,7 @@ export const styles = `
 .taskmd-app .taskmd-session-connect label{margin-bottom:0}
 .taskmd-app .taskmd-properties>summary{font-size:11.5px;color:var(--tm-muted)}
 .taskmd-app .taskmd-detail>details:last-child{margin:7px 0;padding:3px 2px}
-/* Compact right-sidebar sections: inline groups instead of nested cards.
+/* Keep compact right-sidebar styles scoped to the DSH panel roots. */
 .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-md{
   min-height:0;line-height:1.7;margin:2px 0 5px;
 }
@@ -406,16 +417,16 @@ export const styles = `
 .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail>details:last-child{
   margin:4px 0;padding:4px 0;
 }
-.taskmd-app .taskmd-detail>details:last-child>summary{font-size:10.5px}
-.taskmd-app.taskmd-detail-panel{padding:10px 12px 14px;min-width:0;scrollbar-gutter:stable}
-.taskmd-detail-panel .taskmd-detail{max-width:none}
-.taskmd-detail-panel .taskmd-detail-head{
+.taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail>details:last-child>summary{font-size:10.5px}
+.taskmd-app.taskmd-detail-panel{padding:10px 12px 14px;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.taskmd-app.taskmd-detail-panel .taskmd-detail{max-width:none}
+.taskmd-app.taskmd-detail-panel .taskmd-detail-head{
   flex:0 0 auto;flex-direction:column;align-items:stretch;justify-content:flex-start;align-content:flex-start;flex-wrap:nowrap;
   position:sticky;top:-10px;z-index:2;background:var(--tm-surface);padding-top:7px;
 }
-.taskmd-detail-panel .taskmd-detail-heading,.taskmd-session-sidebar .taskmd-detail-heading{flex:0 0 auto}
-.taskmd-detail-panel .taskmd-body{margin:0}
-.taskmd-detail-panel .taskmd-body>.taskmd-md{max-width:none}
+.taskmd-app.taskmd-detail-panel .taskmd-detail-heading,.taskmd-session-sidebar .taskmd-detail-heading{flex:0 0 auto}
+.taskmd-app.taskmd-detail-panel .taskmd-body{margin:0}
+.taskmd-app.taskmd-detail-panel .taskmd-body>.taskmd-md{max-width:none}
 .taskmd-app.taskmd-session-sidebar{
   display:flex;flex-direction:column;gap:0;min-height:0;height:100%;overflow:hidden;
   padding:0!important;background:var(--tm-surface);
@@ -431,13 +442,6 @@ export const styles = `
   background:var(--tm-hover);border:0;padding:5px 9px;font-size:10.5px;white-space:nowrap;
 }
 .taskmd-session-sidebar .taskmd-panel-error{margin:10px 14px}
-.taskmd-session-sidebar .taskmd-session-switcher{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;border-bottom:1px solid var(--tm-border);flex:none}
-.taskmd-session-sidebar .taskmd-session-switch{
-  display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 9px;
-  font-size:11px;border:1px solid var(--tm-border);border-radius:999px;background:transparent;
-}
-.taskmd-session-sidebar .taskmd-session-switch span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.taskmd-session-sidebar .taskmd-session-switch.is-selected{background:var(--tm-accent-soft);color:var(--tm-accent);border-color:transparent}
 .taskmd-session-sidebar .taskmd-session-task-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:10px 12px 14px}
 .taskmd-session-sidebar .taskmd-session-task-content .taskmd-detail{margin:0;max-width:none}
 .taskmd-session-sidebar .taskmd-detail-head{position:relative;flex-direction:column;align-items:stretch;justify-content:flex-start;align-content:flex-start;flex-wrap:nowrap}
@@ -462,10 +466,9 @@ export const styles = `
 .taskmd-session-sidebar .taskmd-bind-form label{margin:0}
 .taskmd-session-sidebar .taskmd-bind-form button{background:var(--tm-accent-soft);border-color:transparent;color:var(--tm-accent);font-weight:600}
 @container taskmd (max-width:400px){
-  .taskmd-app .taskmd-detail-head{flex-direction:column;gap:10px}
-  .taskmd-app .taskmd-detail-actions{width:100%;justify-content:space-between}
-  .taskmd-app .taskmd-detail-actions select{margin-left:auto}
-  .taskmd-app .taskmd-session-state{display:none}
+  .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail-head{flex-direction:column;gap:10px}
+  .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail-actions{width:100%;justify-content:space-between;flex-wrap:wrap}
+  .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail-actions select{margin-left:auto}
   .taskmd-session-sidebar .taskmd-session-sidebar-head{padding:15px 12px 12px}
   .taskmd-session-sidebar .taskmd-session-task-content{padding:12px}
   .taskmd-session-sidebar .taskmd-bind-panel{padding-inline:12px}

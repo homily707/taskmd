@@ -1,13 +1,14 @@
 import type { Attachment, CreateTaskInput, HomeSettings, State, TaskChanges, TaskRecord, TaskSessionBinding } from '../types.js';
+import type { MainSessionDrafts } from './main-session-draft.js';
 
 export interface TaskPort {
   getState(signal?: AbortSignal): Promise<State>;
   configure(settings: HomeSettings): Promise<State>;
-  readTask(id: string, signal?: AbortSignal): Promise<TaskRecord>;
+  readTask(code: string, signal?: AbortSignal): Promise<TaskRecord>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
-  updateTask(id: string, changes: TaskChanges, expectedVersion: string): Promise<TaskRecord>;
-  deleteTask(id: string, expectedVersion: string): Promise<string[]>;
-  readAttachment(id: string, href: string): Promise<Attachment>;
+  updateTask(code: string, changes: TaskChanges, expectedVersion: string): Promise<TaskRecord>;
+  deleteTask(code: string, expectedVersion: string): Promise<string[]>;
+  readAttachment(code: string, href: string): Promise<Attachment>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -33,16 +34,21 @@ export interface SessionStatus {
   updatedAt?: number;
 }
 export interface SessionStatusSource {
-  get(): Map<string, SessionStatus>;
+  /** A ready catalog can identify deleted local owners even after their last event disappears. */
+  get(bindings?: readonly TaskSessionBinding[]): Map<string, SessionStatus>;
   subscribe(listener: () => void): () => void;
 }
 export interface SessionCapability {
-  list(taskId?: string, signal?: AbortSignal): Promise<TaskSessionBinding[]>;
+  /** Opt into one main session per task, shared across DSH profiles. */
+  mainSessionOnly?: boolean;
+  drafts?: MainSessionDrafts;
+  openMain?(binding: TaskSessionBinding): Promise<void>;
+  list(code?: string, signal?: AbortSignal): Promise<TaskSessionBinding[]>;
   statuses?(): SessionStatusSource;
   title?(sessionId: string): string | undefined;
   open(sessionId: string): Promise<void>;
-  bind(taskId: string, sessionId: string): Promise<void>;
-  unbind(taskId: string, sessionId: string): Promise<void>;
+  bind(code: string, sessionId: string): Promise<void>;
+  unbind(code: string, sessionId: string): Promise<void>;
   subscribeTargets?(listener: () => void): () => void;
   workspaces(signal?: AbortSignal): Promise<WorkspaceSummary[]>;
 }

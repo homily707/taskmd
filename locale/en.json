@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "taskmd",
-    "description": "A Markdown task outline in your Home workspace, with four manual states, multiple linked DSH Sessions, and separate Agent activity. Create tasks through the plugin UI or Agent tool."
+    "description": "Manage Markdown tasks in Home. Local DSH profiles share one main session per task code. Linking replaces the previous association and prefills an editable prompt for you to send. Click a task to open its local session or view its files. Forks start unbound."
   }
 }

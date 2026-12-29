@@ -2,17 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { State, TaskRecord, TaskSessionBinding } from '../types.js';
 import type { SessionCapability, TaskPort } from './port.js';
-import { initialPrompt } from '../core/prompt.js';
+import { bindTaskToSession, draftNotice, type DraftActions, type TaskTarget } from './main-session-draft.js';
 import { failure, isTransientTransportError } from './shared.js';
+import { bindingHost, localBinding } from './main-session.js';
 import { outlineRows } from './outline-model.js';
 
-interface DraftSpan { start: number; end: number; draftRev: number }
-/** The composer actions this picker needs; the Session supplies the real ones. */
-export interface DraftActions {
-  captureInsertion(): DraftSpan;
-  insertText(text: string, span: DraftSpan): boolean;
-  persistDraft(): void;
-}
 interface InputSnapshot {
   draft: string;
   phase: 'plain' | 'claimed' | 'adjudicating' | 'submitting' | 'sending';
@@ -24,43 +18,12 @@ export interface ComposerTaskProps {
   port: TaskPort;
   sessions: SessionCapability;
 }
-export type BindTaskResult = 'bound' | 'prompt-inserted' | 'already-present' | 'draft-changed';
-
-/**
- * Bind the current Session to one Task. The core keeps at most one Task per
- * Session, so this also rebinds an existing association. `prompt` is only set
- * for a blank Session, where the three-line hand-off is still wanted; an
- * ongoing conversation is never edited.
- */
-export async function bindTaskToSession(
-  port: Pick<TaskPort, 'readTask'>,
-  sessions: Pick<SessionCapability, 'bind'>,
-  actions: DraftActions,
-  sessionId: string,
-  taskId: string,
-  draft: string,
-  options: { prompt: boolean },
-): Promise<BindTaskResult> {
-  // The insertion point must be captured before the async Host round-trips:
-  // a revision-guarded edit cannot replace text typed while binding.
-  const span = options.prompt ? actions.captureInsertion() : undefined;
-  const record = await port.readTask(taskId);
-  await sessions.bind(record.task.id, sessionId);
-  if (!span) return 'bound';
-  if (draft.includes(record.path)) return 'already-present';
-  // A selected range would be replaced by insertText. Never discard it.
-  if (span.start !== span.end) return 'draft-changed';
-  const prompt = initialPrompt(record);
-  if (!actions.insertText(`${draft.trim() ? '\n\n' : ''}${prompt}`, span)) return 'draft-changed';
-  actions.persistDraft();
-  return 'prompt-inserted';
-}
-
 /** Task picker order: outline tree order, with summary included in search. */
 export function taskPickerRows(records: TaskRecord[], query = '') {
   const needle = query.trim().toLocaleLowerCase();
-  return outlineRows(records, new Set(), false, query, (task, code) =>
-    `${code} ${task.title} ${task.summary ?? ''}`.toLocaleLowerCase().includes(needle));
+  return outlineRows(records, new Set(), false, query, {
+    matcher: (task, code) => `${code} ${task.title} ${task.summary ?? ''}`.toLocaleLowerCase().includes(needle),
+  });
 }
 
 const css = `
@@ -108,20 +71,20 @@ interface Placement { left: number; top?: number; bottom?: number; maxHeight: nu
 export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sessions }: ComposerTaskProps) {
   const draft = useInput(snapshot => snapshot.draft);
   const phase = useInput(snapshot => snapshot.phase);
-  const draftRef = useRef(draft);
-  const phaseRef = useRef(phase);
-  draftRef.current = draft;
-  phaseRef.current = phase;
 
   const anchor = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const locked = useRef(false);
+  const active = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    active.current = sessionId;
+    return () => { active.current = undefined; };
+  }, [sessionId]);
 
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<State>();
   const [bindings, setBindings] = useState<TaskSessionBinding[]>([]);
-  const [blank, setBlank] = useState(false);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -130,23 +93,20 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
   const [revision, setRevision] = useState(0);
   const [placement, setPlacement] = useState<Placement>({ left: 8, bottom: 80, maxHeight: 320 });
 
-  const boundId = bindings.find(item => item.sessionId === sessionId)?.taskId ?? '';
-  const bound = boundId ? state?.tasks.find(item => item.task.id === boundId) : undefined;
-  const boundTitle = bound?.task.title ?? (boundId ? boundId.slice(0, 8) : '');
+  const code = localBinding(bindings, sessionId)?.taskId;
+  const bound = code ? state?.tasks.find(item => item.task.code === code) : undefined;
+  const boundTitle = bound ? `${code} · ${bound.task.title}` : code || '关联任务';
+
+  const snapshot = { draft, plain: phase === 'plain', previous: bound, template: state?.mainSessionPrompt };
+  const latest = useRef(snapshot);
+  useLayoutEffect(() => { latest.current = snapshot; });
+  useLayoutEffect(() => sessions.drafts?.attach(sessionId, {
+    actions: inputActions, read: () => latest.current,
+  }), [sessionId, sessions, inputActions]);
 
   useEffect(() => {
     setOpen(false); setQuery(''); setError('');
   }, [sessionId]);
-
-  // A blank Session is the only place the hand-off prompt belongs; an ongoing
-  // conversation only records the association.
-  useEffect(() => {
-    const source = sessions.statuses?.();
-    if (!source) { setBlank(false); return; }
-    const read = () => setBlank(source.get().get(sessionId)?.blank === true);
-    read();
-    return source.subscribe(read);
-  }, [sessions, sessionId]);
 
   useEffect(() => port.subscribe(() => setRevision(value => value + 1)), [port]);
 
@@ -159,6 +119,10 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
     ]).then(([next, list]) => {
       if (controller.signal.aborted) return;
       setState(next); setBindings(list); setLoading(false);
+      const owner = localBinding(list, sessionId);
+      const record = owner && next.tasks.find(item => item.task.code === owner.taskId);
+      const notice = draftNotice(sessions.drafts?.resume(sessionId, record, next.mainSessionPrompt));
+      if (notice) { setError(notice); setOpen(true); }
     }, cause => {
       if (controller.signal.aborted) return;
       const message = failure(cause);
@@ -187,10 +151,11 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
       }
     };
     const outside = (event: PointerEvent) => {
+      if (locked.current) return;
       if (anchor.current?.contains(event.target as Node) || popup.current?.contains(event.target as Node)) return;
       setOpen(false);
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); anchor.current?.focus(); } };
+    const escape = (event: KeyboardEvent) => { if (!locked.current && event.key === 'Escape') { setOpen(false); anchor.current?.focus(); } };
     place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
@@ -213,58 +178,39 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
     if (restoreFocus) anchor.current?.focus();
   };
 
-  const bind = async (taskId: string, prompt: boolean) => {
+  const bind = async (target: TaskTarget) => {
     if (locked.current || busy) return;
     locked.current = true; setBusy(true); setError('');
     try {
-      const result = await bindTaskToSession(
-        port, sessions, inputActions, sessionId, taskId, draftRef.current,
-        { prompt: prompt && phaseRef.current === 'plain' },
-      );
-      refresh();
-      if (result === 'draft-changed') {
-        setError('会话已关联，但未写入任务 Prompt：输入框内容、选区或只读状态发生了变化。');
+      const result = await bindTaskToSession(sessions, sessionId, target);
+      if (active.current !== sessionId) return;
+      setQuery('');
+      if (result === 'draft-changed' || result === 'conflicting-prompt') {
+        setError(draftNotice(result));
       } else {
         close(true);
       }
     } catch (cause) {
-      setError(failure(cause));
+      if (active.current === sessionId) setError(failure(cause));
     } finally {
       locked.current = false; setBusy(false);
     }
   };
 
-  const create = async () => {
-    const title = query.trim();
-    if (!title || locked.current || busy) return;
-    locked.current = true; setBusy(true); setError('');
-    try {
-      const record = await port.createTask({ title });
-      // The folder exists now even if binding fails; keep the query so the
-      // user can retry, and report the binding error in place.
-      const result = await bindTaskToSession(
-        port, sessions, inputActions, sessionId, record.task.id, draftRef.current,
-        { prompt: blank && phaseRef.current === 'plain' },
-      );
-      setQuery(''); refresh();
-      if (result === 'draft-changed') {
-        setError('任务已创建并关联，但未写入任务 Prompt：输入框内容、选区或只读状态发生了变化。');
-      } else {
-        close(true);
-      }
-    } catch (cause) {
-      setError(failure(cause));
-    } finally {
-      locked.current = false; setBusy(false);
-    }
+  const fill = () => {
+    if (!bound || locked.current) return;
+    const result = sessions.drafts?.capture(sessionId)?.(bound);
+    if (result === 'already-present') { setError('草稿里已有本任务的主会话 Prompt。'); return; }
+    if (result === 'conflicting-prompt') { setError(draftNotice(result)); return; }
+    if (result !== 'prompt-inserted') { setError('请先取消选区，等输入框可编辑后重试。'); return; }
+    setError(''); close(true);
   };
 
   const unbind = async () => {
-    if (!boundId || locked.current || busy) return;
+    if (!code || locked.current || busy) return;
     locked.current = true; setBusy(true); setError('');
     try {
-      await sessions.unbind(boundId, sessionId);
-      refresh();
+      await sessions.unbind(code, sessionId);
       close(true);
     } catch (cause) {
       setError(failure(cause));
@@ -277,20 +223,22 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
   const tasks = allTasks.filter(item => !item.task.archived);
   const needle = query.trim().toLocaleLowerCase();
   const rows = taskPickerRows(allTasks, query);
-  const recordsById = new Map(allTasks.map(item => [item.task.id, item]));
-  const hasExact = !!needle && tasks.some(item => item.task.title.toLocaleLowerCase() === needle);
+  const recordsByCode = new Map(allTasks.map(item => [item.task.code, item]));
+  const ownerByTask = new Map(bindings.map(binding => [binding.taskId, binding]));
+  const hasExact = !!needle && allTasks.some(({ task }) =>
+    task.code.toLocaleLowerCase() === needle || task.title.toLocaleLowerCase() === needle);
   const homeReady = !!state?.settings.homeDirectory;
 
   return <>
     <style>{css}</style>
-    <button ref={anchor} type="button" className={`tm-ctp-trigger${boundId ? ' is-bound' : ''}`}
+    <button ref={anchor} type="button" className={`tm-ctp-trigger${code ? ' is-bound' : ''}`}
       aria-haspopup="dialog" aria-expanded={open}
-      title={boundId
-        ? `已关联任务：${boundTitle}${bound?.path ? `\n目录：${bound.path}` : ''}\n点击改绑或解除关联`
-        : '将当前会话关联到 taskmd 任务'}
+      title={bound
+        ? `已关联任务：${boundTitle}\n目录：${bound.path}\n点击填入主会话 Prompt、改绑或解除关联`
+        : code ? `已关联 ${code}，点击改绑或解除关联` : '将当前会话关联到 taskmd 任务'}
       onClick={() => setOpen(value => !value)}>
       <span className="tm-ctp-pin"><PinIcon /></span>
-      <span className="tm-ctp-label">{boundId ? boundTitle : '关联任务'}</span>
+      <span className="tm-ctp-label">{boundTitle}</span>
       <span className="tm-ctp-chevron"><ChevronIcon /></span>
     </button>
     {open && typeof document !== 'undefined' && createPortal(
@@ -300,24 +248,25 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
           placeholder="搜索任务，或输入标题新建…" aria-label="搜索任务"
           onChange={event => setQuery(event.target.value)} />
         <div className="tm-ctp-list" role="group" aria-label="任务">
-          {needle && homeReady && !hasExact && <button type="button" className="tm-ctp-item" disabled={busy}
-            onClick={() => void create()}>
-            <span className="tm-ctp-item-title">+ 新建任务文件夹「{query.trim()}」并关联</span>
-          </button>}
           {rows.map(({ task, code: taskCode, depth }) => {
-            const record = recordsById.get(task.id)!;
-            const current = task.id === boundId;
+            const record = recordsByCode.get(task.code)!;
+            const current = taskCode === code;
+            const owner = ownerByTask.get(taskCode);
             const cappedDepth = Math.min(depth, 4);
-            return <button key={task.id} type="button" disabled={busy}
+            return <button key={taskCode} type="button" disabled={busy || current}
               className={`tm-ctp-item${current ? ' is-current' : ''}`}
               style={cappedDepth ? { paddingLeft: 8 + cappedDepth * 12 } : undefined}
               title={task.summary || record.path}
-              onClick={() => void bind(task.id, blank)}>
-              {taskCode && <span className="tm-ctp-code">{taskCode}</span>}
+              onClick={() => void bind(record)}>
+              <span className="tm-ctp-code">{taskCode}</span>
               <span className="tm-ctp-item-title">{task.title}</span>
-              {current && <span className="tm-ctp-item-hint">当前</span>}
+              {owner && <span className="tm-ctp-item-hint">{current ? '当前' : `替换 ${bindingHost(owner)}`}</span>}
             </button>;
           })}
+          {needle && homeReady && !hasExact && <button type="button" className="tm-ctp-item" disabled={busy || loading || !!loadError}
+            onClick={() => void bind(() => port.createTask({ title: query.trim() }))}>
+            <span className="tm-ctp-item-title">+ 新建任务文件夹「{query.trim()}」并关联</span>
+          </button>}
           {!loading && !rows.length && <p className="tm-ctp-muted">
             {!homeReady ? '尚未配置 Home。请先在任务面板选择 Home。' : tasks.length ? '无匹配任务。' : '还没有任务，输入标题即可新建。'}
           </p>}
@@ -325,7 +274,8 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
         </div>
         {loadError && <p className="tm-ctp-error" role="alert">{loadError} <button type="button" className="tm-ctp-link" onClick={refresh}>重试</button></p>}
         {error && <p className="tm-ctp-error" role="alert">{error}</p>}
-        {boundId && <div className="tm-ctp-footer">
+        {code && <div className="tm-ctp-footer">
+          {bound && <button type="button" className="tm-ctp-item" disabled={busy || loading || !!loadError} onClick={fill}>填入主会话 Prompt</button>}
           <button type="button" className="tm-ctp-item tm-ctp-danger" disabled={busy} onClick={() => void unbind()}>
             <span className="tm-ctp-item-title">解除当前任务关联</span>
           </button>

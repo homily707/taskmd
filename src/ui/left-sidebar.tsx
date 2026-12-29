@@ -1,17 +1,14 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
-import type { TaskRecord } from '../types.js';
 import type { SessionCapability, SessionStatus, TaskPort } from './port.js';
-import { chipLabel, levelOf, relativeActivity } from './agent-status.js';
+import { levelOf, relativeActivity } from './agent-status.js';
 import { outlineRows } from './outline-model.js';
 import {
-  SessionPopover,
-  sessionBadge,
   sessionContextKey,
   sessionContextMenu,
-  useSessionPicker,
   type SessionMenuOpener,
 } from './session-popover.js';
+import { localBinding, mainSession, openMainSession } from './main-session.js';
+import { MainSessionBadge, TaskMaterials } from './session-controls.js';
 import { HomeConfiguration } from './settings.js';
 import { failure, isTransientTransportError, sessionLabel, useAgentView, useTasks } from './shared.js';
 import { isStringList, useStored } from './view-state.js';
@@ -20,15 +17,10 @@ import { styles } from './styles.js';
 const isStringOrUndefined = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
 const toggle = (list: string[], id: string) => list.includes(id) ? list.filter(value => value !== id) : [...list, id];
 
-/**
- * Task-first navigation column. Task rows stay a single compact line; their
- * Sessions are never expanded between Tasks. A Task opens its Markdown, while
- * the small Session badge opens a floating list to the right of the column.
- * Agent state is display-only; it never writes task status or completion.
- */
-export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenTask, onActivateSession, showSessions, activeSessionId, onSessionMenu }: {
+/** A task has one destination and a separate shortcut to its materials. */
+export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenTask, showSessions, activeSessionId, onSessionMenu }: {
   port: TaskPort; sessions: SessionCapability; wide: boolean; expandSidebar(): void;
-  onOpenTask(id: string): void; onActivateSession?(taskId: string, sessionId: string): Promise<void>; showSessions(): void;
+  onOpenTask(id: string): void; showSessions(): void;
   activeSessionId?: string; onSessionMenu?: SessionMenuOpener;
 }) {
   const { state, error, refresh } = useTasks(port);
@@ -44,16 +36,6 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
   const [creating, setCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState('');
-  const {
-    picker,
-    setPicker,
-    clearHover,
-    closePicker,
-    scheduleClose,
-    cancelClose,
-    openPicker,
-    hoverPicker,
-  } = useSessionPicker();
   const ids = useId();
   const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
   const rows = useMemo(() => outlineRows(state?.tasks ?? [], collapsed, archived, query), [state, collapsed, archived, query]);
@@ -61,46 +43,19 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
   const taskCount = state?.tasks.filter(record => !record.task.archived).length;
   const homeName = state?.settings.homeDirectory.split(/[\\/]/).filter(Boolean).pop();
   const shownError = [error, actionError, agent.error].find(message => !!message && !isTransientTransportError(message)) ?? '';
+  const reload = () => { setActionError(''); agent.refresh(); void refresh(); };
   // Entering a Session owns the row highlight: its bound Task, if any, is the
   // selection; a Session with no bound Task selects nothing.
-  let activeTaskId: string | undefined;
-  if (activeSessionId) {
-    for (const [taskId, list] of agent.bindingsByTask) {
-      if (list.some(binding => binding.sessionId === activeSessionId)) { activeTaskId = taskId; break; }
-    }
-  }
-  const highlighted = activeSessionId ? activeTaskId : selected;
+  const activeCode = activeSessionId && localBinding(agent.bindings, activeSessionId)?.taskId;
 
-  const openSession = async (taskId: string, sessionId: string) => {
-    if (agent.statuses.get(sessionId)?.archived) throw new Error('该 Session 已归档，请先在 DSH 会话列表中恢复。');
-    if (onActivateSession) await onActivateSession(taskId, sessionId);
-    else await sessions.open(sessionId);
-  };
-
-  const activateTask = async (record: TaskRecord) => {
-    if (busy) return;
-    const id = record.task.id;
+  const activateTask = async (id: string, main?: ReturnType<typeof mainSession>) => {
     setSelected(id);
     setActionError('');
-    clearHover();
-    setPicker(undefined);
-    const bindings = agent.bindingsByTask.get(id) ?? [];
-    const first = bindings.find(binding => !agent.statuses.get(binding.sessionId)?.archived);
-    if (!first) { onOpenTask(id); return; }
+    if (!main?.canOpen) { onOpenTask(id); return; }
     setBusy(id);
-    try { await openSession(id, first.sessionId); }
-    catch (cause) { setActionError(failure(cause)); }
-    finally { setBusy(undefined); }
-  };
-
-  const activateSession = async (taskId: string, sessionId: string) => {
-    if (busy) return;
-    setSelected(taskId);
-    setActionError('');
-    setBusy(taskId);
-    try { await openSession(taskId, sessionId); }
-    catch (cause) { setActionError(failure(cause)); }
-    finally { setBusy(undefined); }
+    try { await openMainSession(sessions, main.binding); }
+    catch (cause) { setActionError(`${failure(cause)} 请核对主会话。`); onOpenTask(id); }
+    finally { setBusy(previous => previous === id ? undefined : previous); }
   };
 
   if (!wide) return <div className="taskmd-app taskmd-left-rail-wrap"><style>{styles}</style>
@@ -112,15 +67,13 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
     </button>
   </div>;
 
-  const pickerTask = picker ? state?.tasks.find(record => record.task.id === picker.taskId) : undefined;
-
   return <aside className="taskmd-app taskmd-left-sidebar">
     <style>{styles}</style>
     <header className="taskmd-left-header">
       <div className="taskmd-left-brand"><h2>任务</h2><span className="taskmd-count">{taskCount ?? '…'}</span></div>
       <div className="taskmd-left-tools">
         <button type="button" className="taskmd-icon-button" aria-label="新建任务" title="新建任务" aria-expanded={createOpen} onClick={() => setCreateOpen(value => !value)}>＋</button>
-        <button type="button" className="taskmd-icon-button" aria-label="刷新任务" title="刷新任务" onClick={() => void refresh()}>↻</button>
+        <button type="button" className="taskmd-icon-button" aria-label="刷新任务" title="刷新任务" onClick={reload}>↻</button>
         <button type="button" className="taskmd-text-button" onClick={showSessions}>会话</button>
       </div>
     </header>
@@ -139,7 +92,7 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
       event.preventDefault(); if (creating || !title.trim()) return;
       setCreating(true); setCreateError('');
       void port.createTask({ title: title.trim(), parent: parent || null }).then(async record => {
-        setTitle(''); setParent(''); setCreateOpen(false); await refresh(); setSelected(record.task.id); onOpenTask(record.task.id);
+        setTitle(''); setParent(''); setCreateOpen(false); await refresh(); setSelected(record.task.code); onOpenTask(record.task.code);
       }).catch(cause => setCreateError(failure(cause))).finally(() => setCreating(false));
     }}>
       <label className="taskmd-visually-hidden" htmlFor={`${ids}-title`}>任务标题</label>
@@ -147,7 +100,7 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
       <label className="taskmd-visually-hidden" htmlFor={`${ids}-parent`}>父任务（可选）</label>
       <select id={`${ids}-parent`} aria-label="父任务" value={parent} onChange={event => setParent(event.target.value)}>
         <option value="">顶层任务</option>
-        {state?.tasks.filter(record => !record.task.archived).map(({ task }) => <option key={task.id} value={task.id}>{task.title}</option>)}
+        {state?.tasks.filter(record => !record.task.archived).map(({ task }) => <option key={task.code} value={task.code}>{task.code} · {task.title}</option>)}
       </select>
       <div className="taskmd-left-create-actions">
         <button type="submit" disabled={creating || !title.trim() || !state?.settings.homeDirectory}>{creating ? '创建中…' : '创建'}</button>
@@ -156,39 +109,36 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
       {createError && <p role="alert" className="taskmd-error">{createError}</p>}
     </form>}
     <div className="taskmd-left-scroll">
-      {shownError && <p role="alert" className="taskmd-error">{shownError} <button type="button" className="taskmd-inline-button" onClick={() => void refresh()}>重试</button></p>}
+      {shownError && <p role="alert" className="taskmd-error">{shownError} <button type="button" className="taskmd-inline-button" onClick={reload}>重新加载</button></p>}
       <nav aria-label="任务导航">
         <ul className="taskmd-tree taskmd-nav-tree">{rows.map(({ task, code: taskCode, depth, hasChildren }) => {
-          const bindings = agent.bindingsByTask.get(task.id) ?? [];
-          const statuses = bindings.map(binding => agent.statuses.get(binding.sessionId)).filter((status): status is SessionStatus => !!status);
-          const badge = bindings.length ? sessionBadge(statuses, bindings.length) : undefined;
-          const view = agent.views.get(task.id);
-          const chip = view ? chipLabel(view, view.statuses.length) : undefined;
-          return <li key={task.id} style={{ '--task-depth': depth } as CSSProperties}>
-            <div className={`taskmd-nav-row${highlighted === task.id ? ' is-selected' : ''}${busy === task.id ? ' is-busy' : ''}${task.archived ? ' is-archived' : ''}`}
-              onMouseEnter={event => { if (bindings.length) hoverPicker(task.id, event.currentTarget); }}
-              onMouseLeave={scheduleClose}>
+          const highlighted = activeSessionId ? activeCode === taskCode : taskCode === selected;
+          const main = task.archived ? undefined : mainSession(agent.bindingsByTask.get(taskCode)?.[0], agent.statuses);
+          const target = main?.canOpen ? main.binding.sessionId : undefined;
+          const sessionName = target ? sessionLabel(sessions, target, main?.status) : '';
+          return <li key={task.code} style={{ '--task-depth': depth } as CSSProperties}>
+            <div className={`taskmd-nav-row${highlighted ? ' is-selected' : ''}${busy === task.code ? ' is-busy' : ''}${task.archived ? ' is-archived' : ''}`}>
               <button type="button" className="taskmd-nav-hit"
-                aria-label={bindings.length ? `打开 ${task.title}，进入第一个会话` : `打开 ${task.title}`}
-                title={task.title}
-                aria-current={highlighted === task.id ? 'true' : undefined}
-                disabled={busy === task.id}
-                onClick={() => void activateTask(state!.tasks.find(record => record.task.id === task.id)!)} />
+                aria-label={`${taskCode} ${task.title}，${main ? `${main.host}，${main.label}，${main.hint}` : '查看资料'}`}
+                title={`${task.title} · ${main?.hint ?? '查看资料'}`}
+                aria-current={highlighted ? 'true' : undefined}
+                disabled={busy === task.code}
+                onContextMenu={target ? event => sessionContextMenu(event, target, sessionName, onSessionMenu) : undefined}
+                onKeyDown={target ? event => sessionContextKey(event, target, sessionName, onSessionMenu) : undefined}
+                onClick={() => void activateTask(task.code, main)} />
               {hasChildren
                 ? expandAll
                   ? <span className="taskmd-nav-fold" aria-hidden="true">▾</span>
-                  : <button type="button" className="taskmd-nav-fold" aria-label={`${collapsed.has(task.id) ? '展开' : '折叠'} ${task.title} 的子任务`} aria-expanded={!collapsed.has(task.id)} onClick={() => setCollapsedList(previous => toggle(previous, task.id))}>{collapsed.has(task.id) ? '▸' : '▾'}</button>
+                  : <button type="button" className="taskmd-nav-fold" aria-label={`${collapsed.has(task.code) ? '展开' : '折叠'} ${task.title} 的子任务`} aria-expanded={!collapsed.has(task.code)} onClick={() => setCollapsedList(previous => toggle(previous, task.code))}>{collapsed.has(task.code) ? '▸' : '▾'}</button>
                 : <span className="taskmd-nav-fold" aria-hidden="true" />}
-              <span className="taskmd-nav-label" title={taskCode ? `[${taskCode}] ${task.title}` : task.title}>
-                {taskCode && <span className="taskmd-code-badge">{taskCode}</span>}
-                <span className="taskmd-nav-title">{task.title}</span>
+              <span className="taskmd-nav-label">
+                <span className="taskmd-row-title">
+                  <span className="taskmd-code-badge">{taskCode}</span>
+                  <span className="taskmd-nav-title">{task.title}</span>
+                </span>
+                {main && <MainSessionBadge main={main} />}
               </span>
-              {badge && <button type="button" className={`taskmd-session-badge is-${badge.level}`}
-                aria-label={`${task.title} 的 ${bindings.length} 个会话${chip ? `，${chip}` : ''}`}
-                title={chip ? `${chip} · ${bindings.length} 个会话` : `${bindings.length} 个会话`}
-                aria-expanded={picker?.taskId === task.id}
-                disabled={busy === task.id}
-                onClick={event => { event.stopPropagation(); openPicker(task.id, event.currentTarget, true); }}>{badge.text}</button>}
+              <TaskMaterials title={task.title} onOpen={() => void activateTask(task.code)} />
             </div>
           </li>;
         })}</ul>
@@ -203,13 +153,6 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
       <HomeConfiguration key={`${state?.settings.homeDirectory}:${state?.settings.tasksDirectory}`} settings={state?.settings ?? { homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' }} port={port} sessions={sessions} onChanged={refresh} />
       {!!state?.diagnostics.length && <details className="taskmd-diagnostics"><summary>文件提示 · {state.diagnostics.length}</summary><ul>{state.diagnostics.map((item, index) => <li key={index}>{item.path}：{item.message}</li>)}</ul></details>}
     </footer>
-    {picker && pickerTask && typeof document !== 'undefined' && createPortal(<SessionPopover
-      taskTitle={pickerTask.task.title} anchor={picker.anchor} pinned={picker.pinned}
-      bindings={agent.bindingsByTask.get(picker.taskId) ?? []} statuses={agent.statuses}
-      sessionTitle={(sessionId, status) => sessionLabel(sessions, sessionId, status)}
-      onOpen={sessionId => { setPicker(undefined); void activateSession(picker.taskId, sessionId); }}
-      onEnter={cancelClose}
-      onLeave={scheduleClose} onClose={closePicker} onSessionMenu={onSessionMenu} />, document.body)}
   </aside>;
 }
 

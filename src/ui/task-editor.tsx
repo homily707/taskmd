@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { TaskRecord } from '../types.js';
 import type { TaskPort } from './port.js';
 import { MarkdownPreview } from './markdown-preview.js';
-import { draftKey, isVersionConflict, readDraft, storeLocal, subscribeLocal, type BodyDraft } from './task-editing.js';
+import { isVersionConflict, readDraft, storeLocal, subscribeLocal, type BodyDraft } from './task-editing.js';
 import { failure } from './shared.js';
 
-export function useBodyDraft(record: TaskRecord, port: TaskPort, onChanged: () => Promise<void>) {
-  const [draft, setDraft] = useState(() => readDraft(record));
+export function useBodyDraft(key: string, record: TaskRecord, port: TaskPort, onChanged: () => Promise<void>) {
+  const [draft, setDraft] = useState(() => readDraft(key));
   const current = useRef(draft);
   const [latest, setLatest] = useState(record);
   const latestRef = useRef(record);
@@ -15,12 +15,12 @@ export function useBodyDraft(record: TaskRecord, port: TaskPort, onChanged: () =
   const [error, setError] = useState('');
   const [storageWarning, setStorageWarning] = useState(false);
   useEffect(() => { setLatest(record); latestRef.current = record; }, [record]);
-  useEffect(() => subscribeLocal(draftKey(record), () => {
-    const next = readDraft(record); current.current = next; setDraft(next);
-  }), [record.task.id]);
+  useEffect(() => subscribeLocal(key, () => {
+    const next = readDraft(key); current.current = next; setDraft(next);
+  }), [key]);
   const persist = (value?: BodyDraft) => {
     current.current = value; setDraft(value);
-    setStorageWarning(!storeLocal(draftKey(record), value));
+    setStorageWarning(!storeLocal(key, value));
   };
   const dirty = !!draft;
   const conflict = !!draft && latest.task.body !== draft.baseBody && latest.version !== draft.version;
@@ -42,16 +42,16 @@ export function useBodyDraft(record: TaskRecord, port: TaskPort, onChanged: () =
     if (base.task.body !== snapshot.baseBody && base.version !== snapshot.version) throw new Error('正文已被外部修改，请先核对冲突；草稿已保留。');
     locked.current = true; setBusy(true); setError('');
     try {
-      const saved = await port.updateTask(record.task.id, { body: snapshot.body }, base.version);
+      const saved = await port.updateTask(record.task.code, { body: snapshot.body }, base.version);
       latestRef.current = saved; setLatest(saved);
-      const pending = readDraft(record);
+      const pending = readDraft(key);
       if (pending?.body === snapshot.body) persist(undefined);
       else if (pending) persist({ ...pending, baseBody: saved.task.body, version: saved.version });
       await onChanged(); return saved;
     } catch (cause) {
       setError(failure(cause));
       if (isVersionConflict(cause)) {
-        try { const next = await port.readTask(record.task.id); latestRef.current = next; setLatest(next); } catch { /* Keep the last known base and draft. */ }
+        try { const next = await port.readTask(record.task.code); latestRef.current = next; setLatest(next); } catch { /* Keep the last known base and draft. */ }
       }
       throw cause;
     } finally { locked.current = false; setBusy(false); }
@@ -83,7 +83,7 @@ export function TaskEditor({ editor, port, record }: { editor: ReturnType<typeof
       <button onClick={editor.rebase}>已核对，以最新版本为基础保留草稿</button>
     </div>}
     {editing ? <><label htmlFor={id}>Markdown 正文</label><textarea id={id} aria-label="Markdown 正文" value={editor.body} onChange={event => editor.change(event.target.value)} spellCheck={false} /></>
-      : <MarkdownPreview text={editor.body} taskId={record.task.id} port={port} />}
+      : <MarkdownPreview text={editor.body} taskCode={record.task.code} port={port} />}
     {editor.dirty && <details><summary>草稿操作</summary><button disabled={editor.busy} onClick={editor.discard}>丢弃草稿，使用已保存正文</button></details>}
   </section>;
 }
