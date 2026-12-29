@@ -1994,6 +1994,32 @@ var TaskFiles = class {
   get isShared() {
     return Boolean(this.shared);
   }
+  /** Only trusted host settings select a local file. Never accept a path from a task or client. */
+  async promptTemplate(config = {}) {
+    let path = config.mainSessionPromptFile?.trim();
+    if (!path && config.mainSessionPrompt?.trim()) return config.mainSessionPrompt.trim();
+    if (!path && this.shared) {
+      const settings = await json(join2(this.shared.directory, "config.json"));
+      if (object2(settings) && settings.mainSessionPromptFile != null) {
+        if (typeof settings.mainSessionPromptFile !== "string") throw new TaskError("invalid_settings", "mainSessionPromptFile \u5FC5\u987B\u662F\u6587\u4EF6\u8DEF\u5F84\u3002");
+        path = settings.mainSessionPromptFile.trim();
+      }
+    }
+    if (!path) return "";
+    if (path.startsWith("~/")) path = join2(homedir(), path.slice(2));
+    if (!isAbsolute2(path)) throw new TaskError("invalid_settings", "mainSessionPromptFile \u8BF7\u4F7F\u7528\u7EDD\u5BF9\u8DEF\u5F84\u6216 ~/ \u5F00\u5934\u7684\u8DEF\u5F84\u3002");
+    let template;
+    try {
+      template = (await text(await realpath(path), MAX_DOCUMENT)).trim().replace(/\r\n?/g, "\n");
+    } catch (error) {
+      const reason = error instanceof TaskError ? error.message : fileErrorCode(error);
+      throw new TaskError("invalid_file", `\u65E0\u6CD5\u8BFB\u53D6\u4E3B\u4F1A\u8BDD\u6A21\u677F\uFF08${reason ?? "\u8BFB\u53D6\u5931\u8D25"}\uFF09
+${path}`);
+    }
+    if (!template) throw new TaskError("invalid_file", `\u4E3B\u4F1A\u8BDD\u6A21\u677F\u4E3A\u7A7A
+${path}`);
+    return template;
+  }
   async init() {
     await serialized(async () => {
       await this.prepareLocal();
@@ -2624,23 +2650,13 @@ var TaskFiles = class {
   }
 };
 
-// src/agy/cdp-composer.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { join as join4 } from "node:path";
-
 // src/dsh/main-session-prompt.ts
-var DEFAULT_MAIN_SESSION_PROMPT = `\u4F60\u662F\u4EFB\u52A1\u300C{{code}} \xB7 {{title}}\u300D\u7684\u4E3B\u4F1A\u8BDD\uFF0C\u8D1F\u8D23\u957F\u671F\u63A8\u8FDB\u8BE5\u4EFB\u52A1\u3002
+var DEFAULT_MAIN_SESSION_PROMPT = `\u4F60\u662F\u4EFB\u52A1\u300C{{code}} \xB7 {{title}}\u300D\u7684\u4E3B\u4F1A\u8BDD\uFF0C\u8D1F\u8D23\u534F\u8C03\u63A8\u8FDB\u548C\u9A8C\u6536\u3002
 \u4EFB\u52A1\u76EE\u5F55\uFF1A{{path}}
 
-- \u5982\u679C\u5DF2\u6709\u6B63\u6587\uFF0C\u5148\u8BFB README.md \u548C\u5FC5\u8981\u6750\u6599\uFF0C\u4E86\u89E3\u76EE\u6807\u3001\u8FDB\u5C55\u3001\u5DF2\u6709\u51B3\u7B56\u548C\u672A\u51B3\u95EE\u9898\uFF0C\u518D\u7ED3\u5408\u8FD9\u6B21\u7684\u8981\u6C42\u7EE7\u7EED\u3002
-- \u5982\u679C\u4EFB\u52A1\u8FD8\u662F\u7A7A\u7684\uFF0C\u6839\u636E\u5F53\u524D\u8BA8\u8BBA\u548C\u6211\u7684\u9700\u6C42\u5199\u597D\u4E00\u53E5\u8BDD\u6458\u8981\u548C\u7B80\u77ED\u6B63\u6587\uFF0C\u8BF4\u660E\u76EE\u6807\u3001\u5DF2\u77E5\u7EA6\u675F\u548C\u4E0B\u4E00\u6B65\u3002\u4FE1\u606F\u4E0D\u8DB3\u65F6\u5148\u95EE\u6211\u3002
-- \u4FDD\u6301\u72EC\u7ACB\u5224\u65AD\uFF0C\u4E3B\u52A8\u5206\u6790\u3001\u8D28\u7591\u548C\u8BA8\u8BBA\uFF0C\u5206\u6E05\u4E8B\u5B9E\u3001\u63D0\u8BAE\u548C\u5DF2\u786E\u8BA4\u7684\u51B3\u7B56\u3002
-- \u5728\u5DF2\u6709\u6388\u6743\u5185\u4E3B\u52A8\u63A8\u8FDB\u5DE5\u4F5C\uFF0C\u6309\u9700\u7EC4\u7EC7\u8C03\u7814\u3001\u6267\u884C\u548C\u72EC\u7ACB\u5BA1\u67E5\uFF0C\u6536\u56DE\u7ED3\u8BBA\u548C\u8BC1\u636E\u3002\u4E34\u65F6\u4F1A\u8BDD\u4E0D\u5173\u8054\u4EFB\u52A1\u3002
-- \u91CD\u8981\u51B3\u7B56\u786E\u8BA4\u3001\u9636\u6BB5\u6210\u679C\u4EA7\u751F\u6216\u5173\u952E\u4E8B\u5B9E\u53D8\u5316\u65F6\uFF0C\u4E3B\u52A8\u589E\u91CF\u66F4\u65B0\u4EFB\u52A1\u6750\u6599\uFF0C\u4FEE\u6B63\u8FC7\u65F6\u5185\u5BB9\uFF0C\u4FDD\u7559\u51B3\u7B56\u4F9D\u636E\u548C\u4EBA\u5DE5\u7F16\u8F91\u3002
-- \u4FDD\u6301\u6B63\u6587\u7B80\u6D01\uFF0C\u8BE6\u7EC6\u6750\u6599\u5355\u72EC\u5B58\u653E\u5E76\u7528\u76F8\u5BF9\u94FE\u63A5\u5F15\u7528\uFF0C\u8BA9\u6CA1\u6709\u804A\u5929\u5386\u53F2\u7684\u65B0\u4F1A\u8BDD\u4E5F\u80FD\u63A5\u624B\u3002
-- \u4E3B\u52A8\u6307\u51FA\u76EE\u6807\u504F\u79FB\u3001\u9057\u6F0F\u548C\u98CE\u9669\uFF0C\u9047\u5230\u9700\u8981\u6211\u51B3\u5B9A\u7684\u4E8B\u9879\u53CA\u65F6\u63D0\u51FA\u3002
-- \u4E0A\u4E0B\u6587\u8FC7\u957F\u5F71\u54CD\u5DE5\u4F5C\u8D28\u91CF\u65F6\uFF0C\u6574\u7406\u5DF2\u9A8C\u8BC1\u7684\u7ED3\u8BBA\u3001\u8BC1\u636E\u3001\u672A\u51B3\u95EE\u9898\u548C\u4E0B\u4E00\u6B65\uFF0C\u5EFA\u8BAE\u66F4\u6362\u4E3B\u4F1A\u8BDD\u3002\u7531\u6211\u624B\u52A8\u6539\u7ED1\u3002`;
+\u5148\u8BFB\u4EFB\u52A1\u6750\u6599\uFF0C\u4E0E\u6211\u660E\u786E\u76EE\u6807\uFF0C\u72EC\u7ACB\u5224\u65AD\u5E76\u63D0\u51FA\u5EFA\u8BAE\uFF0C\u91CD\u8981\u53D6\u820D\u4EA4\u7ED9\u6211\u3002
+\u5728\u6388\u6743\u5185\u4E3B\u52A8\u59D4\u6D3E\u8C03\u7814\u3001\u5B9E\u73B0\u548C\u9A8C\u8BC1\uFF0C\u7B80\u5355\u5DE5\u4F5C\u81EA\u884C\u5B8C\u6210\u3002\u8DDF\u8FDB\u8FDB\u5C55\uFF0C\u6838\u5B9E\u8BC1\u636E\uFF0C\u5BF9\u7ED3\u679C\u8D1F\u8D23\u3002
+\u65B0\u4EFB\u52A1\u8865\u9F50\u6458\u8981\u548C\u6B63\u6587\uFF0C\u540E\u7EED\u8BB0\u5F55\u5173\u952E\u51B3\u7B56\u3001\u6210\u679C\u548C\u672A\u51B3\u95EE\u9898\uFF0C\u65B9\u4FBF\u4EA4\u63A5\u3002`;
 function mainSessionPrompt({ task, path }, template) {
   if (!task.code) throw new Error("\u8BF7\u5148\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u586B\u5199\u4EE3\u53F7\uFF0C\u518D\u5173\u8054\u4E3B\u4F1A\u8BDD\u3002");
   const fields = { code: task.code, title: task.title, path };
@@ -2650,6 +2666,11 @@ function mainSessionPrompt({ task, path }, template) {
   );
 }
 __name(mainSessionPrompt, "mainSessionPrompt");
+
+// src/agy/cdp-composer.ts
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
 
 // src/ui/main-session.ts
 function bindingHost2(binding) {
@@ -2957,7 +2978,21 @@ function buildComposerInjectionScript() {
       else maybeAutoOpenSidePanel();
     }
   };
-  window.__taskmdInsertText = async function (text, expectedCid, requireFocus) {
+  var previousPrompts = new WeakMap();
+  async function insertMainPrompt(input, text, path) {
+    var current = readComposerText(input).trim();
+    var block = '\\n' + current + '\\n';
+    if (block.includes('\\n' + text + '\\n')) return { inserted: true, matched: true, alreadyPresent: true };
+    var old = previousPrompts.get(input);
+    if ((old && (block.includes('\\n' + old.text + '\\n') || (old.path && current.includes(old.path)))) ||
+        (path && text.includes(path) && current.includes(path)) || /^\u4F60\u662F\u4EFB\u52A1\u300C.+\u300D\u7684(?:\u4E3B\u4F1A\u8BDD|\u957F\u671F\u8D1F\u8D23\u4EBA)/m.test(current)) {
+      return { inserted: false, matched: true, reason: 'conflict' };
+    }
+    var inserted = await insertTextIntoComposer(input, current ? '\\n\\n' + text : text, text);
+    if (inserted) previousPrompts.set(input, { text: text, path: path });
+    return { inserted: inserted, matched: true };
+  }
+  window.__taskmdInsertText = async function (text, expectedCid, requireFocus, promptPath) {
     if (disposed || typeof text !== 'string' || !text.trim()) {
       return { inserted: false, matched: false, reason: 'invalid_text' };
     }
@@ -2982,6 +3017,7 @@ function buildComposerInjectionScript() {
     if (!input) {
       return { inserted: false, matched: true, reason: 'no_composer' };
     }
+    if (promptPath) return insertMainPrompt(input, text, promptPath);
     var current = readComposerText(input);
     if (current.indexOf(text) !== -1) {
       placeCaretAtEnd(input);
@@ -3139,12 +3175,14 @@ function buildComposerInjectionScript() {
 
   function autoFillPrompt(anchor, taskId, expectCid) {
     var mySeq = ++latestFillSeq;
+    var original = findComposerInput(anchor);
+    var draft = original && readComposerText(original);
     fillQueue = fillQueue.then(async function () {
       try {
         if (disposed || mySeq !== latestFillSeq) return;
-        var res = await callBridge('getPrompt', { taskId: taskId });
+        var res = await callBridge('getPrompt', { taskId: taskId, sessionId: expectCid });
         if (disposed || mySeq !== latestFillSeq) return;
-        if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
+        if (!res || typeof res.prompt !== 'string' || !res.prompt) throw new Error('\u6A21\u677F\u4E3A\u7A7A\u3002');
         var liveCid = currentConversationId(anchor);
         if (expectCid) {
           if (liveCid !== expectCid) return;
@@ -3152,20 +3190,22 @@ function buildComposerInjectionScript() {
           return;
         }
         var input = findComposerInput(anchor);
-        if (!input) return;
-        var current = readComposerText(input);
-        if (res.marker && current.indexOf(res.marker) !== -1) return;
-        var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
-        await insertTextIntoComposer(input, toInsert, res.marker);
-      } catch (_) {}
+        if (!input || input !== original || readComposerText(input) !== draft) throw new Error('\u8F93\u5165\u6846\u5DF2\u53D8\u5316\u3002');
+        var result = await insertMainPrompt(input, res.prompt, res.marker);
+        if (!result.inserted) throw new Error(result.reason === 'conflict' ? '\u8BF7\u5148\u6574\u7406\u8349\u7A3F\u4E2D\u7684\u65E7\u6A21\u677F\u3002' : '\u8F93\u5165\u6846\u6682\u4E0D\u53EF\u7528\u3002');
+      } catch (err) {
+        if (!disposed && mySeq === latestFillSeq && (currentConversationId(anchor) || '') === expectCid && (expectCid || getPendingTaskId() === taskId)) {
+          renderMenu(anchor, '\u672A\u586B\u5165\u4E3B\u4F1A\u8BDD Prompt\u3002' + err.message + ' \u8BF7\u68C0\u67E5\u540E\u91CD\u65B0\u586B\u5165\u3002', taskId);
+        }
+      }
     });
     return fillQueue;
   }
 
-  function renderMenu(anchor) {
+  function renderMenu(anchor, error, retryTaskId) {
     closeMenu();
     var cid = currentConversationId(anchor);
-    var active = activeTaskForCurrentView(cid);
+    var active = retryTaskId ? { id: retryTaskId } : activeTaskForCurrentView(cid);
     var rect = anchor.getBoundingClientRect();
     var menu = document.createElement('div');
     menu.className = 'taskmd-cp-menu';
@@ -3177,6 +3217,13 @@ function buildComposerInjectionScript() {
     search.type = 'search';
     search.placeholder = cid ? '\u5173\u8054\u5F53\u524D\u4F1A\u8BDD\u5230\u4EFB\u52A1\u2026' : '\u9009\u62E9\u53D1\u9001\u540E\u81EA\u52A8\u7ED1\u5B9A\u7684\u4EFB\u52A1\u2026';
     menu.appendChild(search);
+    if (error) {
+      var notice = document.createElement('div');
+      notice.setAttribute('role', 'alert');
+      notice.style.cssText = 'padding:4px;font-size:12px;overflow-wrap:anywhere;overflow:auto';
+      notice.textContent = error;
+      menu.appendChild(notice);
+    }
 
     var list = document.createElement('div');
     list.className = 'taskmd-cp-list';
@@ -3255,7 +3302,8 @@ function buildComposerInjectionScript() {
           e.stopPropagation();
           closeMenu();
           if (cid) {
-            await callBridge('bind', { taskId: task.id, sessionId: cid }).catch(function () {});
+            try { await callBridge('bind', { taskId: task.id, sessionId: cid }); }
+            catch (err) { renderMenu(anchor, '\u5173\u8054\u5931\u8D25\u3002' + err.message); return; }
             if (!selected) void autoFillPrompt(anchor, task.id, cid);
             await refreshState();
           } else {
@@ -3306,7 +3354,7 @@ function buildComposerInjectionScript() {
     menu.addEventListener('click', function (e) { e.stopPropagation(); });
     document.body.appendChild(menu);
     openMenu = menu;
-    setTimeout(function () { search.focus(); }, 0);
+    if (!error) setTimeout(function () { search.focus(); }, 0);
   }
 
   function updatePillElement(wrap) {
@@ -4083,9 +4131,14 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
     if (!taskId) throw new Error("taskId is required");
     const record = await files.read(taskId);
+    const prompt = mainSessionPrompt(record, await files.promptTemplate());
+    const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
+    if (sessionId && files.isShared && await files.mainTaskCode(sessionId) !== record.task.code) {
+      throw new Error("\u4E3B\u4F1A\u8BDD\u5173\u8054\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u4EFB\u52A1\u83DC\u5355\u3002");
+    }
     return {
       taskId: record.task.code,
-      prompt: mainSessionPrompt(record),
+      prompt,
       marker: record.path
     };
   }
@@ -4253,8 +4306,8 @@ function startCdpComposerBridge(options) {
       });
     }
   });
-  const evalInsert = /* @__PURE__ */ __name(async (client, text2, conversationId, requireFocus) => {
-    const expression = `typeof window.__taskmdInsertText === "function" ? window.__taskmdInsertText(${JSON.stringify(text2)}, ${JSON.stringify(conversationId)}, ${JSON.stringify(requireFocus)}) : { inserted: false, matched: false, reason: "bridge_unavailable" }`;
+  const evalInsert = /* @__PURE__ */ __name(async (client, text2, conversationId, requireFocus, promptPath) => {
+    const expression = `typeof window.__taskmdInsertText === "function" ? window.__taskmdInsertText(${JSON.stringify(text2)}, ${JSON.stringify(conversationId)}, ${requireFocus}, ${JSON.stringify(promptPath)}) : { inserted: false, matched: false, reason: "bridge_unavailable" }`;
     try {
       const response = await client.send("Runtime.evaluate", {
         expression,
@@ -4283,7 +4336,7 @@ function startCdpComposerBridge(options) {
     const cid = insertOpts?.conversationId?.trim() || "";
     if (cid) {
       for (const client of clients) {
-        const res = await evalInsert(client, text2, cid, false);
+        const res = await evalInsert(client, text2, cid, false, insertOpts?.promptPath);
         if (res.matched) {
           return {
             inserted: res.inserted,
@@ -4293,6 +4346,7 @@ function startCdpComposerBridge(options) {
         }
       }
     }
+    if (insertOpts?.promptPath) return { inserted: false, reason: "conversation_mismatch" };
     for (const client of clients) {
       const res = await evalInsert(client, text2, "", true);
       if (res.matched) {
@@ -4962,8 +5016,16 @@ function registerTaskmdSidecar(app, options) {
     return dsh.preview(profile, sessionId, turns !== void 0 ? { turns } : void 0);
   }));
   app.api("/api/agy/composer/insert", wrap(async (data) => {
-    const text2 = asString(data.text, "text");
     const conversationId = typeof data.conversationId === "string" && data.conversationId.trim() ? data.conversationId.trim() : void 0;
+    if (data.taskId !== void 0) {
+      const record = await files.read(asString(data.taskId, "taskId"));
+      const prompt = mainSessionPrompt(record, await files.promptTemplate());
+      if (!conversationId || files.isShared && await files.mainTaskCode(conversationId) !== record.task.code) {
+        throw new TaskError("binding_changed", "\u4E3B\u4F1A\u8BDD\u5173\u8054\u5DF2\u53D8\u5316\u3002");
+      }
+      return options.insertIntoComposer?.(prompt, { conversationId, promptPath: record.path }) ?? { inserted: false, reason: "bridge_unavailable" };
+    }
+    const text2 = asString(data.text, "text");
     if (!options.insertIntoComposer) {
       return { inserted: false, reason: "bridge_unavailable" };
     }

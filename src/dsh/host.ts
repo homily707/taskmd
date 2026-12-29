@@ -11,7 +11,6 @@ import { startControlServer } from './control-server.js';
 import { TaskError, type Attachment, type CreateTaskInput, type HomeSettings, type MainSessionBinding, type State, type TaskChanges, type TaskRecord } from '../types.js';
 import type { TaskmdChange, TaskmdRemote, TaskmdFileError } from './remote.js';
 import { registerTaskTools } from './tools.js';
-import { DEFAULT_MAIN_SESSION_PROMPT } from './main-session-prompt.js';
 
 const sessionResource = (_code: string, sessionId: string) => sessionId as SessionId;
 
@@ -53,18 +52,20 @@ function observeInteractions(ctx: Context) {
 export default class TaskmdHost extends TypertRemoteService implements TaskmdRemote {
   static inject = ['typertGateway', 'remoteAccess', 'profileContext'];
   static Config = z.object({
-    mainSessionPrompt: z.string().role('textarea').default(DEFAULT_MAIN_SESSION_PROMPT)
-      .description('主会话 Prompt 模板。{{code}}、{{title}}、{{path}} 分别代表任务代号、标题和任务目录。留空使用默认模板。'),
+    mainSessionPromptFile: z.string().default('')
+      .description('主会话 Prompt 文件（绝对路径或 ~/）。每次填入时读取，优先于下方文本。支持 {{code}}、{{title}}、{{path}}。'),
+    mainSessionPrompt: z.string().role('textarea').default('')
+      .description('本 Profile 的主会话模板。{{code}}、{{title}}、{{path}} 分别代表代号、标题和任务目录。两项留空时使用 ~/.taskmd/config.json 的 mainSessionPromptFile 或内置模板。'),
   });
-  private readonly promptTemplate?: string;
+  private readonly promptConfig: { mainSessionPromptFile?: string; mainSessionPrompt?: string };
   private readonly files: TaskFiles;
   private readonly initialized: PromiseLike<unknown>;
   private readonly lifetime = new AbortController();
   private readonly pending = new Set<Promise<unknown>>();
 
-  constructor(ctx: Context, config: { mainSessionPrompt?: string } = {}) {
+  constructor(ctx: Context, config: { mainSessionPromptFile?: string; mainSessionPrompt?: string } = {}) {
     super(ctx, 'taskmd');
-    this.promptTemplate = config.mainSessionPrompt?.trim() || undefined;
+    this.promptConfig = config;
     // dsh-app-boot provides ProfileContext before the profile plugin tree.
     const profile = ctx.get('profileContext') as { dir: string };
     const localDirectory = join(profile.dir, 'data', 'taskmd');
@@ -123,15 +124,19 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
       throw error;
     } finally { this.pending.delete(pending); }
   }
-  private async clientState(pending: Promise<State>): Promise<State> {
-    const state = await pending;
-    return this.promptTemplate ? { ...state, mainSessionPrompt: this.promptTemplate } : state;
+  @Remote({ name: 'promptTemplate', resources: { session: sessionResource } })
+  promptTemplate(code: string, sessionId: string): Promise<string> {
+    return this.run(async () => {
+      const template = await this.files.promptTemplate(this.promptConfig);
+      if (await this.files.mainTaskCode(sessionId) !== code) throw new TaskError('binding_changed', '主会话关联已变化。');
+      return template;
+    });
   }
   @Remote('state')
-  state(): Promise<State> { return this.run(() => this.clientState(this.files.state())); }
+  state(): Promise<State> { return this.run(() => this.files.state()); }
   @Remote('configure')
   configure(settings: HomeSettings): Promise<State> {
-    return this.run(() => this.clientState(this.files.configure(settings)));
+    return this.run(() => this.files.configure(settings));
   }
   @Remote('read')
   read(code: string): Promise<TaskRecord> { return this.run(() => this.files.read(code)); }

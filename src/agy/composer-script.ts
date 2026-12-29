@@ -252,7 +252,21 @@ export function buildComposerInjectionScript(): string {
       else maybeAutoOpenSidePanel();
     }
   };
-  window.__taskmdInsertText = async function (text, expectedCid, requireFocus) {
+  var previousPrompts = new WeakMap();
+  async function insertMainPrompt(input, text, path) {
+    var current = readComposerText(input).trim();
+    var block = '\\n' + current + '\\n';
+    if (block.includes('\\n' + text + '\\n')) return { inserted: true, matched: true, alreadyPresent: true };
+    var old = previousPrompts.get(input);
+    if ((old && (block.includes('\\n' + old.text + '\\n') || (old.path && current.includes(old.path)))) ||
+        (path && text.includes(path) && current.includes(path)) || /^你是任务「.+」的(?:主会话|长期负责人)/m.test(current)) {
+      return { inserted: false, matched: true, reason: 'conflict' };
+    }
+    var inserted = await insertTextIntoComposer(input, current ? '\\n\\n' + text : text, text);
+    if (inserted) previousPrompts.set(input, { text: text, path: path });
+    return { inserted: inserted, matched: true };
+  }
+  window.__taskmdInsertText = async function (text, expectedCid, requireFocus, promptPath) {
     if (disposed || typeof text !== 'string' || !text.trim()) {
       return { inserted: false, matched: false, reason: 'invalid_text' };
     }
@@ -277,6 +291,7 @@ export function buildComposerInjectionScript(): string {
     if (!input) {
       return { inserted: false, matched: true, reason: 'no_composer' };
     }
+    if (promptPath) return insertMainPrompt(input, text, promptPath);
     var current = readComposerText(input);
     if (current.indexOf(text) !== -1) {
       placeCaretAtEnd(input);
@@ -434,12 +449,14 @@ export function buildComposerInjectionScript(): string {
 
   function autoFillPrompt(anchor, taskId, expectCid) {
     var mySeq = ++latestFillSeq;
+    var original = findComposerInput(anchor);
+    var draft = original && readComposerText(original);
     fillQueue = fillQueue.then(async function () {
       try {
         if (disposed || mySeq !== latestFillSeq) return;
-        var res = await callBridge('getPrompt', { taskId: taskId });
+        var res = await callBridge('getPrompt', { taskId: taskId, sessionId: expectCid });
         if (disposed || mySeq !== latestFillSeq) return;
-        if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
+        if (!res || typeof res.prompt !== 'string' || !res.prompt) throw new Error('模板为空。');
         var liveCid = currentConversationId(anchor);
         if (expectCid) {
           if (liveCid !== expectCid) return;
@@ -447,20 +464,22 @@ export function buildComposerInjectionScript(): string {
           return;
         }
         var input = findComposerInput(anchor);
-        if (!input) return;
-        var current = readComposerText(input);
-        if (res.marker && current.indexOf(res.marker) !== -1) return;
-        var toInsert = current.trim() ? ('\\n\\n' + res.prompt) : res.prompt;
-        await insertTextIntoComposer(input, toInsert, res.marker);
-      } catch (_) {}
+        if (!input || input !== original || readComposerText(input) !== draft) throw new Error('输入框已变化。');
+        var result = await insertMainPrompt(input, res.prompt, res.marker);
+        if (!result.inserted) throw new Error(result.reason === 'conflict' ? '请先整理草稿中的旧模板。' : '输入框暂不可用。');
+      } catch (err) {
+        if (!disposed && mySeq === latestFillSeq && (currentConversationId(anchor) || '') === expectCid && (expectCid || getPendingTaskId() === taskId)) {
+          renderMenu(anchor, '未填入主会话 Prompt。' + err.message + ' 请检查后重新填入。', taskId);
+        }
+      }
     });
     return fillQueue;
   }
 
-  function renderMenu(anchor) {
+  function renderMenu(anchor, error, retryTaskId) {
     closeMenu();
     var cid = currentConversationId(anchor);
-    var active = activeTaskForCurrentView(cid);
+    var active = retryTaskId ? { id: retryTaskId } : activeTaskForCurrentView(cid);
     var rect = anchor.getBoundingClientRect();
     var menu = document.createElement('div');
     menu.className = 'taskmd-cp-menu';
@@ -472,6 +491,13 @@ export function buildComposerInjectionScript(): string {
     search.type = 'search';
     search.placeholder = cid ? '关联当前会话到任务…' : '选择发送后自动绑定的任务…';
     menu.appendChild(search);
+    if (error) {
+      var notice = document.createElement('div');
+      notice.setAttribute('role', 'alert');
+      notice.style.cssText = 'padding:4px;font-size:12px;overflow-wrap:anywhere;overflow:auto';
+      notice.textContent = error;
+      menu.appendChild(notice);
+    }
 
     var list = document.createElement('div');
     list.className = 'taskmd-cp-list';
@@ -550,7 +576,8 @@ export function buildComposerInjectionScript(): string {
           e.stopPropagation();
           closeMenu();
           if (cid) {
-            await callBridge('bind', { taskId: task.id, sessionId: cid }).catch(function () {});
+            try { await callBridge('bind', { taskId: task.id, sessionId: cid }); }
+            catch (err) { renderMenu(anchor, '关联失败。' + err.message); return; }
             if (!selected) void autoFillPrompt(anchor, task.id, cid);
             await refreshState();
           } else {
@@ -601,7 +628,7 @@ export function buildComposerInjectionScript(): string {
     menu.addEventListener('click', function (e) { e.stopPropagation(); });
     document.body.appendChild(menu);
     openMenu = menu;
-    setTimeout(function () { search.focus(); }, 0);
+    if (!error) setTimeout(function () { search.focus(); }, 0);
   }
 
   function updatePillElement(wrap) {

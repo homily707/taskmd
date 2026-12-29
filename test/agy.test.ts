@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -236,9 +236,9 @@ test('CDP bridge handles getState, getPrompt, insertText, autoBind, bind, unbind
     await files.update(archivedParent.task.code, { archived: true }, archivedParent.version);
 
     const promptRes = (await handleBridgeRequest(files, 'getPrompt', { taskId: created.task.code })) as {
+      marker: string;
       taskId: string;
       prompt: string;
-      marker: string;
     };
     assert.equal(promptRes.taskId, created.task.code);
     assert.equal(promptRes.marker, created.path);
@@ -357,8 +357,10 @@ test('AGY shared main-session bindings overwrite DSH main session and surface ta
 
     // Sidecar /api/bind and /api/bindings also operate on the shared store.
     const fake = createFakeSidecarApp();
+    const inserts: string[] = [];
     const reg = registerTaskmdSidecar(fake.app, {
       files: agyFiles,
+      async insertIntoComposer(text) { inserts.push(text); return { inserted: true }; },
       ls: { async listConversations() { return []; }, async getConversation() { return undefined; } },
     });
     try {
@@ -368,6 +370,20 @@ test('AGY shared main-session bindings overwrite DSH main session and surface ta
       });
       assert.deepEqual(listed.bindings, [{ taskId: 'T8', runtime: 'agy', sessionId: 'agy-conv-2', local: true }]);
       assert.deepEqual(await dshFiles.mainSessions('T8'), [{ code: 'T8', runtime: 'agy', sessionId: 'agy-conv-2', local: false }]);
+      const path = join(root, 'custom.md');
+      await writeFile(join(sharedDir, 'config.json'), JSON.stringify({ mainSessionPromptFile: path }));
+      await writeFile(path, '开始 {{code}}');
+      assert.equal(await dshFiles.promptTemplate(), '开始 {{code}}');
+      assert.equal((await handleBridgeRequest(agyFiles, 'getPrompt', { taskId: 'T8', sessionId: 'agy-conv-2' }) as { prompt: string }).prompt, '开始 T8');
+      await assert.rejects(handleBridgeRequest(agyFiles, 'getPrompt', { taskId: 'T8', sessionId: 'agy-conv-1' }), /关联已变化/);
+      const insert = () => fake.invokeApi('/api/agy/composer/insert', { taskId: 'T8', conversationId: 'agy-conv-2' });
+      await writeFile(path, '接手 {{title}}');
+      assert.deepEqual(await insert(), { inserted: true });
+      await writeFile(path, '');
+      await assert.rejects(handleBridgeRequest(agyFiles, 'getPrompt', { taskId: 'T8' }), /模板为空/);
+      assert.match((await insert() as { body: string }).body, /模板为空/);
+      assert.deepEqual(inserts, ['接手 Shared Main Session Task']);
+      assert.equal(await agyFiles.mainTaskCode('agy-conv-2'), 'T8');
     } finally {
       reg.dispose();
     }
@@ -639,7 +655,7 @@ test('composer injection script inserts prompt once even when editor commits asy
     }
   }
 
-  const runScenario = async (mode: 'async-paste' | 'async-exec' | 'cdp-fallback' | 'double-click-paste') => {
+  const runScenario = async (mode: 'async-paste' | 'async-exec' | 'cdp-fallback' | 'double-click-paste' | 'retry-file') => {
     const body = new FakeEl('body');
     const head = new FakeEl('head');
     const card = new FakeEl('div');
@@ -652,10 +668,11 @@ test('composer injection script inserts prompt once even when editor commits asy
 
     let execCount = 0;
     let bridgeInsertCount = 0;
+    let promptReads = 0;
     const promptText = '任务：Demo\n任务目录：/home/tasks/Demo\n请先阅读该目录下的 README.md 与其中的材料。';
 
     editor.addEventListener('paste', event => {
-      if (mode !== 'async-paste' && mode !== 'double-click-paste') return;
+      if (mode !== 'async-paste' && mode !== 'double-click-paste' && mode !== 'retry-file') return;
       event.defaultPrevented = true;
       const dt = event.clipboardData as { getData: (t: string) => string };
       const pasted = dt.getData('text/plain');
@@ -705,7 +722,7 @@ test('composer injection script inserts prompt once even when editor commits asy
     const context: Record<string, unknown> = {
       window: windowObj,
       document: doc,
-      location: { pathname: '/' },
+      location: { pathname: mode === 'retry-file' ? '/c/demo' : '/' },
       sessionStorage: {
         getItem: (k: string) => store.get(k) ?? null,
         setItem: (k: string, v: string) => { store.set(k, v); },
@@ -744,6 +761,7 @@ test('composer injection script inserts prompt once even when editor commits asy
         if (msg.action === 'getState') {
           resolve(msg.id, true, { tasks: [{ id: 'task-1', title: 'Demo', path: '/home/tasks/Demo' }], bindings: [] });
         } else if (msg.action === 'getPrompt') {
+          if (mode === 'retry-file' && !promptReads++) return resolve(msg.id, false, { error: '模板为空' });
           resolve(msg.id, true, { taskId: 'task-1', prompt: promptText, marker: '/home/tasks/Demo' });
         } else if (msg.action === 'insertText') {
           bridgeInsertCount += 1;
@@ -769,10 +787,26 @@ test('composer injection script inserts prompt once even when editor commits asy
     };
 
     await selectDemo();
+    if (mode === 'retry-file') {
+      await new Promise(r => setTimeout(r, 15));
+      const menu = body.querySelector('.taskmd-cp-menu')!;
+      assert.match(menu.querySelector('[role="alert"]')!.textContent, /模板为空/);
+      assert.equal(editor.textContent, '');
+      menu.querySelectorAll('.taskmd-cp-item').find(b => b.textContent === '填入主会话 Prompt')!.dispatchEvent({ type: 'click', stopPropagation() {} });
+    }
     if (mode === 'double-click-paste') {
       await selectDemo();
     }
     await new Promise(r => setTimeout(r, 260));
+
+    if (mode === 'retry-file') {
+      assert.equal(editor.textContent, promptText);
+      const edited = editor.textContent.replace('任务：Demo', '我的说明');
+      editor.textContent = edited;
+      const insert = windowObj.__taskmdInsertText as (text: string, cid: string, focus: boolean, path: string) => Promise<{ reason?: string }>;
+      assert.equal((await insert(promptText, 'demo', false, '/home/tasks/Demo')).reason, 'conflict');
+      assert.equal(editor.textContent, edited);
+    }
 
     // Re-injecting with a changed version replaces old pill cleanly via __taskmdCleanup
     windowObj.__taskmdComposerVersion = 'stale-version';
@@ -783,6 +817,7 @@ test('composer injection script inserts prompt once even when editor commits asy
     return { text: editor.textContent, execCount, bridgeInsertCount, promptText };
   };
 
+  await runScenario('retry-file');
   const pasteRes = await runScenario('async-paste');
   assert.equal(pasteRes.text, pasteRes.promptText);
   assert.equal(pasteRes.execCount, 0);

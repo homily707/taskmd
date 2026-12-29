@@ -10,11 +10,11 @@ export interface DraftActions {
   persistDraft(): void;
 }
 export type TaskTarget = TaskRecord | (() => Promise<TaskRecord>);
-type Result = 'prompt-inserted' | 'already-present' | 'draft-changed' | 'conflicting-prompt' | 'deferred';
-type Insert = (record: TaskRecord, override?: string) => Result;
+type Result = 'prompt-inserted' | 'already-present' | 'draft-changed' | 'conflicting-prompt' | 'deferred' | { error: string };
+type Insert = (record: TaskRecord) => Promise<Result>;
 export interface Composer {
   actions: DraftActions;
-  read(): { draft: string; plain: boolean; previous?: TaskRecord; template?: string };
+  read(): { draft: string; plain: boolean; previous?: TaskRecord };
 }
 
 // A short custom template for T1 must not match a line for T10.
@@ -27,6 +27,9 @@ function blockOffset(draft: string, text: string) {
 export class MainSessionDrafts {
   private readonly editors = new Map<string, Composer>();
   private readonly pending = new Map<string, { code: string; path: string; insert?: Insert }>();
+  private readonly lastInsertion = new WeakMap<Composer, { prompt: string; revision: number; start: number }>();
+
+  constructor(private readonly load: (code: string, sessionId: string) => Promise<string> = async () => '') {}
 
   attach(id: string, editor: Composer) {
     this.editors.set(id, editor);
@@ -47,17 +50,27 @@ export class MainSessionDrafts {
     const editor = this.editors.get(id);
     if (!editor) return;
     const { actions } = editor;
-    const { draft, plain, previous, template } = editor.read();
+    const { draft, plain, previous } = editor.read();
     const span = plain ? actions.captureInsertion() : undefined;
-    return (record: TaskRecord, override?: string): Result => {
+    return async (record: TaskRecord): Promise<Result> => {
       if (!span || span.start !== span.end || this.editors.get(id) !== editor) return 'draft-changed';
+      let template: string;
+      try { template = await this.load(record.task.code, id); }
+      catch (cause) { return { error: cause instanceof Error ? cause.message : String(cause) }; }
       const current = editor.read();
-      if (!current.plain || current.draft !== draft) return 'draft-changed';
-      const prompt = mainSessionPrompt(record, override ?? template);
-      if (blockOffset(draft, prompt) >= 0) return 'already-present';
+      if (this.editors.get(id) !== editor || !current.plain || current.draft !== draft) return 'draft-changed';
+      const prompt = mainSessionPrompt(record, template);
       const candidates = previous ? [mainSessionPrompt(previous, template), initialPrompt(previous)] : [];
+      // A short old file template may also occur in unrelated handwritten notes.
+      const last = this.lastInsertion.get(editor);
+      if (last && last.prompt !== prompt && blockOffset(draft, last.prompt) >= 0) {
+        if (last.revision !== span.draftRev || blockOffset(draft, last.prompt) !== last.start) return 'conflicting-prompt';
+        candidates.unshift(last.prompt);
+      } else if (blockOffset(draft, prompt) >= 0) return 'already-present';
       candidates.push(initialPrompt(record));
-      const old = candidates.find(text => blockOffset(draft, text) >= 0);
+      const matches = [...new Set(candidates)].filter(text => blockOffset(draft, text) >= 0);
+      if (matches.length > 1) return 'conflicting-prompt';
+      const old = matches[0];
       let range = span;
       let text = prompt;
       if (old) {
@@ -67,10 +80,12 @@ export class MainSessionDrafts {
         if (span.end !== draft.length || draft.indexOf(old, start + old.length) >= 0) return 'conflicting-prompt';
         range = { ...span, start, end: start + old.length };
       } else if (draft) {
-        if (/^你是任务「.+」的主会话/m.test(draft)) return 'conflicting-prompt';
+        if (/^你是任务「.+」的(?:主会话|长期负责人)/m.test(draft)) return 'conflicting-prompt';
         text = `${span.start ? '\n\n' : ''}${prompt}${span.end < draft.length ? '\n\n' : ''}`;
       }
       if (!actions.insertText(text, range)) return 'draft-changed';
+      const start = range.start + (old || !span.start ? 0 : 2);
+      this.lastInsertion.set(editor, { prompt, start, revision: actions.captureInsertion().draftRev });
       actions.persistDraft();
       return 'prompt-inserted';
     };
@@ -83,11 +98,11 @@ export class MainSessionDrafts {
   }
 
   /** Only consume after a fresh read confirmed the exact local owner. */
-  resume(id: string, owner: TaskRecord | undefined, template?: string) {
+  resume(id: string, owner: TaskRecord | undefined) {
     const pending = this.pending.get(id);
     if (!pending) return;
     this.pending.delete(id);
-    if (owner?.task.code === pending.code && owner.path === pending.path) return pending.insert?.(owner, template);
+    if (owner?.task.code === pending.code && owner.path === pending.path) return pending.insert?.(owner);
   }
 }
 
@@ -106,6 +121,7 @@ export async function bindTaskToSession(
 }
 
 export function draftNotice(result: Result | undefined) {
+  if (typeof result === 'object') return `未填入主会话 Prompt，草稿未改动。${result.error}\n请检查配置和关联后，点任务代号重新填入。`;
   if (result === 'conflicting-prompt') return '已关联，草稿中仍有旧的主会话 Prompt。请整理旧内容后点任务代号，选「填入主会话 Prompt」。';
   if (result === 'draft-changed') return '已关联，草稿未改动。请在输入框可编辑且没有选中文字时，点任务代号，选「填入主会话 Prompt」。';
   if (result === 'deferred') return '已关联。在本页打开目标会话时会预填主会话 Prompt。';

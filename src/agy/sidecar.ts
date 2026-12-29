@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { machineBindingsDirectory, TaskFiles } from '../core/files.js';
+import { mainSessionPrompt } from '../dsh/main-session-prompt.js';
 import { TaskError, type CreateTaskInput, type HomeSettings, type TaskChanges, type TaskSessionBinding } from '../types.js';
 import { startCdpComposerBridge, type ComposerInserter } from './cdp-composer.js';
 import { createDshControlClient, type DshControlClient } from './dsh-control.js';
@@ -291,10 +292,18 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
   }));
 
   app.api('/api/agy/composer/insert', wrap(async data => {
-    const text = asString(data.text, 'text');
     const conversationId = typeof data.conversationId === 'string' && data.conversationId.trim()
       ? data.conversationId.trim()
       : undefined;
+    if (data.taskId !== undefined) {
+      const record = await files.read(asString(data.taskId, 'taskId'));
+      const prompt = mainSessionPrompt(record, await files.promptTemplate());
+      if (!conversationId || (files.isShared && await files.mainTaskCode(conversationId) !== record.task.code)) {
+        throw new TaskError('binding_changed', '主会话关联已变化。');
+      }
+      return options.insertIntoComposer?.(prompt, { conversationId, promptPath: record.path }) ?? { inserted: false, reason: 'bridge_unavailable' };
+    }
+    const text = asString(data.text, 'text');
     if (!options.insertIntoComposer) {
       return { inserted: false, reason: 'bridge_unavailable' };
     }

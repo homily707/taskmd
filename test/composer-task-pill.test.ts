@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TaskRecord, TaskSessionBinding } from '../src/types.js';
 import { taskPickerRows } from '../src/ui/composer-task-pill.js';
-import { bindTaskToSession, MainSessionDrafts, type DraftActions } from '../src/ui/main-session-draft.js';
+import { bindTaskToSession, draftNotice, MainSessionDrafts, type DraftActions } from '../src/ui/main-session-draft.js';
 import { mainSessionPrompt } from '../src/dsh/main-session-prompt.js';
 import { initialPrompt } from '../src/core/prompt.js';
 
@@ -24,11 +24,11 @@ function fixture(options: { changed?: boolean; selected?: boolean; draft?: strin
     persistDraft() { calls.push('persist'); },
   };
   const sessions = {
-    drafts: new MainSessionDrafts(),
+    drafts: new MainSessionDrafts(async () => options.template ?? ''),
     async bind(...args: [string, string]) { calls.push('bind'); bound.push(args); },
   };
   const detach = sessions.drafts.attach('session-1', {
-    actions: editor, read: () => ({ draft, plain: !options.locked, previous: options.previous, template: options.template }),
+    actions: editor, read: () => ({ draft, plain: !options.locked, previous: options.previous }),
   });
   return { sessions, editor, calls, edits, bound, target, detach };
 }
@@ -39,7 +39,7 @@ test('a blank Session binds by stored code and inserts the main session prompt',
   assert.equal(status, 'prompt-inserted');
   assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
   assert.deepEqual(f.edits, [mainSessionPrompt(f.target)]);
-  assert.deepEqual(f.calls, ['capture', 'bind', 'insert', 'persist']);
+  assert.deepEqual(f.calls, ['capture', 'bind', 'insert', 'capture', 'persist']);
 });
 
 test('promoting an ongoing conversation appends the configured prompt without sending', async () => {
@@ -47,14 +47,14 @@ test('promoting an ongoing conversation appends the configured prompt without se
   assert.equal(await bindTaskToSession(f.sessions, 'session-1', f.target), 'prompt-inserted');
   assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
   assert.deepEqual(f.edits, ['draft in progress\n\n接手 Am0.1']);
-  assert.deepEqual(f.calls, ['capture', 'bind', 'insert', 'persist']);
+  assert.deepEqual(f.calls, ['capture', 'bind', 'insert', 'capture', 'persist']);
 });
 
 test('a new task binds the returned code without reading the task or listing bindings', async () => {
   const f = fixture();
   const create = async () => { f.calls.push('create'); return record('new-folder'); };
   await bindTaskToSession(f.sessions, 'session-1', create);
-  assert.deepEqual(f.calls, ['capture', 'create', 'bind', 'insert', 'persist']);
+  assert.deepEqual(f.calls, ['capture', 'create', 'bind', 'insert', 'capture', 'persist']);
   assert.deepEqual(f.bound, [['Am0.1', 'session-1']]);
   assert.match(f.edits[0]!, /\/home\/tasks\/new-folder/);
 });
@@ -94,9 +94,9 @@ test('selected text is never replaced by a prompt', async () => {
   assert.equal(f.bound.length, 1);
 });
 
-test('an existing binding can refill or upgrade a legacy draft without binding again', () => {
+test('an existing binding can refill or upgrade a legacy draft without binding again', async () => {
   const f = fixture({ draft: initialPrompt(record()) });
-  assert.equal(f.sessions.drafts.capture('session-1')?.(f.target), 'prompt-inserted');
+  assert.equal(await f.sessions.drafts.capture('session-1')?.(f.target), 'prompt-inserted');
   assert.deepEqual(f.edits, [mainSessionPrompt(f.target)]);
   assert.deepEqual(f.bound, []);
 });
@@ -106,6 +106,48 @@ test('rebinding swaps the previous untouched prompt', async () => {
   const f = fixture({ draft: mainSessionPrompt(old), previous: old });
   await bindTaskToSession(f.sessions, 'session-1', f.target);
   assert.deepEqual(f.edits, [mainSessionPrompt(f.target)]);
+});
+
+test('a failed template read preserves the binding and never inserts a fallback', async () => {
+  const f = fixture();
+  f.sessions.drafts = new MainSessionDrafts(async () => { throw new Error('模板为空'); });
+  f.sessions.drafts.attach('session-1', { actions: f.editor, read: () => ({ draft: '', plain: true }) });
+  const result = await bindTaskToSession(f.sessions, 'session-1', f.target);
+  assert.match(draftNotice(result), /模板为空/);
+  assert.deepEqual(f.calls, ['capture', 'bind']);
+  assert.equal(f.bound.length, 1);
+});
+
+test('refill reloads the file, replaces only the last unedited block, and protects concurrent typing', async () => {
+  const target = record();
+  let draft = 'notes';
+  let revision = 1;
+  let template = 'v1 {{code}}';
+  const drafts = new MainSessionDrafts(async (code, id) => {
+    assert.deepEqual([code, id], [target.task.code, 's']);
+    return template;
+  });
+  drafts.attach('s', {
+    read: () => ({ draft, plain: true, previous: target }),
+    actions: {
+      captureInsertion: () => ({ start: draft.length, end: draft.length, draftRev: revision }),
+      insertText(text, span) { draft = draft.slice(0, span.start) + text + draft.slice(span.end); return true; },
+      persistDraft() {},
+    },
+  });
+  assert.equal(await drafts.capture('s')!(target), 'prompt-inserted');
+  template = 'v2 {{title}}';
+  assert.equal(await drafts.capture('s')!(target), 'prompt-inserted');
+  assert.equal(draft, 'notes\n\nv2 Existing task');
+  revision++;
+  template = 'v3';
+  draft = 'other\n\nv2 Existing task';
+  assert.equal(await drafts.capture('s')!(target), 'conflicting-prompt');
+  assert.equal(draft, 'other\n\nv2 Existing task');
+  const pending = drafts.capture('s')!(target);
+  draft = 'typing';
+  assert.equal(await pending, 'draft-changed');
+  assert.equal(draft, 'typing');
 });
 
 test('a locked composer or failed bind cannot write a draft', async () => {
@@ -119,13 +161,13 @@ test('a locked composer or failed bind cannot write a draft', async () => {
 });
 
 test('assigning another session waits for that session, verifies the owner and fills only once', async () => {
-  const f = fixture();
+  const f = fixture({ template: '您好 {{code}}' });
   const drafts = f.sessions.drafts;
   assert.equal(await bindTaskToSession(f.sessions, 'other', f.target), 'deferred');
   assert.equal(drafts.resume('session-1', f.target), undefined);
   assert.deepEqual(f.calls, ['bind']);
   drafts.attach('other', { actions: f.editor, read: () => ({ plain: true, draft: '' }) });
-  assert.equal(drafts.resume('other', f.target, '您好 {{code}}'), 'prompt-inserted');
+  assert.equal(await drafts.resume('other', f.target), 'prompt-inserted');
   assert.equal(drafts.resume('other', f.target), undefined);
   assert.deepEqual(f.edits, ['您好 Am0.1']);
   drafts.defer('other', 'OLD', f.target.path);
@@ -160,7 +202,7 @@ test('deferred insertion preserves typing during owner reads, and ignores anothe
   await bindTaskToSession(f.sessions, 's', f.target);
   const detach = attach();
   draft = 'already typing';
-  assert.equal(drafts.resume('s', f.target), 'draft-changed');
+  assert.equal(await drafts.resume('s', f.target), 'draft-changed');
   detach();
   await bindTaskToSession(f.sessions, 's', f.target);
   attach();

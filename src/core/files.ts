@@ -190,6 +190,32 @@ export class TaskFiles {
     this.pollIntervalMs = Math.max(250, Math.round(options.pollIntervalMs ?? 2000));
   }
   get isShared(): boolean { return Boolean(this.shared); }
+
+  /** Only trusted host settings select a local file. Never accept a path from a task or client. */
+  async promptTemplate(config: { mainSessionPromptFile?: string; mainSessionPrompt?: string } = {}): Promise<string> {
+    let path = config.mainSessionPromptFile?.trim();
+    if (!path && config.mainSessionPrompt?.trim()) return config.mainSessionPrompt.trim();
+    if (!path && this.shared) {
+      const settings = await json(join(this.shared.directory, 'config.json'));
+      if (object(settings) && settings.mainSessionPromptFile != null) {
+        if (typeof settings.mainSessionPromptFile !== 'string') throw new TaskError('invalid_settings', 'mainSessionPromptFile 必须是文件路径。');
+        path = settings.mainSessionPromptFile.trim();
+      }
+    }
+    if (!path) return '';
+    if (path.startsWith('~/')) path = join(homedir(), path.slice(2));
+    if (!isAbsolute(path)) throw new TaskError('invalid_settings', 'mainSessionPromptFile 请使用绝对路径或 ~/ 开头的路径。');
+    let template: string;
+    try {
+      template = (await text(await realpath(path), MAX_DOCUMENT)).trim().replace(/\r\n?/g, '\n');
+    } catch (error) {
+      const reason = error instanceof TaskError ? error.message : fileErrorCode(error);
+      throw new TaskError('invalid_file', `无法读取主会话模板（${reason ?? '读取失败'}）\n${path}`);
+    }
+    if (!template) throw new TaskError('invalid_file', `主会话模板为空\n${path}`);
+    return template;
+  }
+
   async init(): Promise<void> {
     await serialized(async () => {
       await this.prepareLocal();

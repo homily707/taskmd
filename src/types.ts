@@ -27,7 +27,7 @@ export interface HomeSettings {
 
 export interface Diagnostic { path: string; message: string }
 
-export interface State { settings: HomeSettings; tasks: TaskRecord[]; diagnostics: Diagnostic[]; mainSessionPrompt?: string }
+export interface State { settings: HomeSettings; tasks: TaskRecord[]; diagnostics: Diagnostic[] }
 export interface CreateTaskInput { title: string; parent?: string | null; body?: string; summary?: string; code?: string }
 export type TaskChanges = Partial<Task>;
 

@@ -9,7 +9,7 @@ import type { TaskmdRemote } from './remote.js';
  * implementation still lives in TaskFiles and the UI remotes, so re-enabling
  * only needs the enum entries and the matching `execute` cases back.
  */
-export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
+export function taskTool(api: Omit<TaskmdRemote, 'watch' | 'promptTemplate'>) {
   return defineTool({
     name: 'taskmd',
     description: 'Manage Home tasks. When asked to turn a discussion into a task, create it with a short uppercase topic code (2-4 chars, e.g. RE, SC, IM1; child like SC.1 or RE.KV — avoid defaulting everything to T<n>), title, summary and concise body. Return its code, title and a link to README.md. Creation leaves it unbound. Bind only on explicit request. Binding immediately replaces both previous associations. Only local sessions can open or unbind here.',

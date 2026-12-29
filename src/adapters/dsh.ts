@@ -275,7 +275,7 @@ export function createDshAdapters(scope: DshAdapterScope, lifetime: AbortControl
   };
   const sessions: SessionCapability = {
     mainSessionOnly: true,
-    drafts: new MainSessionDrafts(),
+    drafts: new MainSessionDrafts((code, id) => observe(unwrap(remote.promptTemplate(code, id)), lifetime.signal)),
     async list(code, signal) {
       signalFor(signal).throwIfAborted();
       const rows = await observe(unwrap(remote.bindings(code)), signalFor(signal));

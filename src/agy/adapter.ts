@@ -8,7 +8,6 @@ import {
   type TaskRecord,
   type TaskSessionBinding,
 } from '../types.js';
-import { mainSessionPrompt } from '../dsh/main-session-prompt.js';
 import type { AgyPrefs } from './prefs.js';
 import { EMPTY_DSH_SNAPSHOT, type DshSessionRecap, type DshSnapshot } from './dsh-ref.js';
 import type {
@@ -346,9 +345,14 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
       await requestJson(fetcher, '/api/bind', { body: { taskId, sessionId: targetSessionId } });
       notifyTasks();
       if (sessionId && targetSessionId === sessionId) {
-        void port.readTask(taskId)
-          .then(record => dsh.insertReference(mainSessionPrompt(record)))
-          .catch(() => {});
+        try {
+          const result = await requestJson<{ inserted: boolean; reason?: string }>(fetcher, '/api/agy/composer/insert', {
+            body: { taskId, conversationId: sessionId },
+          });
+          if (!result.inserted) throw new Error(result.reason === 'conflict' ? '请先整理草稿中的旧模板。' : '目标输入框暂不可用。');
+        } catch (cause) {
+          throw new Error(`关联已保存，未填入主会话 Prompt。${cause instanceof Error ? cause.message : String(cause)}\n请检查后点任务代号重新填入。`);
+        }
       }
     },
     unbind: async (taskId, sessionId) => {

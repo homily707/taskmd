@@ -1,6 +1,6 @@
 {
   "name": "@homily/taskmd",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "bin": { "dshctl": "./lib/dshctl.js" },
   "private": false,
   "description": "DSH Home task outline, Markdown and Agent conversations",

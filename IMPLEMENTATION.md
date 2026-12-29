@@ -1,4 +1,4 @@
-# DSH main sessions (0.17)
+# DSH main sessions (0.18)
 
 DSH Web, Desktop and AGY each keep their own Home settings. `TaskmdHost` supplies a profile name and the `dsh` runtime to `TaskFiles`; the AGY sidecar supplies the `agy` runtime; both pass `machineBindingsDirectory()` (`~/.taskmd/main-sessions.json`). An unconfigured host has no visible bindings. The shared store partitions associations by the canonical task directory. Existing profile binding files are ignored.
 
@@ -6,7 +6,9 @@ Within a directory, each case-insensitive task code maps to `{runtime, profile, 
 
 Clicking a task title rechecks the current session and status. The task code opens the task editor. The sidebar and outline keep the status on the same line as the title. The composer, task details, sidebar, CLI and agent tool all bind directly by code. Forks start unbound. Editing a code in the panel moves its link. Archiving a task clears its own link. Deleting a subtree clears its links across profiles. All conversations remain available.
 
-The Host exposes its `mainSessionPrompt` configuration in the task state. A Client owns a `MainSessionDrafts` instance. Explicit UI association captures the target editor revision before the write and inserts only on success. For an unmounted editor the Client retains a one-shot request until that page opens the target, checking the local binding and path again. No CLI or tool call can send the draft. AGY uses `mainSessionPrompt` for composer association, sidebar binding, and manual refill.
+`TaskFiles.promptTemplate()` resolves the DSH profile file or inline override, then the shared `mainSessionPromptFile` in `~/.taskmd/config.json`. A blank result selects the built-in template. Configured files are read afresh on each fill. Failures leave the binding intact. Only host configuration selects the file. DSH requests the template over the session-scoped `promptTemplate` remote and checks the current owner after reading. AGY resolves the file in the sidecar for both composer and sidebar actions.
+
+Each Client owns a `MainSessionDrafts` instance. Explicit UI association captures the target editor revision before the write and inserts only on success. For an unmounted editor the Client retains a one-shot request until that page opens the target, checking the local binding and path again. No CLI or tool call can send the draft.
 
 Task codes are unique within a task root, ignoring case. The metadata writer stores `code`, `order`, `archived` and optional `summary`. Folder nesting alone determines the parent. A move changes the version of every moved task because the hash covers the absolute folder path, enclosing code, raw metadata and body. Changing a parent code preserves child codes and files. Scans report missing and duplicate codes without writing repairs.
 

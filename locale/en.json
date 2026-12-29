@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "taskmd",
-    "description": "Manage Markdown tasks in Home. Local DSH profiles share one main session per task code. Linking replaces the previous association and prefills an editable prompt for you to send. Click a task to open its local session or view its files. Forks start unbound."
+    "description": "Manage Markdown tasks in Home. Local DSH profiles and AGY share one main session per task code. Linking replaces the previous association and prefills an editable prompt for you to send. Set mainSessionPromptFile to read a local template on each fill. Click a title to open its local session or a code to edit the task. Forks start unbound."
   }
 }

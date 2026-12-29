@@ -445,10 +445,9 @@ test('right sidebar opens by code and directly replaces both owners by code', as
 
 test('sidebar and detail promotion reach the mounted composer in a nonblank session', async t => {
   const f = fixture([record('a'), record('b')]);
-  f.state().mainSessionPrompt = '接手 {{code}}';
   const calls: string[] = [];
   const capability = sessions({
-    drafts: new MainSessionDrafts(),
+    drafts: new MainSessionDrafts(async () => '接手 {{code}}'),
     bind: async (code, id) => { calls.push(`bind ${code} ${id}`); },
     statuses: () => ({ get: () => new Map([['current', { sessionId: 'current', running: false, blank: false }]]), subscribe: () => () => {} }),
   });

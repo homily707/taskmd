@@ -18,7 +18,7 @@ export interface ComposerInsertResult {
 
 export type ComposerInserter = (
   text: string,
-  options?: { conversationId?: string },
+  options?: { conversationId?: string; promptPath?: string },
 ) => Promise<ComposerInsertResult>;
 
 interface CdpTarget {
@@ -212,10 +212,14 @@ export async function handleBridgeRequest(
     const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
     if (!taskId) throw new Error('taskId is required');
     const record = await files.read(taskId);
+    const prompt = mainSessionPrompt(record, await files.promptTemplate());
+    const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+    if (sessionId && files.isShared && await files.mainTaskCode(sessionId) !== record.task.code) {
+      throw new Error('主会话关联已变化，请重新打开任务菜单。');
+    }
     return {
       taskId: record.task.code,
-      prompt: mainSessionPrompt(record),
-      marker: record.path,
+      prompt, marker: record.path,
     };
   }
   if (action === 'insertText') {
@@ -402,8 +406,9 @@ export function startCdpComposerBridge(options: {
     text: string,
     conversationId: string,
     requireFocus: boolean,
+    promptPath?: string,
   ): Promise<{ inserted: boolean; matched?: boolean; alreadyPresent?: boolean; reason?: string }> => {
-    const expression = `typeof window.__taskmdInsertText === "function" ? window.__taskmdInsertText(${JSON.stringify(text)}, ${JSON.stringify(conversationId)}, ${JSON.stringify(requireFocus)}) : { inserted: false, matched: false, reason: "bridge_unavailable" }`;
+    const expression = `typeof window.__taskmdInsertText === "function" ? window.__taskmdInsertText(${JSON.stringify(text)}, ${JSON.stringify(conversationId)}, ${requireFocus}, ${JSON.stringify(promptPath)}) : { inserted: false, matched: false, reason: "bridge_unavailable" }`;
     try {
       const response = await client.send('Runtime.evaluate', {
         expression,
@@ -434,7 +439,7 @@ export function startCdpComposerBridge(options: {
 
     if (cid) {
       for (const client of clients) {
-        const res = await evalInsert(client, text, cid, false);
+        const res = await evalInsert(client, text, cid, false, insertOpts?.promptPath);
         if (res.matched) {
           return {
             inserted: res.inserted,
@@ -445,6 +450,7 @@ export function startCdpComposerBridge(options: {
       }
     }
 
+    if (insertOpts?.promptPath) return { inserted: false, reason: 'conversation_mismatch' };
     for (const client of clients) {
       const res = await evalInsert(client, text, '', true);
       if (res.matched) {

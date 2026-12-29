@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "taskmd 任务大纲",
-    "description": "在 Home 中用 Markdown 管理任务。点「关联任务」指定主会话，预填可编辑的主会话 Prompt，手动发送。各 DSH Profile 按代号共用唯一关联，重新指定直接覆盖。点任务直达本端会话，点「资料」编辑正文。Fork 不继承关联。"
+    "description": "在 Home 中用 Markdown 管理任务。点「关联任务」指定主会话，预填可编辑的 Prompt，手动发送。可用 mainSessionPromptFile 指定每次填入时读取的本地模板。各 DSH Profile 和 AGY 按代号共用唯一关联，重新指定直接覆盖。点任务标题进入本端会话，点代号编辑正文。Fork 不继承关联。"
   }
 }

@@ -50,7 +50,7 @@ const css = `
 .tm-ctp-muted{padding:4px 6px;color:var(--dsw-alias-label-caption,color-mix(in srgb,CanvasText 50%,transparent));font-size:12px}
 .tm-ctp-footer{border-top:1px solid var(--dsw-alias-border-l1,color-mix(in srgb,CanvasText 15%,transparent));padding-top:4px;margin-top:2px}
 .tm-ctp-danger{color:var(--dsw-alias-state-error-primary,#d0453b)}
-.tm-ctp-error{padding:0 4px;color:var(--dsw-alias-state-error-primary,#d0453b);font-size:12px;white-space:pre-wrap}
+.tm-ctp-error{padding:0 4px;color:var(--dsw-alias-state-error-primary,#d0453b);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}
 .tm-ctp-link{border:0;background:none;padding:0 2px;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 `;
 
@@ -97,7 +97,7 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
   const bound = code ? state?.tasks.find(item => item.task.code === code) : undefined;
   const boundTitle = bound ? `${code} · ${bound.task.title}` : code || '关联任务';
 
-  const snapshot = { draft, plain: phase === 'plain', previous: bound, template: state?.mainSessionPrompt };
+  const snapshot = { draft, plain: phase === 'plain', previous: bound };
   const latest = useRef(snapshot);
   useLayoutEffect(() => { latest.current = snapshot; });
   useLayoutEffect(() => sessions.drafts?.attach(sessionId, {
@@ -116,13 +116,13 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
     void Promise.all([
       port.getState(controller.signal),
       sessions.list(undefined, controller.signal),
-    ]).then(([next, list]) => {
+    ]).then(async ([next, list]) => {
       if (controller.signal.aborted) return;
       setState(next); setBindings(list); setLoading(false);
       const owner = localBinding(list, sessionId);
       const record = owner && next.tasks.find(item => item.task.code === owner.taskId);
-      const notice = draftNotice(sessions.drafts?.resume(sessionId, record, next.mainSessionPrompt));
-      if (notice) { setError(notice); setOpen(true); }
+      const notice = draftNotice(await sessions.drafts?.resume(sessionId, record));
+      if (notice && active.current === sessionId) { setError(notice); setOpen(true); }
     }, cause => {
       if (controller.signal.aborted) return;
       const message = failure(cause);
@@ -185,7 +185,7 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
       const result = await bindTaskToSession(sessions, sessionId, target);
       if (active.current !== sessionId) return;
       setQuery('');
-      if (result === 'draft-changed' || result === 'conflicting-prompt') {
+      if (draftNotice(result)) {
         setError(draftNotice(result));
       } else {
         close(true);
@@ -197,13 +197,18 @@ export function ComposerTaskPill({ sessionId, useInput, inputActions, port, sess
     }
   };
 
-  const fill = () => {
+  const fill = async () => {
     if (!bound || locked.current) return;
-    const result = sessions.drafts?.capture(sessionId)?.(bound);
-    if (result === 'already-present') { setError('草稿里已有本任务的主会话 Prompt。'); return; }
-    if (result === 'conflicting-prompt') { setError(draftNotice(result)); return; }
-    if (result !== 'prompt-inserted') { setError('请先取消选区，等输入框可编辑后重试。'); return; }
-    setError(''); close(true);
+    locked.current = true; setBusy(true); setError('');
+    try {
+      const result = await sessions.drafts?.capture(sessionId)?.(bound);
+      if (active.current !== sessionId) return;
+      if (result === 'already-present') { setError('草稿里已有本任务的主会话 Prompt。'); return; }
+      if (result !== 'prompt-inserted') { setError(draftNotice(result ?? 'draft-changed')); return; }
+      close(true);
+    } finally {
+      locked.current = false; setBusy(false);
+    }
   };
 
   const unbind = async () => {

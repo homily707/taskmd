@@ -6,6 +6,7 @@ import type { Attachment, CreateTaskInput, HomeSettings, MainSessionBinding, Sta
 export interface TaskmdChange { revision: string }
 export interface TaskmdFileError { code: string; details?: unknown }
 export interface TaskmdRemote {
+  promptTemplate(code: string, sessionId: string): Promise<string>;
   state(): Promise<State>;
   configure(settings: HomeSettings): Promise<State>;
   read(code: string): Promise<TaskRecord>;
@@ -29,7 +30,6 @@ const task = z.strictObject({ title: z.string(), code: z.string(), summary: z.st
 const record = z.strictObject({ task, version: z.string(), path: z.string() });
 const state = z.strictObject({
   settings: settingsSchema,
-  mainSessionPrompt: z.string().optional(),
   tasks: z.array(record),
   diagnostics: z.array(z.strictObject({ path: z.string(), message: z.string() })),
 });
@@ -50,6 +50,7 @@ const session = () => parameter('sessionId', z.string());
 const version = () => parameter('expectedVersion', z.string());
 export const TYPERT_REMOTE = createTypertRemoteInfo({
   package: 'taskmd', methods: {
+    'taskmd/promptTemplate': method('promptTemplate', [taskCode(), session()], z.string()),
     'taskmd/state': method('state', [], state),
     'taskmd/configure': method('configure', [parameter('settings', settingsSchema)], state),
     'taskmd/read': method('read', [taskCode()], record),
