@@ -8,7 +8,7 @@ import {
   type SessionMenuOpener,
 } from './session-popover.js';
 import { localBinding, mainSession, openMainSession } from './main-session.js';
-import { MainSessionBadge, TaskMaterials } from './session-controls.js';
+import { MainSessionBadge, TaskCode } from './session-controls.js';
 import { HomeConfiguration } from './settings.js';
 import { failure, isTransientTransportError, sessionLabel, useAgentView, useTasks } from './shared.js';
 import { isStringList, useStored } from './view-state.js';
@@ -119,8 +119,8 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
           return <li key={task.code} style={{ '--task-depth': depth } as CSSProperties}>
             <div className={`taskmd-nav-row${highlighted ? ' is-selected' : ''}${busy === task.code ? ' is-busy' : ''}${task.archived ? ' is-archived' : ''}`}>
               <button type="button" className="taskmd-nav-hit"
-                aria-label={`${taskCode} ${task.title}，${main ? `${main.host}，${main.label}，${main.hint}` : '查看资料'}`}
-                title={`${task.title} · ${main?.hint ?? '查看资料'}`}
+                aria-label={`${taskCode} ${task.title}，${main ? `${main.host}，${main.label}，${main.hint}` : '查看任务正文'}`}
+                title={`${taskCode} ${task.title} · ${main ? `${main.host} · ${main.label} · ${main.hint}` : '查看任务正文'}`}
                 aria-current={highlighted ? 'true' : undefined}
                 disabled={busy === task.code}
                 onContextMenu={target ? event => sessionContextMenu(event, target, sessionName, onSessionMenu) : undefined}
@@ -131,14 +131,11 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
                   ? <span className="taskmd-nav-fold" aria-hidden="true">▾</span>
                   : <button type="button" className="taskmd-nav-fold" aria-label={`${collapsed.has(task.code) ? '展开' : '折叠'} ${task.title} 的子任务`} aria-expanded={!collapsed.has(task.code)} onClick={() => setCollapsedList(previous => toggle(previous, task.code))}>{collapsed.has(task.code) ? '▸' : '▾'}</button>
                 : <span className="taskmd-nav-fold" aria-hidden="true" />}
+              <TaskCode code={taskCode} title={task.title} onOpen={main?.canOpen ? () => void activateTask(task.code) : undefined} />
               <span className="taskmd-nav-label">
-                <span className="taskmd-row-title">
-                  <span className="taskmd-code-badge">{taskCode}</span>
-                  <span className="taskmd-nav-title">{task.title}</span>
-                </span>
+                <span className="taskmd-nav-title">{task.title}</span>
                 {main && <MainSessionBadge main={main} />}
               </span>
-              <TaskMaterials title={task.title} onOpen={() => void activateTask(task.code)} />
             </div>
           </li>;
         })}</ul>

@@ -15227,6 +15227,28 @@
     }
   };
 
+  // src/dsh/main-session-prompt.ts
+  var DEFAULT_MAIN_SESSION_PROMPT = `\u4F60\u662F\u4EFB\u52A1\u300C{{code}} \xB7 {{title}}\u300D\u7684\u4E3B\u4F1A\u8BDD\uFF0C\u8D1F\u8D23\u957F\u671F\u63A8\u8FDB\u8BE5\u4EFB\u52A1\u3002
+\u4EFB\u52A1\u76EE\u5F55\uFF1A{{path}}
+
+- \u5982\u679C\u5DF2\u6709\u6B63\u6587\uFF0C\u5148\u8BFB README.md \u548C\u5FC5\u8981\u6750\u6599\uFF0C\u4E86\u89E3\u76EE\u6807\u3001\u8FDB\u5C55\u3001\u5DF2\u6709\u51B3\u7B56\u548C\u672A\u51B3\u95EE\u9898\uFF0C\u518D\u7ED3\u5408\u8FD9\u6B21\u7684\u8981\u6C42\u7EE7\u7EED\u3002
+- \u5982\u679C\u4EFB\u52A1\u8FD8\u662F\u7A7A\u7684\uFF0C\u6839\u636E\u5F53\u524D\u8BA8\u8BBA\u548C\u6211\u7684\u9700\u6C42\u5199\u597D\u4E00\u53E5\u8BDD\u6458\u8981\u548C\u7B80\u77ED\u6B63\u6587\uFF0C\u8BF4\u660E\u76EE\u6807\u3001\u5DF2\u77E5\u7EA6\u675F\u548C\u4E0B\u4E00\u6B65\u3002\u4FE1\u606F\u4E0D\u8DB3\u65F6\u5148\u95EE\u6211\u3002
+- \u4FDD\u6301\u72EC\u7ACB\u5224\u65AD\uFF0C\u4E3B\u52A8\u5206\u6790\u3001\u8D28\u7591\u548C\u8BA8\u8BBA\uFF0C\u5206\u6E05\u4E8B\u5B9E\u3001\u63D0\u8BAE\u548C\u5DF2\u786E\u8BA4\u7684\u51B3\u7B56\u3002
+- \u5728\u5DF2\u6709\u6388\u6743\u5185\u4E3B\u52A8\u63A8\u8FDB\u5DE5\u4F5C\uFF0C\u6309\u9700\u7EC4\u7EC7\u8C03\u7814\u3001\u6267\u884C\u548C\u72EC\u7ACB\u5BA1\u67E5\uFF0C\u6536\u56DE\u7ED3\u8BBA\u548C\u8BC1\u636E\u3002\u4E34\u65F6\u4F1A\u8BDD\u4E0D\u5173\u8054\u4EFB\u52A1\u3002
+- \u91CD\u8981\u51B3\u7B56\u786E\u8BA4\u3001\u9636\u6BB5\u6210\u679C\u4EA7\u751F\u6216\u5173\u952E\u4E8B\u5B9E\u53D8\u5316\u65F6\uFF0C\u4E3B\u52A8\u589E\u91CF\u66F4\u65B0\u4EFB\u52A1\u6750\u6599\uFF0C\u4FEE\u6B63\u8FC7\u65F6\u5185\u5BB9\uFF0C\u4FDD\u7559\u51B3\u7B56\u4F9D\u636E\u548C\u4EBA\u5DE5\u7F16\u8F91\u3002
+- \u4FDD\u6301\u6B63\u6587\u7B80\u6D01\uFF0C\u8BE6\u7EC6\u6750\u6599\u5355\u72EC\u5B58\u653E\u5E76\u7528\u76F8\u5BF9\u94FE\u63A5\u5F15\u7528\uFF0C\u8BA9\u6CA1\u6709\u804A\u5929\u5386\u53F2\u7684\u65B0\u4F1A\u8BDD\u4E5F\u80FD\u63A5\u624B\u3002
+- \u4E3B\u52A8\u6307\u51FA\u76EE\u6807\u504F\u79FB\u3001\u9057\u6F0F\u548C\u98CE\u9669\uFF0C\u9047\u5230\u9700\u8981\u6211\u51B3\u5B9A\u7684\u4E8B\u9879\u53CA\u65F6\u63D0\u51FA\u3002
+- \u4E0A\u4E0B\u6587\u8FC7\u957F\u5F71\u54CD\u5DE5\u4F5C\u8D28\u91CF\u65F6\uFF0C\u6574\u7406\u5DF2\u9A8C\u8BC1\u7684\u7ED3\u8BBA\u3001\u8BC1\u636E\u3001\u672A\u51B3\u95EE\u9898\u548C\u4E0B\u4E00\u6B65\uFF0C\u5EFA\u8BAE\u66F4\u6362\u4E3B\u4F1A\u8BDD\u3002\u7531\u6211\u624B\u52A8\u6539\u7ED1\u3002`;
+  function mainSessionPrompt({ task, path }, template) {
+    if (!task.code) throw new Error("\u8BF7\u5148\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u586B\u5199\u4EE3\u53F7\uFF0C\u518D\u5173\u8054\u4E3B\u4F1A\u8BDD\u3002");
+    const fields = { code: task.code, title: task.title, path };
+    return (template?.trim() || DEFAULT_MAIN_SESSION_PROMPT).replace(
+      /\{\{(code|title|path)\}\}/g,
+      (_, key) => fields[key]
+    );
+  }
+  __name(mainSessionPrompt, "mainSessionPrompt");
+
   // src/agy/dsh-ref.ts
   var EMPTY_DSH_SNAPSHOT = {
     online: false,
@@ -15510,6 +15532,7 @@
       }), "insertReference")
     };
     const sessions = {
+      mainSessionOnly: true,
       list: /* @__PURE__ */ __name(async (taskId, signal) => {
         const { bindings } = await requestJson(fetcher, "/api/bindings", {
           body: taskId ? { taskId } : {},
@@ -15530,9 +15553,13 @@
         void requestJson(fetcher, "/api/touch", { body: { sessionId: sessionId2 } }).then(() => notifyTasks()).catch(() => {
         });
       }, "open"),
-      bind: /* @__PURE__ */ __name(async (taskId, sessionId2) => {
-        await requestJson(fetcher, "/api/bind", { body: { taskId, sessionId: sessionId2 } });
+      bind: /* @__PURE__ */ __name(async (taskId, targetSessionId) => {
+        await requestJson(fetcher, "/api/bind", { body: { taskId, sessionId: targetSessionId } });
         notifyTasks();
+        if (sessionId && targetSessionId === sessionId) {
+          void port.readTask(taskId).then((record) => dsh.insertReference(mainSessionPrompt(record))).catch(() => {
+          });
+        }
       }, "bind"),
       unbind: /* @__PURE__ */ __name(async (taskId, sessionId2) => {
         await requestJson(fetcher, "/api/unbind", { body: { taskId, sessionId: sessionId2 } });
@@ -15581,82 +15608,12 @@
   var import_react_dom2 = __toESM(require_react_dom(), 1);
 
   // src/core/codes.ts
-  var TASK_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/;
-  function normalizeTaskCode(value) {
-    return value.trim();
-  }
-  __name(normalizeTaskCode, "normalizeTaskCode");
   function taskCodeKey(code) {
     return code.trim().toUpperCase();
   }
   __name(taskCodeKey, "taskCodeKey");
-  function isValidTaskCode(code) {
-    return TASK_CODE_PATTERN.test(code.trim());
-  }
-  __name(isValidTaskCode, "isValidTaskCode");
-  function compareStrings(a, b) {
-    return a < b ? -1 : a > b ? 1 : 0;
-  }
-  __name(compareStrings, "compareStrings");
-  function compareTasksForCode(a, b) {
-    return a.order - b.order || compareStrings(a.title, b.title) || compareStrings(a.id, b.id);
-  }
-  __name(compareTasksForCode, "compareTasksForCode");
-  function nextTopLevelCode(usedKeys) {
-    let n = 1;
-    while (usedKeys.has(`T${n}`)) n += 1;
-    return `T${n}`;
-  }
-  __name(nextTopLevelCode, "nextTopLevelCode");
-  function nextChildCode(parentCode, usedKeys) {
-    const prefix = parentCode.trim();
-    let n = 1;
-    while (usedKeys.has(taskCodeKey(`${prefix}.${n}`))) n += 1;
-    return `${prefix}.${n}`;
-  }
-  __name(nextChildCode, "nextChildCode");
   function resolveTaskCodes(tasks) {
-    const sorted = [...tasks].sort(compareTasksForCode);
-    const byId = new Map(sorted.map((task) => [task.id, task]));
-    const resolved = /* @__PURE__ */ new Map();
-    const usedKeys = /* @__PURE__ */ new Set();
-    for (const task of sorted) {
-      if (typeof task.code === "string" && isValidTaskCode(task.code)) {
-        const normalized = normalizeTaskCode(task.code);
-        resolved.set(task.id, normalized);
-        usedKeys.add(taskCodeKey(normalized));
-      }
-    }
-    const children = /* @__PURE__ */ new Map();
-    for (const task of sorted) {
-      const parentId = task.parent && byId.has(task.parent) ? task.parent : null;
-      const list = children.get(parentId);
-      if (list) list.push(task);
-      else children.set(parentId, [task]);
-    }
-    const visited = /* @__PURE__ */ new Set();
-    const visit = /* @__PURE__ */ __name((parentId) => {
-      for (const task of children.get(parentId) ?? []) {
-        if (visited.has(task.id)) continue;
-        visited.add(task.id);
-        if (!resolved.has(task.id)) {
-          const parentCode = parentId !== null ? resolved.get(parentId) : void 0;
-          const allocated = parentCode ? nextChildCode(parentCode, usedKeys) : nextTopLevelCode(usedKeys);
-          resolved.set(task.id, allocated);
-          usedKeys.add(taskCodeKey(allocated));
-        }
-        visit(task.id);
-      }
-    }, "visit");
-    visit(null);
-    for (const task of sorted) {
-      if (!resolved.has(task.id)) {
-        const allocated = nextTopLevelCode(usedKeys);
-        resolved.set(task.id, allocated);
-        usedKeys.add(taskCodeKey(allocated));
-      }
-    }
-    return resolved;
+    return new Map(tasks.map((task) => [task.code, task.code]));
   }
   __name(resolveTaskCodes, "resolveTaskCodes");
 
@@ -15731,15 +15688,61 @@
 
   // src/ui/shared.ts
   var import_react = __toESM(require_react(), 1);
-  var compareTasks = /* @__PURE__ */ __name((a, b) => a.order - b.order || a.id.localeCompare(b.id), "compareTasks");
+
+  // src/ui/main-session.ts
+  function bindingHost(binding) {
+    if (binding.runtime === "agy") return "AGY";
+    return binding.profile ? `DSH \xB7 ${binding.profile}` : "DSH";
+  }
+  __name(bindingHost, "bindingHost");
+  function bindingStatus(binding, statuses) {
+    if (binding.local === false) return;
+    const status = statuses.get(binding.sessionId);
+    if (!status || status.sessionId !== binding.sessionId) return;
+    if (status.source && status.source !== binding.runtime) return;
+    if (status.profile && status.profile !== binding.profile) return;
+    return status;
+  }
+  __name(bindingStatus, "bindingStatus");
+  function mainSession(binding, statuses) {
+    if (!binding) return;
+    const status = bindingStatus(binding, statuses);
+    const local = binding.local !== false;
+    const level = !status ? local ? "missing" : "remote" : status.archived ? "archived" : status.missing ? "missing" : levelOf(status);
+    const label = level === "remote" ? "\u5176\u4ED6\u7AEF" : !status ? "\u4E0D\u53EF\u8FBE" : status.archived ? "\u5DF2\u5F52\u6863" : status.missing ? "\u5DF2\u5931\u6548" : levelLabels[level];
+    const canOpen = local && !!status && !status.archived && !status.missing;
+    const host = bindingHost(binding);
+    const hint = canOpen ? "\u6253\u5F00\u4E3B\u4F1A\u8BDD" : local ? "\u67E5\u770B\u4EFB\u52A1\u5E76\u91CD\u65B0\u6307\u5B9A\u4E3B\u4F1A\u8BDD" : `\u67E5\u770B\u4EFB\u52A1\uFF0C\u4E3B\u4F1A\u8BDD\u5728 ${host}`;
+    return { binding, host, status, label, level, canOpen, hint };
+  }
+  __name(mainSession, "mainSession");
+  async function checkMainSession(sessions, expected) {
+    const current = (await sessions.list(expected.taskId)).find((item) => item.taskId === expected.taskId);
+    if (!current || current.local === false || expected.local === false || current.sessionId !== expected.sessionId || current.runtime !== expected.runtime || current.profile !== expected.profile) {
+      throw new Error("\u4E3B\u4F1A\u8BDD\u5173\u8054\u5DF2\u53D8\u5316\uFF0C\u8BF7\u67E5\u770B\u6700\u65B0\u7684\u4EFB\u52A1\u8BE6\u60C5\u3002");
+    }
+    if (!mainSession(current, sessions.statuses?.().get([current]) ?? /* @__PURE__ */ new Map())?.canOpen) {
+      throw new Error("\u4E3B\u4F1A\u8BDD\u4E0D\u53EF\u8FBE\uFF0C\u8BF7\u91CD\u65B0\u6307\u5B9A\u3002");
+    }
+  }
+  __name(checkMainSession, "checkMainSession");
+  async function openMainSession(sessions, expected) {
+    if (sessions.openMain) return sessions.openMain(expected);
+    await checkMainSession(sessions, expected);
+    await sessions.open(expected.sessionId);
+  }
+  __name(openMainSession, "openMainSession");
+
+  // src/ui/shared.ts
+  var compareTasks = /* @__PURE__ */ __name((a, b) => a.order - b.order || a.code.localeCompare(b.code), "compareTasks");
   var failure = /* @__PURE__ */ __name((cause) => cause instanceof Error ? cause.message : String(cause), "failure");
   var isTransientTransportError = /* @__PURE__ */ __name((message) => /transport failure/i.test(message) || /taskmd\/state failed/i.test(message) || /HTTP 404/i.test(message), "isTransientTransportError");
   function descendants(tasks, id) {
     const result = /* @__PURE__ */ new Set([id]);
     for (let changed = true; changed; ) {
       changed = false;
-      for (const task of tasks) if (task.parent && result.has(task.parent) && !result.has(task.id)) {
-        result.add(task.id);
+      for (const task of tasks) if (task.parent && result.has(task.parent) && !result.has(task.code)) {
+        result.add(task.code);
         changed = true;
       }
     }
@@ -15786,30 +15789,31 @@
     return { state, error, refresh };
   }
   __name(useTasks, "useTasks");
-  function useSessions(sessions, port) {
+  function useSessions(sessions, port, taskKey) {
     const [bindings, setBindings] = (0, import_react.useState)([]);
     const [statuses, setStatuses] = (0, import_react.useState)(/* @__PURE__ */ new Map());
     const [error, setError] = (0, import_react.useState)("");
     const [tick, setTick] = (0, import_react.useState)(0);
     const refresh = (0, import_react.useCallback)(() => setTick((value) => value + 1), []);
     (0, import_react.useEffect)(() => port.subscribe(refresh), [port, refresh]);
+    const owners = sessions?.mainSessionOnly ? bindings : void 0;
     (0, import_react.useEffect)(() => {
       const source = sessions?.statuses?.();
       if (!source) {
         setStatuses(/* @__PURE__ */ new Map());
         return;
       }
-      const update = /* @__PURE__ */ __name(() => setStatuses(new Map(source.get())), "update");
+      const update = /* @__PURE__ */ __name(() => setStatuses(new Map(source.get(owners))), "update");
       update();
       return source.subscribe(update);
-    }, [sessions]);
+    }, [sessions, owners]);
     (0, import_react.useEffect)(() => {
       const controller = new AbortController();
       if (!sessions) {
         setBindings([]);
         return;
       }
-      void sessions.list(void 0, controller.signal).then((value) => {
+      void sessions.list(taskKey, controller.signal).then((value) => {
         if (!controller.signal.aborted) {
           setBindings(value);
           setError("");
@@ -15818,9 +15822,9 @@
         if (!controller.signal.aborted) setError(failure(cause));
       });
       return () => controller.abort();
-    }, [sessions, tick]);
+    }, [sessions, taskKey, tick]);
     const visible = (0, import_react.useMemo)(
-      () => bindings.filter((binding) => {
+      () => sessions?.mainSessionOnly ? bindings : bindings.filter((binding) => {
         const status = statuses.get(binding.sessionId);
         if (!sessions?.statuses) return !status?.archived;
         return status !== void 0 && !status.archived;
@@ -15861,12 +15865,12 @@
   }
   __name(agentLabel, "agentLabel");
   function compareBindings(a, b) {
-    const at = a.lastOpenedAt ?? a.createdAt, bt = b.lastOpenedAt ?? b.createdAt;
+    const at = a.lastOpenedAt ?? a.createdAt ?? "", bt = b.lastOpenedAt ?? b.createdAt ?? "";
     return at !== bt ? at < bt ? 1 : -1 : a.sessionId.localeCompare(b.sessionId);
   }
   __name(compareBindings, "compareBindings");
   function useAgentView(sessions, port) {
-    const { bindings, statuses, error } = useSessions(sessions, port);
+    const { bindings, statuses, error, refresh } = useSessions(sessions, port);
     const bindingsByTask = (0, import_react.useMemo)(() => {
       const map = /* @__PURE__ */ new Map();
       for (const binding of bindings) {
@@ -15874,17 +15878,20 @@
         list.push(binding);
         map.set(binding.taskId, list);
       }
-      for (const list of map.values()) list.sort(compareBindings);
+      for (const [id, list] of map) {
+        if (!sessions?.mainSessionOnly) list.sort(compareBindings);
+        else if (list.length !== 1) map.set(id, []);
+      }
       return map;
-    }, [bindings]);
+    }, [bindings, sessions]);
     const views = (0, import_react.useMemo)(() => {
       const map = /* @__PURE__ */ new Map();
       for (const [taskId, list] of bindingsByTask) {
-        const statusesForTask = list.map((binding) => statuses.get(binding.sessionId)).filter((status) => !!status);
+        const statusesForTask = list.map((binding) => sessions?.mainSessionOnly ? bindingStatus(binding, statuses) : statuses.get(binding.sessionId)).filter((status) => !!status && (!sessions?.mainSessionOnly || !status.archived && !status.missing));
         if (statusesForTask.length) map.set(taskId, agentView(statusesForTask));
       }
       return map;
-    }, [bindingsByTask, statuses]);
+    }, [bindingsByTask, statuses, sessions]);
     const totals = (0, import_react.useMemo)(() => {
       let attention = 0, running = 0, fresh = 0;
       for (const view of views.values()) {
@@ -15894,7 +15901,7 @@
       }
       return { attention, running, fresh };
     }, [views]);
-    return { bindings, bindingsByTask, statuses, views, totals, error, enabled: !!sessions?.statuses };
+    return { bindings, bindingsByTask, statuses, views, totals, error, refresh, enabled: !!sessions?.statuses };
   }
   __name(useAgentView, "useAgentView");
   function subtreeViews(tasks, views) {
@@ -15902,8 +15909,8 @@
     if (!tasks?.length || views.size === 0) return map;
     for (const task of tasks) {
       const merged = [];
-      for (const id of descendants(tasks, task.id)) merged.push(...views.get(id)?.statuses ?? []);
-      if (merged.length) map.set(task.id, agentView(merged));
+      for (const id of descendants(tasks, task.code)) merged.push(...views.get(id)?.statuses ?? []);
+      if (merged.length) map.set(task.code, agentView(merged));
     }
     return map;
   }
@@ -16104,7 +16111,7 @@
 .taskmd-left-footer .taskmd-diagnostics>summary{font-size:10px;min-height:22px}
 .taskmd-left-footer .taskmd-diagnostics ul{font-size:10px;padding-inline-start:16px;margin:4px 0}
 
-/* Task tree: one compact line per Task; Sessions stay behind a badge. */
+/* Task tree: keep the task name and its one destination readable on narrow rails. */
 .taskmd-tree{list-style:none;margin:0;padding:0}
 .taskmd-nav-tree>li{padding-inline-start:calc(var(--task-depth,0) * 10px)}
 .taskmd-nav-row{position:relative;display:flex;align-items:center;gap:3px;min-height:32px;border-radius:6px;padding:1px 2px;transition:background-color 120ms ease-out}
@@ -16112,12 +16119,22 @@
 .taskmd-nav-hit{position:absolute!important;inset:0;z-index:0!important;border:0!important;background:transparent!important;padding:0!important;border-radius:6px;cursor:pointer}
 .taskmd-nav-hit:focus-visible{outline:2px solid var(--tm-accent);outline-offset:-2px}
 .taskmd-nav-row>:not(.taskmd-nav-hit){position:relative;z-index:1;pointer-events:none}
-.taskmd-nav-fold,.taskmd-session-badge{pointer-events:auto!important}
+.taskmd-nav-fold,.taskmd-session-badge,.taskmd-nav-row>button.taskmd-code-badge{pointer-events:auto!important}
 .taskmd-nav-row.is-selected{background:var(--tm-accent-soft);box-shadow:inset 2px 0 0 var(--tm-accent)}
 .taskmd-nav-row.is-busy{opacity:.65}
 .taskmd-nav-fold{width:18px;min-width:18px;height:26px;min-height:26px!important;padding:0!important;border:0!important;background:transparent!important;color:var(--tm-muted);font-size:9px;display:grid;place-items:center;flex:none}
 .taskmd-nav-fold:hover{color:var(--tm-text)!important;background:var(--tm-hover)!important}
-.taskmd-nav-label{flex:1;min-width:0;display:flex;align-items:center;gap:5px;border:0!important;background:transparent!important;padding:2px 1px!important;text-align:start;min-height:28px!important;overflow:hidden}
+.taskmd-nav-label{flex:1;min-width:0;display:flex;padding:4px 1px;min-height:28px}
+.taskmd-nav-label,.taskmd-outline-label[data-single-line]{container:task-label / inline-size;flex-flow:row nowrap;align-items:center;gap:5px;white-space:nowrap}
+.taskmd-nav-label .taskmd-nav-title,.taskmd-outline-label[data-single-line] strong{flex:1;min-inline-size:0}
+.taskmd-main-badge{display:flex;align-items:center;max-width:100%;min-width:0;gap:5px;font-size:11px;line-height:1.4;color:var(--tm-muted);white-space:nowrap}
+.taskmd-main-host{max-inline-size:9em;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.taskmd-remote-host{flex:none;max-inline-size:min(10em,50%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-inline:4px;border-radius:4px;background:var(--tm-accent-soft);color:var(--tm-accent);font-size:10.5px;font-weight:600;line-height:17px}
+.taskmd-main-badge .is-missing,.taskmd-main-badge .is-archived{color:var(--tm-warn)}
+@container task-label (max-width:300px){.taskmd-main-host{display:none}}
+@container task-label (max-width:190px){.taskmd-main-badge .taskmd-status-text{display:none}}
+.taskmd-nav-row>.taskmd-code-badge,.taskmd-outline-row:has([data-single-line])>.taskmd-code-badge{display:block;max-inline-size:38%;min-height:0;line-height:16px;overflow:hidden;text-overflow:ellipsis}
+.taskmd-app button.taskmd-code-badge:is(:hover,:focus-visible){border-color:var(--tm-accent);color:var(--tm-accent);background:var(--tm-accent-soft)}
 .taskmd-nav-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:450;line-height:1.35}
 .taskmd-nav-row.is-archived .taskmd-nav-title{color:var(--tm-faint)}
 .taskmd-nav-row.is-selected .taskmd-nav-title{color:var(--tm-accent);font-weight:600}
@@ -16325,6 +16342,11 @@
 }
 .taskmd-app .taskmd-section-heading{display:flex;align-items:center;gap:7px;margin-bottom:6px}
 .taskmd-app .taskmd-section-heading h3{margin:0;font-size:12px;font-weight:650}
+.taskmd-app .taskmd-main-session .taskmd-section-heading{flex-wrap:wrap}
+.taskmd-app .taskmd-main-session{font-size:12px}
+.taskmd-main-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.taskmd-main-link,.taskmd-main-name{flex:1 1 120px;min-width:0;overflow-wrap:anywhere;text-align:start}
+.taskmd-app .taskmd-main-link{color:var(--tm-accent);background:var(--tm-accent-soft);border-color:transparent}
 .taskmd-app .taskmd-sessions .taskmd-session-list{display:flex;flex-direction:column;gap:3px;margin:0;padding:0}
 .taskmd-app .taskmd-sessions .taskmd-session-row{
   display:flex;flex-wrap:nowrap;align-items:center;min-height:30px;gap:6px;
@@ -16353,7 +16375,7 @@
 .taskmd-app .taskmd-session-connect label{margin-bottom:0}
 .taskmd-app .taskmd-properties>summary{font-size:11.5px;color:var(--tm-muted)}
 .taskmd-app .taskmd-detail>details:last-child{margin:7px 0;padding:3px 2px}
-/* Compact right-sidebar sections: inline groups instead of nested cards.
+/* Keep compact right-sidebar styles scoped to the DSH panel roots. */
 .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-md{
   min-height:0;line-height:1.7;margin:2px 0 5px;
 }
@@ -16379,16 +16401,16 @@
 .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail>details:last-child{
   margin:4px 0;padding:4px 0;
 }
-.taskmd-app .taskmd-detail>details:last-child>summary{font-size:10.5px}
-.taskmd-app.taskmd-detail-panel{padding:10px 12px 14px;min-width:0;scrollbar-gutter:stable}
-.taskmd-detail-panel .taskmd-detail{max-width:none}
-.taskmd-detail-panel .taskmd-detail-head{
+.taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail>details:last-child>summary{font-size:10.5px}
+.taskmd-app.taskmd-detail-panel{padding:10px 12px 14px;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.taskmd-app.taskmd-detail-panel .taskmd-detail{max-width:none}
+.taskmd-app.taskmd-detail-panel .taskmd-detail-head{
   flex:0 0 auto;flex-direction:column;align-items:stretch;justify-content:flex-start;align-content:flex-start;flex-wrap:nowrap;
   position:sticky;top:-10px;z-index:2;background:var(--tm-surface);padding-top:7px;
 }
-.taskmd-detail-panel .taskmd-detail-heading,.taskmd-session-sidebar .taskmd-detail-heading{flex:0 0 auto}
-.taskmd-detail-panel .taskmd-body{margin:0}
-.taskmd-detail-panel .taskmd-body>.taskmd-md{max-width:none}
+.taskmd-app.taskmd-detail-panel .taskmd-detail-heading,.taskmd-session-sidebar .taskmd-detail-heading{flex:0 0 auto}
+.taskmd-app.taskmd-detail-panel .taskmd-body{margin:0}
+.taskmd-app.taskmd-detail-panel .taskmd-body>.taskmd-md{max-width:none}
 .taskmd-app.taskmd-session-sidebar{
   display:flex;flex-direction:column;gap:0;min-height:0;height:100%;overflow:hidden;
   padding:0!important;background:var(--tm-surface);
@@ -16404,13 +16426,6 @@
   background:var(--tm-hover);border:0;padding:5px 9px;font-size:10.5px;white-space:nowrap;
 }
 .taskmd-session-sidebar .taskmd-panel-error{margin:10px 14px}
-.taskmd-session-sidebar .taskmd-session-switcher{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;border-bottom:1px solid var(--tm-border);flex:none}
-.taskmd-session-sidebar .taskmd-session-switch{
-  display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 9px;
-  font-size:11px;border:1px solid var(--tm-border);border-radius:999px;background:transparent;
-}
-.taskmd-session-sidebar .taskmd-session-switch span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.taskmd-session-sidebar .taskmd-session-switch.is-selected{background:var(--tm-accent-soft);color:var(--tm-accent);border-color:transparent}
 .taskmd-session-sidebar .taskmd-session-task-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:10px 12px 14px}
 .taskmd-session-sidebar .taskmd-session-task-content .taskmd-detail{margin:0;max-width:none}
 .taskmd-session-sidebar .taskmd-detail-head{position:relative;flex-direction:column;align-items:stretch;justify-content:flex-start;align-content:flex-start;flex-wrap:nowrap}
@@ -16435,10 +16450,9 @@
 .taskmd-session-sidebar .taskmd-bind-form label{margin:0}
 .taskmd-session-sidebar .taskmd-bind-form button{background:var(--tm-accent-soft);border-color:transparent;color:var(--tm-accent);font-weight:600}
 @container taskmd (max-width:400px){
-  .taskmd-app .taskmd-detail-head{flex-direction:column;gap:10px}
-  .taskmd-app .taskmd-detail-actions{width:100%;justify-content:space-between}
-  .taskmd-app .taskmd-detail-actions select{margin-left:auto}
-  .taskmd-app .taskmd-session-state{display:none}
+  .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail-head{flex-direction:column;gap:10px}
+  .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail-actions{width:100%;justify-content:space-between;flex-wrap:wrap}
+  .taskmd-app:is(.taskmd-detail-panel,.taskmd-session-sidebar) .taskmd-detail-actions select{margin-left:auto}
   .taskmd-session-sidebar .taskmd-session-sidebar-head{padding:15px 12px 12px}
   .taskmd-session-sidebar .taskmd-session-task-content{padding:12px}
   .taskmd-session-sidebar .taskmd-bind-panel{padding-inline:12px}
@@ -16450,54 +16464,53 @@
   var import_react_dom = __toESM(require_react_dom(), 1);
 
   // src/ui/outline-model.ts
-  function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", matcher) {
+  function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", options = {}) {
     const tasks = records.map((record) => record.task);
-    const codes = resolveTaskCodes(tasks);
-    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const byCode = new Map(tasks.map((task) => [task.code, task]));
     const visible = tasks.filter((task) => {
       const seen = /* @__PURE__ */ new Set();
       let cursor = task;
-      while (cursor && !seen.has(cursor.id)) {
+      while (cursor && !seen.has(cursor.code)) {
         if (!showArchived && cursor.archived) return false;
-        seen.add(cursor.id);
-        cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
+        seen.add(cursor.code);
+        cursor = cursor.parent ? byCode.get(cursor.parent) : void 0;
       }
       return true;
     });
     const matching = /* @__PURE__ */ new Set();
     const needle = query.trim().toLocaleLowerCase();
-    const matches = matcher ?? ((task) => `${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle));
-    for (const task of visible) if (matches(task, codes.get(task.id) ?? "")) {
+    const matches = options.matcher ?? ((task, code) => `${code} ${task.title}`.toLocaleLowerCase().includes(needle));
+    for (const task of visible) if (matches(task, task.code)) {
       let cursor = task;
-      while (cursor && !matching.has(cursor.id)) {
-        matching.add(cursor.id);
-        cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
+      while (cursor && !matching.has(cursor.code)) {
+        matching.add(cursor.code);
+        cursor = cursor.parent ? byCode.get(cursor.parent) : void 0;
       }
     }
     const children = /* @__PURE__ */ new Map();
-    for (const task of visible) if (matching.has(task.id)) {
-      const parent = task.parent && byId.has(task.parent) ? task.parent : null;
+    for (const task of visible) if (matching.has(task.code)) {
+      const parent = task.parent && byCode.has(task.parent) ? task.parent : null;
       children.set(parent, [...children.get(parent) ?? [], task]);
     }
     const rows = [];
     const visited = /* @__PURE__ */ new Set();
     const visit = /* @__PURE__ */ __name((parent, depth) => {
       for (const task of (children.get(parent) ?? []).sort(compareTasks)) {
-        if (visited.has(task.id)) continue;
-        visited.add(task.id);
-        rows.push({ task, code: codes.get(task.id) ?? "", depth, hasChildren: !!children.get(task.id)?.length });
-        if (query || !collapsed.has(task.id)) visit(task.id, depth + 1);
+        if (visited.has(task.code)) continue;
+        visited.add(task.code);
+        rows.push({ task, code: task.code, depth, hasChildren: !!children.get(task.code)?.length });
+        if (query || !collapsed.has(task.code)) visit(task.code, depth + 1);
       }
     }, "visit");
     visit(null, 0);
     return rows;
   }
   __name(outlineRows, "outlineRows");
-  function movedOrder(tasks, id, direction) {
-    const current = tasks.find((task) => task.id === id);
+  function movedOrder(tasks, code, direction) {
+    const current = tasks.find((task) => task.code === code);
     if (!current) return;
     const siblings = tasks.filter((task) => task.parent === current.parent).sort(compareTasks);
-    const index = siblings.findIndex((task) => task.id === id);
+    const index = siblings.findIndex((task) => task.code === code);
     const target = index + direction;
     if (target < 0 || target >= siblings.length) return;
     const adjacent = siblings[target];
@@ -16837,8 +16850,37 @@
   }
   __name(SessionPopover, "SessionPopover");
 
-  // src/ui/task-outline.tsx
+  // src/ui/session-controls.tsx
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+  function MainSessionBadge({ main }) {
+    if (main.level === "remote") {
+      return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-remote-host", title: main.hint, children: main.host });
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "taskmd-main-badge", title: `${main.host} \xB7 ${main.binding.sessionId} \xB7 ${main.hint}`, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `taskmd-session-dot is-${main.level}`, "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-main-host", children: main.host }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `taskmd-status-text is-${main.level}`, children: main.label })
+    ] });
+  }
+  __name(MainSessionBadge, "MainSessionBadge");
+  function TaskCode({ code, title, onOpen }) {
+    if (!onOpen) return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-code-badge", children: code });
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+      "button",
+      {
+        type: "button",
+        className: "taskmd-code-badge",
+        title: `${code} \xB7 \u67E5\u770B\u4EFB\u52A1\u6B63\u6587`,
+        "aria-label": `${code} \u67E5\u770B\u548C\u7F16\u8F91 ${title} \u7684\u6B63\u6587`,
+        onClick: onOpen,
+        children: code
+      }
+    );
+  }
+  __name(TaskCode, "TaskCode");
+
+  // src/ui/task-outline.tsx
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
   function TaskOutline({
     state,
     port,
@@ -16874,23 +16916,23 @@
       hoverPicker
     } = useSessionPicker();
     const rows = outlineRows(state.tasks, collapsed, archived, query);
-    const subtree = (0, import_react4.useMemo)(() => subtreeViews(state.tasks.map((record) => record.task), agent.views), [state, agent.views]);
-    const pickerTask = picker ? state.tasks.find((record) => record.task.id === picker.taskId) : void 0;
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("nav", { "aria-label": "\u4EFB\u52A1\u5927\u7EB2", className: "taskmd-outline", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "taskmd-filters", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("label", { className: "taskmd-check", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
+    const subtree = (0, import_react4.useMemo)(() => sessions?.mainSessionOnly ? agent.views : subtreeViews(state.tasks.map((record) => record.task), agent.views), [sessions, state, agent.views]);
+    const pickerTask = picker ? state.tasks.find((record) => record.task.code === picker.taskId) : void 0;
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("nav", { "aria-label": "\u4EFB\u52A1\u5927\u7EB2", className: "taskmd-outline", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-filters", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("label", { className: "taskmd-check", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
           "\u542B\u5F52\u6863"
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { className: "taskmd-create", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true", children: "\uFF0B" }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { className: "taskmd-create", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("summary", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", children: "\uFF0B" }),
           " \u65B0\u5EFA\u4EFB\u52A1"
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("form", { onSubmit: (event) => {
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("form", { onSubmit: (event) => {
           event.preventDefault();
           if (busy || !title.trim()) return;
           setBusy(true);
@@ -16899,34 +16941,42 @@
             setTitle("");
             setCode("");
             await onChanged();
-            onSelect(record.task.id);
+            onSelect(record.task.code);
           }).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${ids}-code`, children: "\u4EE3\u53F7\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u81EA\u52A8\u5206\u914D\uFF09" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("input", { id: `${ids}-code`, "aria-label": "\u4EFB\u52A1\u4EE3\u53F7", placeholder: "\u5982 AM0 \u6216 AM0.1", value: code, onChange: (event) => setCode(event.target.value) }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
-            state.tasks.filter((record) => !record.task.archived).map(({ task }) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: task.id, children: task.title }, task.id))
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { htmlFor: `${ids}-title`, children: "\u4EFB\u52A1\u6807\u9898" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("input", { id: `${ids}-title`, "aria-label": "\u4EFB\u52A1\u6807\u9898", required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { htmlFor: `${ids}-code`, children: "\u4EE3\u53F7\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u81EA\u52A8\u5206\u914D\uFF09" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("input", { id: `${ids}-code`, "aria-label": "\u4EFB\u52A1\u4EE3\u53F7", placeholder: "\u5982 AM0 \u6216 AM0.1", value: code, onChange: (event) => setCode(event.target.value) }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { htmlFor: `${ids}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u53EF\u9009\uFF09" }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("select", { id: `${ids}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
+            state.tasks.filter((record) => !record.task.archived).map(({ task }) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("option", { value: task.code, children: [
+              task.code,
+              " \xB7 ",
+              task.title
+            ] }, task.code))
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { disabled: busy || !title.trim() || !state.settings.homeDirectory, children: "\u521B\u5EFA\u4EFB\u52A1" })
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { disabled: busy || !title.trim() || !state.settings.homeDirectory, children: "\u521B\u5EFA\u4EFB\u52A1" })
         ] })
       ] }),
-      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, code: taskCode, depth, hasChildren }) => {
-        const bindings = agent.bindingsByTask.get(task.id) ?? [];
-        const boundStatuses = bindings.map((binding) => agent.statuses.get(binding.sessionId)).filter((status) => !!status);
-        const badge = onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : void 0;
-        const view = subtree.get(task.id);
-        const chip = view ? chipLabel(view, view.statuses.length) : void 0;
-        return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { style: { "--task-depth": depth }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
+        error || agent.error,
+        sessions?.mainSessionOnly && agent.error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", onClick: agent.refresh, children: "\u91CD\u8BD5" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ul", { className: "taskmd-tree taskmd-outline-tree", children: rows.map(({ task, code: taskCode, depth, hasChildren }) => {
+        const bindings = agent.bindingsByTask.get(taskCode) ?? [];
+        const main = sessions?.mainSessionOnly && !task.archived ? mainSession(bindings[0], agent.statuses) : void 0;
+        const boundStatuses = (sessions?.mainSessionOnly ? [] : bindings).map((binding) => agent.statuses.get(binding.sessionId)).filter((status) => !!status);
+        const badge = !sessions?.mainSessionOnly && onOpenSession && bindings.length ? sessionBadge(boundStatuses, bindings.length) : void 0;
+        const view = subtree.get(taskCode);
+        const chip = !sessions?.mainSessionOnly && view ? chipLabel(view, view.statuses.length) : void 0;
+        return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("li", { style: { "--task-depth": depth }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
           "div",
           {
-            className: `taskmd-outline-row${selected === task.id ? " is-selected" : ""}${task.archived ? " is-archived" : ""}`,
+            className: `taskmd-outline-row${selected === task.code ? " is-selected" : ""}${task.archived ? " is-archived" : ""}`,
             onMouseEnter: (event) => {
-              if (onOpenSession && bindings.length) hoverPicker(task.id, event.currentTarget);
+              if (badge) hoverPicker(task.code, event.currentTarget);
             },
             onMouseLeave: () => {
               if (onOpenSession) scheduleClose();
@@ -16936,26 +16986,36 @@
               event.preventDefault();
               clearHover();
               setPicker(void 0);
-              onTaskContextMenu(task.id, { x: event.clientX, y: event.clientY });
+              onTaskContextMenu(task.code, { x: event.clientX, y: event.clientY });
             },
             children: [
-              hasChildren ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: "taskmd-fold", "aria-label": `${collapsed.has(task.id) ? "\u5C55\u5F00" : "\u6536\u8D77"} ${task.title}`, "aria-expanded": !collapsed.has(task.id), onClick: () => setCollapsed((previous) => {
+              hasChildren ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", className: "taskmd-fold", "aria-label": `${collapsed.has(task.code) ? "\u5C55\u5F00" : "\u6536\u8D77"} ${task.title}`, "aria-expanded": !collapsed.has(task.code), onClick: () => setCollapsed((previous) => {
                 const next = new Set(previous);
-                if (next.has(task.id)) next.delete(task.id);
-                else next.add(task.id);
+                if (next.has(task.code)) next.delete(task.code);
+                else next.add(task.code);
                 return next;
-              }), children: collapsed.has(task.id) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
-              taskCode && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${taskCode}`, children: taskCode }),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+              }), children: collapsed.has(task.code) ? "\u25B8" : "\u25BE" }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-fold", "aria-hidden": "true" }),
+              sessions?.mainSessionOnly ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(TaskCode, { code: taskCode, title: task.title, onOpen: () => (onOpenTask ?? onSelect)(task.code) }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${taskCode}`, children: taskCode }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
                 "button",
                 {
                   type: "button",
                   className: "taskmd-outline-label",
-                  "aria-current": selected === task.id ? "page" : void 0,
+                  "data-single-line": sessions?.mainSessionOnly || void 0,
+                  title: sessions?.mainSessionOnly ? `${taskCode} ${task.title}${main ? ` \xB7 ${main.host} \xB7 ${main.label} \xB7 ${main.hint}` : ""}` : void 0,
+                  "aria-current": selected === task.code ? "page" : void 0,
+                  "aria-label": main ? `${taskCode} ${task.title}\uFF0C${main.host}\uFF0C${main.label}\uFF0C${main.hint}` : void 0,
                   onClick: () => {
                     clearHover();
                     setPicker(void 0);
-                    onSelect(task.id);
+                    if (sessions?.mainSessionOnly) setError("");
+                    if (main?.canOpen && sessions) {
+                      void openMainSession(sessions, main.binding).catch((cause) => {
+                        onSelect(task.code, failure(cause));
+                      });
+                      return;
+                    }
+                    onSelect(task.code);
                   },
                   onKeyDown: (event) => {
                     if (!onTaskContextMenu) return;
@@ -16964,36 +17024,37 @@
                     clearHover();
                     setPicker(void 0);
                     const rect = event.currentTarget.getBoundingClientRect();
-                    onTaskContextMenu(task.id, { x: rect.left + 16, y: rect.bottom + 4 });
+                    onTaskContextMenu(task.code, { x: rect.left + 16, y: rect.bottom + 4 });
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("strong", { children: task.title }),
-                    task.archived && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { children: "\u5DF2\u5F52\u6863" })
+                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("strong", { children: task.title }),
+                    task.archived && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { children: "\u5DF2\u5F52\u6863" }),
+                    main && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(MainSessionBadge, { main })
                   ]
                 }
               ),
-              badge ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+              badge ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
                 "button",
                 {
                   type: "button",
                   className: `taskmd-session-badge is-${badge.level}`,
                   "aria-label": `${task.title} \u7684 ${bindings.length} \u4E2A\u4F1A\u8BDD${chip ? `\uFF0C${chip}` : ""}`,
                   title: chip ? `${chip} \xB7 ${bindings.length} \u4E2A\u4F1A\u8BDD` : `${bindings.length} \u4E2A\u4F1A\u8BDD`,
-                  "aria-expanded": picker?.taskId === task.id,
+                  "aria-expanded": picker?.taskId === task.code,
                   onClick: (event) => {
                     event.stopPropagation();
-                    openPicker(task.id, event.currentTarget, true);
+                    openPicker(task.code, event.currentTarget, true);
                   },
                   children: badge.text
                 }
-              ) : chip && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `taskmd-agent-chip is-${view.level}`, title: chip, children: chip })
+              ) : chip && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: `taskmd-agent-chip is-${view.level}`, title: chip, children: chip })
             ]
           }
-        ) }, task.id);
+        ) }, task.code);
       }) }),
-      !rows.length && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "taskmd-empty-inline", children: query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1\u3002" : "\u4ECE\u65B0\u5EFA\u4EFB\u52A1\u5F00\u59CB\uFF0C\u6B63\u6587\u4FDD\u5B58\u5728 Home\u3002" }),
+      !rows.length && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-empty-inline", children: query ? "\u6CA1\u6709\u5339\u914D\u7684\u4EFB\u52A1\u3002" : "\u4ECE\u65B0\u5EFA\u4EFB\u52A1\u5F00\u59CB\uFF0C\u6B63\u6587\u4FDD\u5B58\u5728 Home\u3002" }),
       onOpenSession && picker && pickerTask && typeof document !== "undefined" && (0, import_react_dom.createPortal)(
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
           SessionPopover,
           {
             taskTitle: pickerTask.task.title,
@@ -17030,125 +17091,6 @@
   // src/ui/taskmd-app.tsx
   var import_react8 = __toESM(require_react(), 1);
 
-  // src/ui/task-editor.tsx
-  var import_react6 = __toESM(require_react(), 1);
-
-  // src/ui/markdown-preview.tsx
-  var import_react5 = __toESM(require_react(), 1);
-  var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
-  function AttachmentView({ href, label, image, taskId, port }) {
-    const [attachment, setAttachment] = (0, import_react5.useState)();
-    const [error, setError] = (0, import_react5.useState)("");
-    const [opened, setOpened] = (0, import_react5.useState)(image);
-    (0, import_react5.useEffect)(() => {
-      if (!opened) return;
-      let active = true;
-      void port.readAttachment(taskId, href).then((value) => {
-        if (active) setAttachment(value);
-      }, (cause) => {
-        if (active) setError(failure(cause));
-      });
-      return () => {
-        active = false;
-      };
-    }, [port, taskId, href, opened]);
-    const content = attachment?.dataUrl ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("img", { src: attachment.dataUrl, alt: label, loading: "lazy" }) : attachment?.content !== void 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("code", { className: "taskmd-attachment-text", tabIndex: 0, role: "region", "aria-label": label, children: attachment.content }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: error || "\u6B63\u5728\u8BFB\u53D6\u9644\u4EF6\u2026" });
-    return image ? content : /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "taskmd-attachment", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { onClick: () => setOpened((value) => !value), "aria-expanded": opened, children: label }),
-      opened && content
-    ] });
-  }
-  __name(AttachmentView, "AttachmentView");
-  function MarkdownPreview({ text, taskId, port }) {
-    const lines = text.replace(/\r\n?/g, "\n").split("\n");
-    const blocks = [];
-    let index = 0;
-    let key = 0;
-    const inline = /* @__PURE__ */ __name((value) => {
-      const result = [];
-      const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\([^)]+\))/g;
-      let cursor = 0;
-      for (const match of value.matchAll(pattern)) {
-        if (match.index > cursor) result.push(value.slice(cursor, match.index));
-        const token = match[0];
-        if (token.startsWith("`")) result.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("code", { children: token.slice(1, -1) }, `c${key++}`));
-        else if (token.startsWith("**")) result.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("strong", { children: token.slice(2, -2) }, `b${key++}`));
-        else {
-          const link = /^(!?)\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
-          const href = link?.[3]?.trim() ?? "";
-          const image = link?.[1] === "!";
-          const label = link?.[2] ?? token;
-          const relative = !!href && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href);
-          if (/^https?:\/\//i.test(href)) result.push(image ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("img", { src: href, alt: label, loading: "lazy" }, `i${key++}`) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("a", { href, target: "_blank", rel: "noreferrer", children: label }, `l${key++}`));
-          else if (relative && taskId && port) result.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AttachmentView, { href, label, image, taskId, port }, `${taskId}:${href}:${key++}`));
-          else result.push(label);
-        }
-        cursor = match.index + token.length;
-      }
-      if (cursor < value.length) result.push(value.slice(cursor));
-      return result;
-    }, "inline");
-    while (index < lines.length) {
-      const line = lines[index];
-      if (!line.trim()) {
-        index += 1;
-        continue;
-      }
-      const fence = /^```/.exec(line);
-      if (fence) {
-        const body = [];
-        index += 1;
-        while (index < lines.length && !/^```/.test(lines[index])) body.push(lines[index++]);
-        index += 1;
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("pre", { tabIndex: 0, role: "region", "aria-label": "\u4EE3\u7801\u5757", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("code", { children: body.join("\n") }) }, `f${key++}`));
-        continue;
-      }
-      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-      if (heading) {
-        const level = Math.min(heading[1].length, 4);
-        const Tag = `h${level}`;
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Tag, { children: inline(heading[2]) }, `h${key++}`));
-        index += 1;
-        continue;
-      }
-      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
-      if (bullet) {
-        const items = [];
-        while (index < lines.length) {
-          const next = /^\s*[-*+]\s+(.*)$/.exec(lines[index]);
-          if (!next) break;
-          items.push(next[1]);
-          index += 1;
-        }
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ul", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("li", { children: inline(item) }, itemIndex)) }, `u${key++}`));
-        continue;
-      }
-      const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-      if (ordered) {
-        const items = [];
-        while (index < lines.length) {
-          const next = /^\s*\d+[.)]\s+(.*)$/.exec(lines[index]);
-          if (!next) break;
-          items.push(next[1]);
-          index += 1;
-        }
-        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("ol", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("li", { children: inline(item) }, itemIndex)) }, `o${key++}`));
-        continue;
-      }
-      const paragraph = [line];
-      index += 1;
-      while (index < lines.length) {
-        const next = lines[index];
-        if (!next.trim() || /^(#{1,6})\s+|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^```/.test(next)) break;
-        paragraph.push(next);
-        index += 1;
-      }
-      blocks.push(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { children: inline(paragraph.join(" ")) }, `p${key++}`));
-    }
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "taskmd-md", children: blocks.length ? blocks : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: "taskmd-muted", children: "\u65E0\u6B63\u6587" }) });
-  }
-  __name(MarkdownPreview, "MarkdownPreview");
-
   // src/ui/task-editing.ts
   var memory = /* @__PURE__ */ new Map();
   var listeners = /* @__PURE__ */ new Map();
@@ -17162,7 +17104,7 @@
     };
   }
   __name(subscribeLocal, "subscribeLocal");
-  var draftKey = /* @__PURE__ */ __name((record) => `taskmd:0.3:draft:${record.task.id}`, "draftKey");
+  var draftKey = /* @__PURE__ */ __name((settings, code) => `taskmd:draft:${JSON.stringify([settings.homeDirectory, settings.tasksDirectory, code.toUpperCase()])}`, "draftKey");
   function loadLocal(key) {
     if (memory.has(key)) return memory.get(key);
     try {
@@ -17190,17 +17132,136 @@
     }
   }
   __name(storeLocal, "storeLocal");
-  function readDraft(record) {
-    const value = loadLocal(draftKey(record));
+  function readDraft(key) {
+    const value = loadLocal(key);
     return value && typeof value.body === "string" && typeof value.baseBody === "string" && typeof value.version === "string" ? value : void 0;
   }
   __name(readDraft, "readDraft");
   var isVersionConflict = /* @__PURE__ */ __name((cause) => !!cause && typeof cause === "object" && "code" in cause && cause.code === "version_conflict", "isVersionConflict");
 
   // src/ui/task-editor.tsx
+  var import_react6 = __toESM(require_react(), 1);
+
+  // src/ui/markdown-preview.tsx
+  var import_react5 = __toESM(require_react(), 1);
   var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
-  function useBodyDraft(record, port, onChanged) {
-    const [draft, setDraft] = (0, import_react6.useState)(() => readDraft(record));
+  function AttachmentView({ href, label, image, taskCode, port }) {
+    const [attachment, setAttachment] = (0, import_react5.useState)();
+    const [error, setError] = (0, import_react5.useState)("");
+    const [opened, setOpened] = (0, import_react5.useState)(image);
+    (0, import_react5.useEffect)(() => {
+      if (!opened) return;
+      let active = true;
+      void port.readAttachment(taskCode, href).then((value) => {
+        if (active) setAttachment(value);
+      }, (cause) => {
+        if (active) setError(failure(cause));
+      });
+      return () => {
+        active = false;
+      };
+    }, [port, taskCode, href, opened]);
+    const content = attachment?.dataUrl ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("img", { src: attachment.dataUrl, alt: label, loading: "lazy" }) : attachment?.content !== void 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("code", { className: "taskmd-attachment-text", tabIndex: 0, role: "region", "aria-label": label, children: attachment.content }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: error || "\u6B63\u5728\u8BFB\u53D6\u9644\u4EF6\u2026" });
+    return image ? content : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "taskmd-attachment", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: () => setOpened((value) => !value), "aria-expanded": opened, children: label }),
+      opened && content
+    ] });
+  }
+  __name(AttachmentView, "AttachmentView");
+  function MarkdownPreview({ text, taskCode, port }) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let index = 0;
+    let key = 0;
+    const inline = /* @__PURE__ */ __name((value) => {
+      const result = [];
+      const pattern = /(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]*\]\([^)]+\))/g;
+      let cursor = 0;
+      for (const match of value.matchAll(pattern)) {
+        if (match.index > cursor) result.push(value.slice(cursor, match.index));
+        const token = match[0];
+        if (token.startsWith("`")) result.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("code", { children: token.slice(1, -1) }, `c${key++}`));
+        else if (token.startsWith("**")) result.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("strong", { children: token.slice(2, -2) }, `b${key++}`));
+        else {
+          const link = /^(!?)\[([^\]]*)\]\(([^)]+)\)$/.exec(token);
+          const href = link?.[3]?.trim() ?? "";
+          const image = link?.[1] === "!";
+          const label = link?.[2] ?? token;
+          const relative = !!href && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href);
+          if (/^https?:\/\//i.test(href)) result.push(image ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("img", { src: href, alt: label, loading: "lazy" }, `i${key++}`) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("a", { href, target: "_blank", rel: "noreferrer", children: label }, `l${key++}`));
+          else if (relative && taskCode && port) result.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)(AttachmentView, { href, label, image, taskCode, port }, `${taskCode}:${href}:${key++}`));
+          else result.push(label);
+        }
+        cursor = match.index + token.length;
+      }
+      if (cursor < value.length) result.push(value.slice(cursor));
+      return result;
+    }, "inline");
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        index += 1;
+        continue;
+      }
+      const fence = /^```/.exec(line);
+      if (fence) {
+        const body = [];
+        index += 1;
+        while (index < lines.length && !/^```/.test(lines[index])) body.push(lines[index++]);
+        index += 1;
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("pre", { tabIndex: 0, role: "region", "aria-label": "\u4EE3\u7801\u5757", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("code", { children: body.join("\n") }) }, `f${key++}`));
+        continue;
+      }
+      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        const level = Math.min(heading[1].length, 4);
+        const Tag = `h${level}`;
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Tag, { children: inline(heading[2]) }, `h${key++}`));
+        index += 1;
+        continue;
+      }
+      const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) {
+        const items = [];
+        while (index < lines.length) {
+          const next = /^\s*[-*+]\s+(.*)$/.exec(lines[index]);
+          if (!next) break;
+          items.push(next[1]);
+          index += 1;
+        }
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("ul", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("li", { children: inline(item) }, itemIndex)) }, `u${key++}`));
+        continue;
+      }
+      const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+      if (ordered) {
+        const items = [];
+        while (index < lines.length) {
+          const next = /^\s*\d+[.)]\s+(.*)$/.exec(lines[index]);
+          if (!next) break;
+          items.push(next[1]);
+          index += 1;
+        }
+        blocks.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("ol", { children: items.map((item, itemIndex) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("li", { children: inline(item) }, itemIndex)) }, `o${key++}`));
+        continue;
+      }
+      const paragraph = [line];
+      index += 1;
+      while (index < lines.length) {
+        const next = lines[index];
+        if (!next.trim() || /^(#{1,6})\s+|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^```/.test(next)) break;
+        paragraph.push(next);
+        index += 1;
+      }
+      blocks.push(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { children: inline(paragraph.join(" ")) }, `p${key++}`));
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "taskmd-md", children: blocks.length ? blocks : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "taskmd-muted", children: "\u65E0\u6B63\u6587" }) });
+  }
+  __name(MarkdownPreview, "MarkdownPreview");
+
+  // src/ui/task-editor.tsx
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
+  function useBodyDraft(key, record, port, onChanged) {
+    const [draft, setDraft] = (0, import_react6.useState)(() => readDraft(key));
     const current = (0, import_react6.useRef)(draft);
     const [latest, setLatest] = (0, import_react6.useState)(record);
     const latestRef = (0, import_react6.useRef)(record);
@@ -17212,15 +17273,15 @@
       setLatest(record);
       latestRef.current = record;
     }, [record]);
-    (0, import_react6.useEffect)(() => subscribeLocal(draftKey(record), () => {
-      const next = readDraft(record);
+    (0, import_react6.useEffect)(() => subscribeLocal(key, () => {
+      const next = readDraft(key);
       current.current = next;
       setDraft(next);
-    }), [record.task.id]);
+    }), [key]);
     const persist = /* @__PURE__ */ __name((value) => {
       current.current = value;
       setDraft(value);
-      setStorageWarning(!storeLocal(draftKey(record), value));
+      setStorageWarning(!storeLocal(key, value));
     }, "persist");
     const dirty = !!draft;
     const conflict = !!draft && latest.task.body !== draft.baseBody && latest.version !== draft.version;
@@ -17248,10 +17309,10 @@
       setBusy(true);
       setError("");
       try {
-        const saved = await port.updateTask(record.task.id, { body: snapshot.body }, base.version);
+        const saved = await port.updateTask(record.task.code, { body: snapshot.body }, base.version);
         latestRef.current = saved;
         setLatest(saved);
-        const pending = readDraft(record);
+        const pending = readDraft(key);
         if (pending?.body === snapshot.body) persist(void 0);
         else if (pending) persist({ ...pending, baseBody: saved.task.body, version: saved.version });
         await onChanged();
@@ -17260,7 +17321,7 @@
         setError(failure(cause));
         if (isVersionConflict(cause)) {
           try {
-            const next = await port.readTask(record.task.id);
+            const next = await port.readTask(record.task.code);
             latestRef.current = next;
             setLatest(next);
           } catch {
@@ -17296,36 +17357,36 @@
   function TaskEditor({ editor, port, record }) {
     const [editing, setEditing] = (0, import_react6.useState)(editor.dirty);
     const id = (0, import_react6.useId)();
-    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("section", { className: "taskmd-body", "aria-label": "\u4EFB\u52A1\u6B63\u6587", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-toolbar taskmd-editor-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-editor-tabs", role: "group", "aria-label": "\u6B63\u6587\u89C6\u56FE", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", "aria-pressed": !editing, onClick: () => setEditing(false), children: "\u9605\u8BFB" }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", "aria-pressed": editing, onClick: () => setEditing(true), children: "\u7F16\u8F91\u6B63\u6587" })
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { className: "taskmd-body", "aria-label": "\u4EFB\u52A1\u6B63\u6587", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "taskmd-toolbar taskmd-editor-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "taskmd-editor-tabs", role: "group", "aria-label": "\u6B63\u6587\u89C6\u56FE", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", "aria-pressed": !editing, onClick: () => setEditing(false), children: "\u9605\u8BFB" }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", "aria-pressed": editing, onClick: () => setEditing(true), children: "\u7F16\u8F91\u6B63\u6587" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: `taskmd-save-indicator${editor.dirty ? " is-dirty" : ""}`, role: "status", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "taskmd-save-dot", "aria-hidden": "true" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: `taskmd-save-indicator${editor.dirty ? " is-dirty" : ""}`, role: "status", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "taskmd-save-dot", "aria-hidden": "true" }),
           editor.busy ? "\u6B63\u5728\u4FDD\u5B58\u2026" : editor.dirty ? "\u8349\u7A3F\u672A\u4FDD\u5B58" : "\u5DF2\u4FDD\u5B58"
         ] }),
-        editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: "taskmd-save-button", disabled: editor.busy || editor.conflict, onClick: () => void editor.save().catch(() => {
+        editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: "taskmd-save-button", disabled: editor.busy || editor.conflict, onClick: () => void editor.save().catch(() => {
         }), children: "\u4FDD\u5B58\u6B63\u6587" })
       ] }),
-      editor.storageWarning && editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "taskmd-muted", children: "\u8349\u7A3F\u6682\u5B58\u5728\u5F53\u524D\u9875\u9762\u5185\u5B58\u4E2D\uFF1B\u5173\u95ED\u9875\u9762\u524D\u8BF7\u4FDD\u5B58\u3002" }),
-      editor.error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { role: "alert", className: "taskmd-error", children: editor.error }),
-      editor.conflict && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "taskmd-conflict", role: "alert", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { children: "\u6587\u4EF6\u6B63\u6587\u5DF2\u53D8\u5316\u3002\u4F60\u7684\u8349\u7A3F\u4FDD\u7559\u5728\u4E0B\u65B9\uFF0C\u8BF7\u6838\u5BF9\u6700\u65B0\u6B63\u6587\u5E76\u5408\u5E76\u540E\u4FDD\u5B58\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("summary", { children: "\u67E5\u770B\u78C1\u76D8\u4E0A\u7684\u6700\u65B0\u6B63\u6587" }),
-          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("pre", { tabIndex: 0, "aria-label": "\u6700\u65B0\u6B63\u6587", children: editor.latest.task.body })
+      editor.storageWarning && editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "taskmd-muted", children: "\u8349\u7A3F\u6682\u5B58\u5728\u5F53\u524D\u9875\u9762\u5185\u5B58\u4E2D\uFF1B\u5173\u95ED\u9875\u9762\u524D\u8BF7\u4FDD\u5B58\u3002" }),
+      editor.error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", className: "taskmd-error", children: editor.error }),
+      editor.conflict && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "taskmd-conflict", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { children: "\u6587\u4EF6\u6B63\u6587\u5DF2\u53D8\u5316\u3002\u4F60\u7684\u8349\u7A3F\u4FDD\u7559\u5728\u4E0B\u65B9\uFF0C\u8BF7\u6838\u5BF9\u6700\u65B0\u6B63\u6587\u5E76\u5408\u5E76\u540E\u4FDD\u5B58\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("details", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("summary", { children: "\u67E5\u770B\u78C1\u76D8\u4E0A\u7684\u6700\u65B0\u6B63\u6587" }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("pre", { tabIndex: 0, "aria-label": "\u6700\u65B0\u6B63\u6587", children: editor.latest.task.body })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { onClick: editor.rebase, children: "\u5DF2\u6838\u5BF9\uFF0C\u4EE5\u6700\u65B0\u7248\u672C\u4E3A\u57FA\u7840\u4FDD\u7559\u8349\u7A3F" })
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { onClick: editor.rebase, children: "\u5DF2\u6838\u5BF9\uFF0C\u4EE5\u6700\u65B0\u7248\u672C\u4E3A\u57FA\u7840\u4FDD\u7559\u8349\u7A3F" })
       ] }),
-      editing ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("label", { htmlFor: id, children: "Markdown \u6B63\u6587" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("textarea", { id, "aria-label": "Markdown \u6B63\u6587", value: editor.body, onChange: (event) => editor.change(event.target.value), spellCheck: false })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(MarkdownPreview, { text: editor.body, taskId: record.task.id, port }),
-      editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("summary", { children: "\u8349\u7A3F\u64CD\u4F5C" }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { disabled: editor.busy, onClick: editor.discard, children: "\u4E22\u5F03\u8349\u7A3F\uFF0C\u4F7F\u7528\u5DF2\u4FDD\u5B58\u6B63\u6587" })
+      editing ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: id, children: "Markdown \u6B63\u6587" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("textarea", { id, "aria-label": "Markdown \u6B63\u6587", value: editor.body, onChange: (event) => editor.change(event.target.value), spellCheck: false })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(MarkdownPreview, { text: editor.body, taskCode: record.task.code, port }),
+      editor.dirty && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("details", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("summary", { children: "\u8349\u7A3F\u64CD\u4F5C" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: editor.busy, onClick: editor.discard, children: "\u4E22\u5F03\u8349\u7A3F\uFF0C\u4F7F\u7528\u5DF2\u4FDD\u5B58\u6B63\u6587" })
       ] })
     ] });
   }
@@ -17333,18 +17394,18 @@
 
   // src/ui/task-properties.tsx
   var import_react7 = __toESM(require_react(), 1);
-  var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
-  function TaskProperties({ record, state, port, onChanged }) {
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
+  function TaskProperties({ record, state, port, onChanged, onCodeChanged }) {
     const task = record.task;
     const [title, setTitle] = (0, import_react7.useState)(task.title);
-    const [code, setCode] = (0, import_react7.useState)(task.code ?? "");
+    const [code, setCode] = (0, import_react7.useState)(task.code);
     const [parent, setParent] = (0, import_react7.useState)(task.parent ?? "");
     const [order, setOrder] = (0, import_react7.useState)(String(task.order));
     const previous = (0, import_react7.useRef)(task);
     (0, import_react7.useEffect)(() => {
       const before = previous.current;
       setTitle((value) => value === before.title ? task.title : value);
-      setCode((value) => value === (before.code ?? "") ? task.code ?? "" : value);
+      setCode((value) => value === before.code ? task.code : value);
       setParent((value) => value === (before.parent ?? "") ? task.parent ?? "" : value);
       setOrder((value) => value === String(before.order) ? String(task.order) : value);
       previous.current = task;
@@ -17353,16 +17414,23 @@
     const [error, setError] = (0, import_react7.useState)("");
     const id = (0, import_react7.useId)();
     const tasks = state.tasks.map((item) => item.task);
-    const effectiveCode = (0, import_react7.useMemo)(() => resolveTaskCodes(tasks).get(task.id) ?? "", [tasks, task.id]);
-    const excluded = descendants(tasks, task.id);
+    const excluded = descendants(tasks, task.code);
     const update = /* @__PURE__ */ __name(async (changes) => {
       if (busy) return;
       setBusy(true);
       setError("");
       try {
-        const saved = await port.updateTask(task.id, changes, record.version);
-        if (changes.code !== void 0 || !task.code && saved?.task?.code) {
-          setCode(saved?.task?.code ?? "");
+        const saved = await port.updateTask(task.code, changes, record.version);
+        if (saved.task.code !== task.code) {
+          const before = draftKey(state.settings, task.code);
+          const after = draftKey(state.settings, saved.task.code);
+          const draft = readDraft(before);
+          if (draft && before !== after) {
+            storeLocal(after, draft);
+            storeLocal(before, void 0);
+          }
+          setCode(saved.task.code);
+          onCodeChanged?.(saved.task.code);
         }
         await onChanged();
       } catch (cause) {
@@ -17374,56 +17442,163 @@
     }, "update");
     const move = /* @__PURE__ */ __name((direction) => {
       try {
-        const next = movedOrder(tasks, task.id, direction);
+        const next = movedOrder(tasks, task.code, direction);
         if (next !== void 0) void update({ order: next });
       } catch (cause) {
         setError(failure(cause));
       }
     }, "move");
-    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("details", { className: "taskmd-properties", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("summary", { children: "\u4EFB\u52A1\u8BBE\u7F6E" }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("form", { onSubmit: (event) => {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { className: "taskmd-properties", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { children: "\u4EFB\u52A1\u8BBE\u7F6E" }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("form", { onSubmit: (event) => {
         event.preventDefault();
-        if (!title.trim() || !Number.isFinite(Number(order))) return;
+        if (!title.trim() || !code.trim() || !Number.isFinite(Number(order))) return;
         const changes = {};
         if (title !== task.title) changes.title = title.trim();
-        if (code.trim() !== (task.code ?? "")) changes.code = code.trim();
+        if (code.trim() !== task.code) changes.code = code.trim();
         if ((parent || null) !== task.parent) changes.parent = parent || null;
         if (Number(order) !== task.order) changes.order = Number(order);
         if (Object.keys(changes).length) void update(changes);
       }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u7559\u7A7A\u91CD\u65B0\u81EA\u52A8\u5206\u914D\uFF09" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-code`, value: code, placeholder: effectiveCode ? `\u81EA\u52A8\uFF1A${effectiveCode}` : "\u5982 AM0 \u6216 AM0.1", onChange: (event) => setCode(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
-          tasks.filter((item) => !excluded.has(item.id)).map((item) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("option", { value: item.id, children: item.title }, item.id))
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${id}-title`, children: "\u6807\u9898" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("input", { id: `${id}-title`, required: true, value: title, onChange: (event) => setTitle(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${id}-code`, children: "\u4EE3\u53F7\uFF08\u5FC5\u586B\uFF09" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("input", { id: `${id}-code`, required: true, pattern: ".*\\S.*", autoCorrect: "off", autoCapitalize: "none", spellCheck: false, value: code, onChange: (event) => setCode(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${id}-parent`, children: "\u7236\u4EFB\u52A1\uFF08\u66F4\u6539\u540E\u79FB\u52A8\u76EE\u5F55\uFF09" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("select", { id: `${id}-parent`, value: parent, onChange: (event) => setParent(event.target.value), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "", children: "\u9876\u5C42\u4EFB\u52A1" }),
+          tasks.filter((item) => !excluded.has(item.code)).map((item) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("option", { value: item.code, children: [
+            item.code,
+            " \xB7 ",
+            item.title
+          ] }, item.code))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("label", { htmlFor: `${id}-order`, children: "\u540C\u7EA7\u6392\u5E8F\u503C" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("input", { id: `${id}-order`, type: "number", step: "any", required: true, value: order, onChange: (event) => setOrder(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy || !title.trim(), children: "\u4FDD\u5B58\u4EFB\u52A1\u8BBE\u7F6E" })
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${id}-order`, children: "\u540C\u7EA7\u6392\u5E8F\u503C" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("input", { id: `${id}-order`, type: "number", step: "any", required: true, value: order, onChange: (event) => setOrder(event.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "submit", disabled: busy, children: "\u4FDD\u5B58\u4EFB\u52A1\u8BBE\u7F6E" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "taskmd-toolbar", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy, onClick: () => move(-1), children: "\u4E0A\u79FB" }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { disabled: busy, onClick: () => move(1), children: "\u4E0B\u79FB" })
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { disabled: busy, onClick: () => move(-1), children: "\u4E0A\u79FB" }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { disabled: busy, onClick: () => move(1), children: "\u4E0B\u79FB" })
       ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { role: "alert", className: "taskmd-error", children: error })
+      error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", className: "taskmd-error", children: error })
     ] });
   }
   __name(TaskProperties, "TaskProperties");
 
+  // src/ui/main-session-draft.ts
+  async function bindTaskToSession(sessions, sessionId, target) {
+    const { drafts } = sessions;
+    const insert = drafts?.capture(sessionId);
+    const record = typeof target === "function" ? await target() : target;
+    const { code } = record.task;
+    if (!code) throw new Error("\u8BF7\u5148\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u586B\u5199\u4EE3\u53F7\uFF0C\u518D\u5173\u8054\u4E3B\u4F1A\u8BDD\u3002");
+    await sessions.bind(code, sessionId);
+    drafts?.forget(sessionId, code);
+    const apply = insert ?? drafts?.capture(sessionId);
+    return apply ? apply(record) : drafts?.defer(sessionId, code, record.path);
+  }
+  __name(bindTaskToSession, "bindTaskToSession");
+  function draftNotice(result) {
+    if (result === "conflicting-prompt") return "\u5DF2\u5173\u8054\uFF0C\u8349\u7A3F\u4E2D\u4ECD\u6709\u65E7\u7684\u4E3B\u4F1A\u8BDD Prompt\u3002\u8BF7\u6574\u7406\u65E7\u5185\u5BB9\u540E\u70B9\u4EFB\u52A1\u4EE3\u53F7\uFF0C\u9009\u300C\u586B\u5165\u4E3B\u4F1A\u8BDD Prompt\u300D\u3002";
+    if (result === "draft-changed") return "\u5DF2\u5173\u8054\uFF0C\u8349\u7A3F\u672A\u6539\u52A8\u3002\u8BF7\u5728\u8F93\u5165\u6846\u53EF\u7F16\u8F91\u4E14\u6CA1\u6709\u9009\u4E2D\u6587\u5B57\u65F6\uFF0C\u70B9\u4EFB\u52A1\u4EE3\u53F7\uFF0C\u9009\u300C\u586B\u5165\u4E3B\u4F1A\u8BDD Prompt\u300D\u3002";
+    if (result === "deferred") return "\u5DF2\u5173\u8054\u3002\u5728\u672C\u9875\u6253\u5F00\u76EE\u6807\u4F1A\u8BDD\u65F6\u4F1A\u9884\u586B\u4E3B\u4F1A\u8BDD Prompt\u3002";
+    return "";
+  }
+  __name(draftNotice, "draftNotice");
+
   // src/ui/taskmd-app.tsx
-  var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-  var bindingStatus = /* @__PURE__ */ __name((status) => status ? levelOf(status) : "idle", "bindingStatus");
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
+  var bindingStatus2 = /* @__PURE__ */ __name((status) => status ? levelOf(status) : "idle", "bindingStatus");
+  function MainSessionSlot({ record, port, sessions, sessionId }) {
+    const code = record.task.code;
+    const { archived } = record.task;
+    const { bindings, statuses, error } = useSessions(sessions, port, code);
+    const [selected, setSelected] = (0, import_react8.useState)("");
+    const [notice, setNotice] = (0, import_react8.useState)("");
+    const [busy, setBusy] = (0, import_react8.useState)(false);
+    const [actionError, setActionError] = (0, import_react8.useState)("");
+    const binding = bindings.find((item) => item.taskId === code);
+    const main = mainSession(binding, statuses);
+    const local = binding && binding.local !== false;
+    const current = local && binding.sessionId === sessionId;
+    const choices = [...statuses.values()].filter((item) => !item.archived && !item.missing && (!local || item.sessionId !== binding.sessionId));
+    const run = /* @__PURE__ */ __name(async (action) => {
+      if (busy) return;
+      setActionError("");
+      setNotice("");
+      setBusy(true);
+      try {
+        await action();
+      } catch (cause) {
+        setActionError(failure(cause));
+      } finally {
+        setBusy(false);
+      }
+    }, "run");
+    const bind = /* @__PURE__ */ __name((id) => run(async () => {
+      setNotice(draftNotice(await bindTaskToSession(sessions, id, record)));
+      setSelected("");
+    }), "bind");
+    const title = main && (local ? sessionLabel(sessions, main.binding.sessionId, main.status) : main.binding.sessionId);
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "taskmd-sessions taskmd-main-session", "aria-label": "\u4E3B\u4F1A\u8BDD", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-section-heading", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h3", { children: "\u4E3B\u4F1A\u8BDD" }),
+        main && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MainSessionBadge, { main })
+      ] }),
+      main ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-main-actions", children: [
+          main.canOpen && !archived ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "taskmd-main-link",
+              disabled: busy,
+              "aria-label": `\u6253\u5F00\u4E3B\u4F1A\u8BDD ${title}`,
+              onClick: () => void run(() => openMainSession(sessions, main.binding)),
+              children: title
+            }
+          ) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-main-name", children: title }),
+          local && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => void run(() => sessions.unbind(code, main.binding.sessionId)), children: "\u89E3\u9664\u5173\u8054" })
+        ] }),
+        !main.canOpen && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", children: local ? "\u4E3B\u4F1A\u8BDD\u6682\u4E0D\u53EF\u7528\uFF0C\u53EF\u91CD\u65B0\u6307\u5B9A\u3002" : `\u8BF7\u5728 ${main.host} \u6253\u5F00\u4E3B\u4F1A\u8BDD\uFF0C\u6216\u5728\u672C\u7AEF\u66FF\u6362\u3002` })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted taskmd-sessions-empty", children: "\u5C1A\u672A\u6307\u5B9A\u4E3B\u4F1A\u8BDD" }),
+      !archived && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+        sessionId && !current && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => void bind(sessionId), children: main ? "\u7528\u5F53\u524D\u4F1A\u8BDD\u66FF\u6362" : "\u8BBE\u5F53\u524D\u4F1A\u8BDD\u4E3A\u4E3B\u4F1A\u8BDD" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { className: "taskmd-session-connect", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("summary", { children: main ? "\u91CD\u65B0\u6307\u5B9A\u4E3B\u4F1A\u8BDD" : "\u9009\u62E9\u672C\u7AEF\u4E3B\u4F1A\u8BDD" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", children: "\u82E5\u9009\u4E2D\u7684\u4F1A\u8BDD\u5DF2\u5173\u8054\u5176\u4ED6\u4EFB\u52A1\uFF0C\u6307\u5B9A\u540E\u4F1A\u89E3\u9664\u539F\u5173\u8054\u3002" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("form", { onSubmit: (event) => {
+            event.preventDefault();
+            if (selected.trim()) void bind(selected.trim());
+          }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { children: [
+              "\u672C\u7AEF\u4F1A\u8BDD ID",
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("input", { value: selected, autoCorrect: "off", autoCapitalize: "none", spellCheck: false, onChange: (event) => setSelected(event.target.value) })
+            ] }),
+            !!choices.length && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { children: [
+              "\u9009\u62E9\u5DF2\u6709\u4F1A\u8BDD",
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("select", { value: selected, onChange: (event) => setSelected(event.target.value), children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: "", children: "\u9009\u62E9\u672C\u7AEF\u4F1A\u8BDD" }),
+                choices.map((item) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: item.sessionId, children: sessionLabel(sessions, item.sessionId, item) }, item.sessionId))
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "submit", disabled: busy || !selected.trim() || local && selected.trim() === binding.sessionId, children: main ? "\u66FF\u6362\u4E3B\u4F1A\u8BDD" : "\u6307\u5B9A\u4E3B\u4F1A\u8BDD" })
+          ] })
+        ] })
+      ] }),
+      notice && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "status", className: "taskmd-muted", children: notice }),
+      (error || actionError) && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", className: "taskmd-error", children: error || actionError })
+    ] });
+  }
+  __name(MainSessionSlot, "MainSessionSlot");
   function TaskSessions({ record, port, sessions, sessionId }) {
     const agent = useSessions(sessions, port);
     const [existing, setExisting] = (0, import_react8.useState)("");
     const [error, setError] = (0, import_react8.useState)("");
     const [busy, setBusy] = (0, import_react8.useState)(false);
     const ids = (0, import_react8.useId)();
-    const bindings = agent.bindings.filter((item) => item.taskId === record.task.id);
+    const bindings = agent.bindings.filter((item) => item.taskId === record.task.code);
     const action = /* @__PURE__ */ __name(async (run) => {
       if (busy) return;
       setBusy(true);
@@ -17437,49 +17612,50 @@
         setBusy(false);
       }
     }, "action");
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("section", { className: "taskmd-sessions", "aria-label": "\u5173\u8054\u7684 Session", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-section-heading", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h3", { children: "\u5173\u8054\u4F1A\u8BDD" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-count", children: bindings.length })
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "taskmd-sessions", "aria-label": "\u5173\u8054\u7684 Session", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-section-heading", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h3", { children: "\u5173\u8054\u4F1A\u8BDD" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-count", children: bindings.length })
       ] }),
-      bindings.length ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("ul", { className: "taskmd-session-list", children: bindings.map((binding) => {
+      bindings.length ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ul", { className: "taskmd-session-list", children: bindings.map((binding) => {
         const status = agent.statuses.get(binding.sessionId);
-        return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("li", { className: "taskmd-session-row", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: `taskmd-session-dot is-${bindingStatus(status)}`, "aria-hidden": "true" }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "taskmd-session-link", title: "\u6253\u5F00\u4F1A\u8BDD", onClick: () => void action(() => sessions.open(binding.sessionId)), children: sessionLabel(sessions, binding.sessionId, status) }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: `taskmd-session-state taskmd-status-text is-${bindingStatus(status)}`, children: agentLabel(status) }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { className: "taskmd-session-more", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { "aria-label": "\u4F1A\u8BDD\u5173\u8054\u64CD\u4F5C", title: "\u4F1A\u8BDD\u5173\u8054\u64CD\u4F5C", children: "\xB7\xB7\xB7" }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => void action(() => sessions.unbind(record.task.id, binding.sessionId)), children: "\u89E3\u9664\u5173\u8054" })
+        return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("li", { className: "taskmd-session-row", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-session-dot is-${bindingStatus2(status)}`, "aria-hidden": "true" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", className: "taskmd-session-link", title: "\u6253\u5F00\u4F1A\u8BDD", onClick: () => void action(() => sessions.open(binding.sessionId)), children: sessionLabel(sessions, binding.sessionId, status) }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-session-state taskmd-status-text is-${bindingStatus2(status)}`, children: agentLabel(status) }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { className: "taskmd-session-more", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("summary", { "aria-label": "\u4F1A\u8BDD\u5173\u8054\u64CD\u4F5C", title: "\u4F1A\u8BDD\u5173\u8054\u64CD\u4F5C", children: "\xB7\xB7\xB7" }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => void action(() => sessions.unbind(record.task.code, binding.sessionId)), children: "\u89E3\u9664\u5173\u8054" })
           ] })
         ] }, binding.sessionId);
-      }) }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "taskmd-muted taskmd-sessions-empty", children: "\u5C1A\u672A\u5173\u8054 Session\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { className: "taskmd-session-connect", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { children: "\u5173\u8054\u5DF2\u6709 Session" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("form", { onSubmit: (event) => {
+      }) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted taskmd-sessions-empty", children: "\u5C1A\u672A\u5173\u8054 Session\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { className: "taskmd-session-connect", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("summary", { children: "\u5173\u8054\u5DF2\u6709 Session" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("form", { onSubmit: (event) => {
           event.preventDefault();
-          if (existing.trim()) void action(() => sessions.bind(record.task.id, existing.trim()));
+          if (existing.trim()) void action(() => sessions.bind(record.task.code, existing.trim()));
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${ids}-existing`, children: "Session ID" }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("input", { id: `${ids}-existing`, required: true, value: existing, onChange: (event) => setExisting(event.target.value) }),
-          !!agent.statuses.size && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("label", { htmlFor: `${ids}-known`, children: "\u9009\u62E9\u4F1A\u8BDD" }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("select", { id: `${ids}-known`, value: existing, onChange: (event) => setExisting(event.target.value), children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: "", children: "\u9009\u62E9\u5DF2\u6709 Session" }),
-              [...agent.statuses.values()].filter((item) => !item.missing && !item.archived).map((item) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("option", { value: item.sessionId, children: sessionLabel(sessions, item.sessionId, item) }, item.sessionId))
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("label", { htmlFor: `${ids}-existing`, children: "Session ID" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("input", { id: `${ids}-existing`, required: true, value: existing, onChange: (event) => setExisting(event.target.value) }),
+          !!agent.statuses.size && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("label", { htmlFor: `${ids}-known`, children: "\u9009\u62E9\u4F1A\u8BDD" }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("select", { id: `${ids}-known`, value: existing, onChange: (event) => setExisting(event.target.value), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: "", children: "\u9009\u62E9\u5DF2\u6709 Session" }),
+              [...agent.statuses.values()].filter((item) => !item.missing && !item.archived).map((item) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("option", { value: item.sessionId, children: sessionLabel(sessions, item.sessionId, item) }, item.sessionId))
             ] })
           ] }),
-          agent.bindings.some((item) => item.sessionId === existing.trim() && item.taskId !== record.task.id) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: "\u6B64 Session \u5DF2\u5173\u8054\u5176\u4ED6\u4EFB\u52A1\uFF0C\u7EE7\u7EED\u4F1A\u6539\u7ED1\u5230\u5F53\u524D\u4EFB\u52A1\u3002" }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { disabled: busy || !existing.trim(), children: "\u5173\u8054 Session" }),
-          sessionId && !bindings.some((item) => item.sessionId === sessionId) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => void action(() => sessions.bind(record.task.id, sessionId)), children: "\u5173\u8054\u5F53\u524D Session" })
+          agent.bindings.some((item) => item.sessionId === existing.trim() && item.taskId !== record.task.code) && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { children: "\u6B64 Session \u5DF2\u5173\u8054\u5176\u4ED6\u4EFB\u52A1\uFF0C\u7EE7\u7EED\u4F1A\u6539\u7ED1\u5230\u5F53\u524D\u4EFB\u52A1\u3002" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { disabled: busy || !existing.trim(), children: "\u5173\u8054 Session" }),
+          sessionId && !bindings.some((item) => item.sessionId === sessionId) && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => void action(() => sessions.bind(record.task.code, sessionId)), children: "\u5173\u8054\u5F53\u524D Session" })
         ] })
       ] }),
-      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error })
+      (error || agent.error) && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", className: "taskmd-error", children: error || agent.error })
     ] });
   }
   __name(TaskSessions, "TaskSessions");
-  function TaskDetail({ record, state, port, sessions, sessionId, onChanged }) {
-    const editor = useBodyDraft(record, port, onChanged);
+  function TaskDetail({ record, state, port, sessions, sessionId, onChanged, onCodeChanged }) {
+    const code = record.task.code;
+    const editor = useBodyDraft(draftKey(state.settings, code), record, port, onChanged);
     const [error, setError] = (0, import_react8.useState)("");
     const [busy, setBusy] = (0, import_react8.useState)(false);
     const [confirming, setConfirming] = (0, import_react8.useState)(false);
@@ -17489,52 +17665,48 @@
     }, []);
     (0, import_react8.useEffect)(() => {
       setConfirming(false);
-    }, [record.task.id]);
-    const subtree = descendants(state.tasks.map((item) => item.task), record.task.id).size;
-    const effectiveCode = (0, import_react8.useMemo)(() => resolveTaskCodes(state.tasks.map((item) => item.task)).get(record.task.id) ?? "", [state.tasks, record.task.id]);
+    }, [record.task.code]);
+    const subtree = descendants(state.tasks.map((item) => item.task), record.task.code).size;
     const run = /* @__PURE__ */ __name((action) => {
       if (busy) return;
       setBusy(true);
       setError("");
       void action().then(onChanged).catch((cause) => setError(failure(cause))).finally(() => setBusy(false));
     }, "run");
-    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: "taskmd-detail", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { className: "taskmd-detail-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-heading", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-eyebrow-row", children: [
-            effectiveCode && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${effectiveCode}`, children: effectiveCode }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "taskmd-eyebrow", children: record.task.archived ? "ARCHIVED TASK" : "TASK DETAIL" })
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("article", { className: "taskmd-detail", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("header", { className: "taskmd-detail-head", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-detail-heading", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-detail-eyebrow-row", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-code-badge", title: `\u4EFB\u52A1\u4EE3\u53F7\uFF1A${code}`, children: code }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-eyebrow", children: record.task.archived ? "ARCHIVED TASK" : "TASK DETAIL" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("h2", { className: "taskmd-detail-title", ref: heading, tabIndex: -1, children: record.task.title })
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "taskmd-detail-title", ref: heading, tabIndex: -1, children: record.task.title })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-detail-actions", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => run(() => port.updateTask(record.task.id, { archived: !record.task.archived }, record.version)), children: record.task.archived ? "\u6062\u590D\u4EFB\u52A1" : "\u5F52\u6863\u4EFB\u52A1" }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => setConfirming(true), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-detail-actions", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => run(() => port.updateTask(record.task.code, { archived: !record.task.archived }, record.version)), children: record.task.archived ? "\u6062\u590D\u4EFB\u52A1" : "\u5F52\u6863\u4EFB\u52A1" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => setConfirming(true), children: [
             "\u5220\u9664",
             subtree > 1 ? `\uFF08\u542B ${subtree - 1} \u4E2A\u5B50\u4EFB\u52A1\uFF09` : ""
           ] }),
-          confirming && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "taskmd-delete-confirm", role: "group", "aria-label": "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("span", { children: [
+          confirming && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-delete-confirm", role: "group", "aria-label": "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { children: [
               "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1",
               subtree > 1 ? `\u53CA ${subtree - 1} \u4E2A\u5B50\u4EFB\u52A1` : "",
               "\uFF1F\u4F1A\u79FB\u5230\u4EFB\u52A1\u76EE\u5F55\u4E0B\u7684 deleted/\uFF0C\u53EF\u624B\u52A8\u6062\u590D\u3002"
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => run(() => port.deleteTask(record.task.id, record.version)), children: "\u786E\u8BA4\u5220\u9664" }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("button", { type: "button", disabled: busy, onClick: () => setConfirming(false), children: "\u53D6\u6D88" })
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => run(() => port.deleteTask(record.task.code, record.version)), children: "\u786E\u8BA4\u5220\u9664" }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => setConfirming(false), children: "\u53D6\u6D88" })
           ] })
         ] })
       ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", className: "taskmd-error", children: error }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TaskEditor, { record, port, editor }),
-      sessions && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TaskSessions, { record, port, sessions, sessionId }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(TaskProperties, { record, state, port, onChanged }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("details", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("summary", { children: "Markdown \u6587\u4EF6" }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "taskmd-path", children: record.path }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("p", { className: "taskmd-muted", children: [
-          "\u4EFB\u52A1 ID\uFF1A",
-          record.task.id
-        ] })
+      error && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", className: "taskmd-error", children: error }),
+      sessions?.mainSessionOnly && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MainSessionSlot, { record, port, sessions, sessionId }, code),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(TaskEditor, { record, port, editor }),
+      sessions && !sessions.mainSessionOnly && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(TaskSessions, { record, port, sessions, sessionId }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(TaskProperties, { record, state, port, onChanged, onCodeChanged }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("summary", { children: "Markdown \u6587\u4EF6" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-path", children: record.path })
       ] })
     ] });
   }
@@ -17575,7 +17747,7 @@
 
   // src/agy/dsh-recap.tsx
   var import_react9 = __toESM(require_react(), 1);
-  var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
   function shortModelName(model, effort) {
     if (!model) return void 0;
     const slash = model.indexOf("/");
@@ -17700,11 +17872,11 @@
       setTurnsLimit(next);
       void load(next);
     }, "handleLoadMore");
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-dsh-recap", role: "region", "aria-label": `DSH \u4F1A\u8BDD\u901F\u89C8\uFF1A${title}`, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-dsh-recap-top", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-agy-back-bar taskmd-recap-nav", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", onClick: onBack, children: "\u2190 \u8FD4\u56DE" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-dsh-recap", role: "region", "aria-label": `DSH \u4F1A\u8BDD\u901F\u89C8\uFF1A${title}`, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-dsh-recap-top", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-agy-back-bar taskmd-recap-nav", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { type: "button", onClick: onBack, children: "\u2190 \u8FD4\u56DE" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             "button",
             {
               type: "button",
@@ -17715,13 +17887,13 @@
             }
           )
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-recap-head", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-recap-title-row", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h3", { className: "taskmd-recap-title", title, children: title }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `taskmd-recap-status taskmd-status-text is-${level}`, children: statusLabel })
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-recap-head", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-recap-title-row", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h3", { className: "taskmd-recap-title", title, children: title }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: `taskmd-recap-status taskmd-status-text is-${level}`, children: statusLabel })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             "p",
             {
               className: "taskmd-recap-meta",
@@ -17731,33 +17903,33 @@
           )
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-recap-scroll", tabIndex: 0, "aria-label": "\u4F1A\u8BDD\u5185\u5BB9", children: [
-        session.pending && session.interaction?.summary && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-recap-alert", role: "status", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("strong", { children: pendingKindLabel(session.pending) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { children: session.interaction.summary })
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-recap-scroll", tabIndex: 0, "aria-label": "\u4F1A\u8BDD\u5185\u5BB9", children: [
+        session.pending && session.interaction?.summary && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-recap-alert", role: "status", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("strong", { children: pendingKindLabel(session.pending) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { children: session.interaction.summary })
         ] }),
-        error && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
+        error && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
           error,
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", className: "taskmd-inline-button", onClick: () => void load(turnsLimit), children: "\u91CD\u8BD5" })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { type: "button", className: "taskmd-inline-button", onClick: () => void load(turnsLimit), children: "\u91CD\u8BD5" })
         ] }),
-        !error && loading && !recap && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted taskmd-recap-empty", children: "\u6B63\u5728\u8BFB\u53D6\u6700\u8FD1\u56DE\u590D\u2026" }),
-        recap && recap.touchedFiles.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { className: "taskmd-recap-files", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("summary", { children: [
+        !error && loading && !recap && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "taskmd-muted taskmd-recap-empty", children: "\u6B63\u5728\u8BFB\u53D6\u6700\u8FD1\u56DE\u590D\u2026" }),
+        recap && recap.touchedFiles.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("details", { className: "taskmd-recap-files", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("summary", { children: [
             "\u6539\u52A8\u6587\u4EF6 \xB7 ",
             recap.touchedFiles.length
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("ul", { className: "taskmd-recap-file-list", children: recap.touchedFiles.map((file) => {
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("ul", { className: "taskmd-recap-file-list", children: recap.touchedFiles.map((file) => {
             const { head, tail } = splitRecapFilePath(file, recap.cwd ?? session.cwd);
-            return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("li", { className: "taskmd-recap-file-item", title: file, children: [
-              head && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-recap-file-head", children: head }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-recap-file-tail", children: tail })
+            return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("li", { className: "taskmd-recap-file-item", title: file, children: [
+              head && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-recap-file-head", children: head }),
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-recap-file-tail", children: tail })
             ] }, file);
           }) })
         ] }),
-        recap && !latestTurn && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted taskmd-recap-empty", children: "\u8BE5\u4F1A\u8BDD\u6682\u65F6\u6CA1\u6709\u53EF\u5C55\u793A\u7684\u5BF9\u8BDD\u8BB0\u5F55\u3002" }),
-        latestTurn && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "taskmd-recap-latest", "aria-label": "\u6700\u65B0\u56DE\u590D", children: [
-          latestTurn.userText && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+        recap && !latestTurn && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "taskmd-muted taskmd-recap-empty", children: "\u8BE5\u4F1A\u8BDD\u6682\u65F6\u6CA1\u6709\u53EF\u5C55\u793A\u7684\u5BF9\u8BDD\u8BB0\u5F55\u3002" }),
+        latestTurn && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "taskmd-recap-latest", "aria-label": "\u6700\u65B0\u56DE\u590D", children: [
+          latestTurn.userText && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
             "button",
             {
               type: "button",
@@ -17766,33 +17938,33 @@
               title: promptExpanded ? "\u6536\u8D77\u63D0\u95EE" : "\u5C55\u5F00\u5B8C\u6574\u63D0\u95EE",
               onClick: () => setPromptExpanded((value) => !value),
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-recap-prompt-tag", children: "\u95EE" }),
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-recap-prompt-text", children: promptExpanded ? latestTurn.userText : oneLineSnippet(latestTurn.userText, 96) })
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-recap-prompt-tag", children: "\u95EE" }),
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-recap-prompt-text", children: promptExpanded ? latestTurn.userText : oneLineSnippet(latestTurn.userText, 96) })
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-recap-prose", children: latestAssistant ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MarkdownPreview, { text: latestAssistant }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", children: "\u672C\u8F6E\u5C1A\u672A\u8F93\u51FA\u56DE\u590D\u3002" }) }),
-          latestTurn.toolCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { className: "taskmd-recap-footnote", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "taskmd-recap-prose", children: latestAssistant ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(MarkdownPreview, { text: latestAssistant }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "taskmd-muted", children: "\u672C\u8F6E\u5C1A\u672A\u8F93\u51FA\u56DE\u590D\u3002" }) }),
+          latestTurn.toolCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { className: "taskmd-recap-footnote", children: [
             "\u672C\u8F6E\u8C03\u7528 ",
             latestTurn.toolCount,
             " \u6B21\u5DE5\u5177"
           ] })
         ] }),
-        earlierTurns.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: "taskmd-recap-earlier", "aria-label": "\u66F4\u65E9\u5BF9\u8BDD", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-recap-section-label", children: [
+        earlierTurns.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: "taskmd-recap-earlier", "aria-label": "\u66F4\u65E9\u5BF9\u8BDD", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-recap-section-label", children: [
             "\u66F4\u65E9\u5BF9\u8BDD \xB7 ",
             earlierTurns.length,
             " \u8F6E"
           ] }),
-          earlierTurns.map((turn, index) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { className: "taskmd-recap-earlier-item", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("summary", { title: turn.userText || turn.assistantText, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "taskmd-recap-earlier-summary", children: firstLinePreview(turn) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-recap-earlier-body", children: [
-              turn.userText && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-recap-earlier-user", children: turn.userText }),
-              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-recap-prose is-compact", children: turn.assistantText ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(MarkdownPreview, { text: turn.assistantText }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: "taskmd-muted", children: "\uFF08\u65E0\u6587\u672C\u56DE\u590D\uFF09" }) })
+          earlierTurns.map((turn, index) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("details", { className: "taskmd-recap-earlier-item", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("summary", { title: turn.userText || turn.assistantText, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-recap-earlier-summary", children: firstLinePreview(turn) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-recap-earlier-body", children: [
+              turn.userText && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "taskmd-recap-earlier-user", children: turn.userText }),
+              /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "taskmd-recap-prose is-compact", children: turn.assistantText ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(MarkdownPreview, { text: turn.assistantText }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: "taskmd-muted", children: "\uFF08\u65E0\u6587\u672C\u56DE\u590D\uFF09" }) })
             ] })
           ] }, `${turn.lastSeq}-${index}`))
         ] }),
-        recap?.hasMore && turnsLimit < 12 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "taskmd-recap-more", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        recap?.hasMore && turnsLimit < 12 && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "taskmd-recap-more", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           "button",
           {
             type: "button",
@@ -17803,9 +17975,9 @@
           }
         ) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("footer", { className: "taskmd-recap-footer", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", className: "taskmd-agy-mini-btn", onClick: onReference, children: referenced ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528\u4F1A\u8BDD" }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("footer", { className: "taskmd-recap-footer", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { type: "button", className: "taskmd-agy-mini-btn", onClick: onReference, children: referenced ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528\u4F1A\u8BDD" }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           "button",
           {
             type: "button",
@@ -17815,7 +17987,7 @@
             children: copiedReply ? "\u5DF2\u590D\u5236" : "\u590D\u5236\u7ED3\u8BBA"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           "button",
           {
             type: "button",
@@ -17831,7 +18003,7 @@
 
   // src/agy/task-menu.tsx
   var import_react10 = __toESM(require_react(), 1);
-  var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
   function clampMenuPosition(point, width, estimatedHeight) {
     if (typeof window === "undefined") {
       return { left: point.x, top: point.y, width };
@@ -17910,7 +18082,7 @@
       items[(index + direction + items.length) % items.length].focus();
     }, "moveFocus");
     const revealLabel = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent) ? "\u5728 Finder \u4E2D\u663E\u793A" : "\u5728\u6587\u4EF6\u7BA1\u7406\u5668\u4E2D\u663E\u793A";
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
       "div",
       {
         ref: root,
@@ -17934,11 +18106,11 @@
           }
         },
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-task-menu-head", title: taskCode ? `${taskCode} ${taskTitle}` : taskTitle, children: [
-            taskCode && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-code-badge", children: taskCode }),
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "taskmd-task-menu-title", children: taskTitle })
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-task-menu-head", title: taskCode ? `${taskCode} ${taskTitle}` : taskTitle, children: [
+            taskCode && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-code-badge", children: taskCode }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-task-menu-title", children: taskTitle })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             "button",
             {
               type: "button",
@@ -17952,7 +18124,7 @@
               children: "\u6253\u5F00\u4EFB\u52A1\u6B63\u6587"
             }
           ),
-          canReveal && onReveal && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          canReveal && onReveal && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             "button",
             {
               type: "button",
@@ -17966,10 +18138,10 @@
               children: revealLabel
             }
           ),
-          showCollab && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "taskmd-task-menu-sep", role: "separator" }),
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "taskmd-task-menu-group", children: "\u4E0E DSH \u534F\u4F5C" }),
-            COLLAB_ACTIONS.map((action) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          showCollab && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-task-menu-sep", role: "separator" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-task-menu-group", children: "\u4E0E DSH \u534F\u4F5C" }),
+            COLLAB_ACTIONS.map((action) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               "button",
               {
                 type: "button",
@@ -17985,8 +18157,8 @@
               action.id
             ))
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "taskmd-task-menu-sep", role: "separator" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-task-menu-sep", role: "separator" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             "button",
             {
               type: "button",
@@ -18000,9 +18172,9 @@
               children: archived ? "\u53D6\u6D88\u5F52\u6863" : "\u5F52\u6863"
             }
           ),
-          confirmingDelete ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "taskmd-task-menu-confirm", role: "group", "aria-label": "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: "\u79FB\u5165 deleted/\uFF1F" }),
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          confirmingDelete ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-task-menu-confirm", role: "group", "aria-label": "\u786E\u8BA4\u5220\u9664\u4EFB\u52A1", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: "\u79FB\u5165 deleted/\uFF1F" }),
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               "button",
               {
                 type: "button",
@@ -18015,7 +18187,7 @@
                 children: "\u786E\u8BA4\u5220\u9664"
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
               "button",
               {
                 type: "button",
@@ -18025,7 +18197,7 @@
                 children: "\u53D6\u6D88"
               }
             )
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             "button",
             {
               type: "button",
@@ -18043,7 +18215,7 @@
   __name(TaskContextMenu, "TaskContextMenu");
 
   // src/agy/outline-pane.tsx
-  var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
   function pickPreferredSessionId(taskId, bindingsByTask, statuses) {
     const bindings = (bindingsByTask.get(taskId) ?? []).filter(
       (item) => statuses.get(item.sessionId)?.source !== "dsh"
@@ -18086,7 +18258,7 @@
     };
   }
   __name(dshToSessionStatus, "dshToSessionStatus");
-  function mergeCrossAgentView(agent, dshSnapshot) {
+  function mergeCrossAgentView(agent, dshSnapshot, canonicalCodes, mainSessionOnly = false) {
     if (!dshSnapshot.sessions.length) return agent;
     const statuses = /* @__PURE__ */ new Map();
     for (const [id, status] of agent.statuses) {
@@ -18101,17 +18273,18 @@
     let unboundRunning = 0;
     for (const session of dshSnapshot.sessions) {
       statuses.set(session.key, dshToSessionStatus(session));
-      if (session.taskId) {
+      if (!mainSessionOnly && session.taskId) {
+        const normalizedTaskId = canonicalCodes?.get(taskCodeKey(session.taskId)) ?? session.taskId;
         const iso = session.updatedAt ? new Date(session.updatedAt).toISOString() : "";
         const virtualBinding = {
-          taskId: session.taskId,
+          taskId: normalizedTaskId,
           sessionId: session.key,
           createdAt: iso,
           ...iso ? { lastOpenedAt: iso } : {}
         };
-        const list = bindingsByTask.get(session.taskId) ?? [];
+        const list = bindingsByTask.get(normalizedTaskId) ?? [];
         list.push(virtualBinding);
-        bindingsByTask.set(session.taskId, list);
+        bindingsByTask.set(normalizedTaskId, list);
         allBindings.push(virtualBinding);
       } else if (session.pending) {
         unboundAttention += 1;
@@ -18119,8 +18292,10 @@
         unboundRunning += 1;
       }
     }
-    for (const list of bindingsByTask.values()) {
-      list.sort(compareBindings);
+    if (!mainSessionOnly) {
+      for (const list of bindingsByTask.values()) {
+        list.sort(compareBindings);
+      }
     }
     const views = /* @__PURE__ */ new Map();
     for (const [taskId, list] of bindingsByTask) {
@@ -18163,7 +18338,18 @@
     const { state, error, refresh } = useTasks(port);
     const agyAgent = useAgentView(sessions, port);
     const dshSnapshot = useDshSnapshot(dsh);
-    const agent = (0, import_react11.useMemo)(() => mergeCrossAgentView(agyAgent, dshSnapshot), [agyAgent, dshSnapshot]);
+    const canonicalCodes = (0, import_react11.useMemo)(() => {
+      const map = /* @__PURE__ */ new Map();
+      if (!state?.tasks.length) return map;
+      for (const record of state.tasks) {
+        map.set(taskCodeKey(record.task.code), record.task.code);
+      }
+      return map;
+    }, [state]);
+    const agent = (0, import_react11.useMemo)(
+      () => mergeCrossAgentView(agyAgent, dshSnapshot, canonicalCodes, Boolean(sessions.mainSessionOnly)),
+      [agyAgent, dshSnapshot, canonicalCodes, sessions.mainSessionOnly]
+    );
     const [selected, setSelected] = (0, import_react11.useState)();
     const [detailTaskId, setDetailTaskId] = (0, import_react11.useState)();
     const [recapTarget, setRecapTarget] = (0, import_react11.useState)();
@@ -18191,10 +18377,10 @@
       if (!state?.tasks.length) return map;
       const codes = resolveTaskCodes(state.tasks.map((item) => item.task));
       for (const record of state.tasks) {
-        map.set(record.task.id, {
-          code: codes.get(record.task.id),
-          title: record.task.title
-        });
+        const code = codes.get(record.task.code) ?? record.task.code;
+        const meta = { code, title: record.task.title };
+        map.set(record.task.code, meta);
+        map.set(taskCodeKey(record.task.code), meta);
       }
       return map;
     }, [state]);
@@ -18210,7 +18396,8 @@
       }, "push");
       for (const session of dshSnapshot.sessions) {
         if (!session.pending && !session.running) continue;
-        const taskMeta = session.taskId ? taskMetaById.get(session.taskId) : void 0;
+        const canonicalTaskId = session.taskId ? canonicalCodes.get(taskCodeKey(session.taskId)) ?? session.taskId : void 0;
+        const taskMeta = canonicalTaskId ? taskMetaById.get(canonicalTaskId) ?? taskMetaById.get(taskCodeKey(canonicalTaskId)) : void 0;
         push(
           {
             key: session.key,
@@ -18218,8 +18405,8 @@
             profile: session.profile,
             sessionId: session.sessionId,
             title: session.title || session.sessionId,
-            taskId: session.taskId,
-            taskCode: taskMeta?.code,
+            taskId: canonicalTaskId,
+            taskCode: taskMeta?.code ?? canonicalTaskId,
             taskTitle: taskMeta?.title,
             pending: session.pending,
             interactionSummary: session.interaction?.summary,
@@ -18282,20 +18469,20 @@
     const activeTaskId = (0, import_react11.useMemo)(() => {
       if (!sessionId) return void 0;
       for (const [taskId, list] of agyAgent.bindingsByTask) {
-        if (list.some((item) => item.sessionId === sessionId)) return taskId;
+        if (list.some((item) => item.local !== false && item.sessionId === sessionId)) return taskId;
       }
       return void 0;
     }, [agyAgent.bindingsByTask, sessionId]);
     const highlighted = selected ?? activeTaskId;
-    const detailRecord = detailTaskId ? state?.tasks.find((item) => item.task.id === detailTaskId) : void 0;
+    const detailRecord = detailTaskId ? state?.tasks.find((item) => item.task.code === detailTaskId) : void 0;
     const detailDshSessions = (0, import_react11.useMemo)(
-      () => detailRecord ? dshSnapshot.sessions.filter((item) => item.taskId === detailRecord.task.id) : [],
+      () => detailRecord ? dshSnapshot.sessions.filter((item) => item.taskId && taskCodeKey(item.taskId) === taskCodeKey(detailRecord.task.code)) : [],
       [detailRecord, dshSnapshot.sessions]
     );
     const activeRecapSession = recapTarget ? dshByKey.get(recapTarget.session.key) ?? recapTarget.session : void 0;
-    const contextMenuRecord = contextMenu ? state?.tasks.find((item) => item.task.id === contextMenu.taskId) : void 0;
+    const contextMenuRecord = contextMenu ? state?.tasks.find((item) => item.task.code === contextMenu.taskId) : void 0;
     const activeTaskCount = state?.tasks.filter((item) => !item.task.archived).length;
-    const highlightedRecord = highlighted ? state?.tasks.find((item) => item.task.id === highlighted) : void 0;
+    const highlightedRecord = highlighted ? state?.tasks.find((item) => item.task.code === highlighted) : void 0;
     (0, import_react11.useEffect)(() => {
       if (detailTaskId && state && !detailRecord) {
         setDetailTaskId(void 0);
@@ -18316,7 +18503,7 @@
         void handleOpenDsh(session);
         return;
       }
-      if (session.taskId) setSelected(session.taskId);
+      if (session.taskId) setSelected(canonicalCodes.get(taskCodeKey(session.taskId)) ?? session.taskId);
       setContextMenu(void 0);
       setRecapTarget({ session, returnDetailTaskId });
     }, "handleOpenDshRecap");
@@ -18331,10 +18518,10 @@
       await copyToClipboard(promptText);
     }, "handleInsertPrompt");
     const handleTaskCollab = /* @__PURE__ */ __name((taskId, action) => {
-      const record = state?.tasks.find((item) => item.task.id === taskId);
+      const record = state?.tasks.find((item) => item.task.code === taskId);
       if (!record) return;
       const meta = taskMetaById.get(taskId);
-      const prompt = buildCollabPrompt(action, { code: meta?.code, title: record.task.title });
+      const prompt = buildCollabPrompt(action, { code: meta?.code ?? record.task.code, title: record.task.title });
       void handleInsertPrompt(prompt);
     }, "handleTaskCollab");
     const handleRevealTask = /* @__PURE__ */ __name(async (taskId) => {
@@ -18345,19 +18532,19 @@
       }
     }, "handleRevealTask");
     const handleToggleTaskArchive = /* @__PURE__ */ __name(async (taskId) => {
-      const record = state?.tasks.find((item) => item.task.id === taskId);
+      const record = state?.tasks.find((item) => item.task.code === taskId);
       if (!record) return;
       try {
-        await port.updateTask(record.task.id, { archived: !record.task.archived }, record.version);
+        await port.updateTask(record.task.code, { archived: !record.task.archived }, record.version);
         await refresh();
       } catch {
       }
     }, "handleToggleTaskArchive");
     const handleDeleteTask = /* @__PURE__ */ __name(async (taskId) => {
-      const record = state?.tasks.find((item) => item.task.id === taskId);
+      const record = state?.tasks.find((item) => item.task.code === taskId);
       if (!record) return;
       try {
-        await port.deleteTask(record.task.id, record.version);
+        await port.deleteTask(record.task.code, record.version);
         if (detailTaskId === taskId) setDetailTaskId(void 0);
         if (selected === taskId) setSelected(void 0);
         await refresh();
@@ -18425,6 +18612,10 @@
     }, "handleReferenceSession");
     const handleSelect = /* @__PURE__ */ __name((taskId) => {
       setSelected(taskId);
+      if (sessions.mainSessionOnly) {
+        setDetailTaskId(taskId);
+        return;
+      }
       const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
       if (!targetSessionId) {
         setDetailTaskId(taskId);
@@ -18436,27 +18627,27 @@
     const formatDshBadge = /* @__PURE__ */ __name((profile) => showProfileName && profile ? `DSH \xB7 ${profile}` : "DSH", "formatDshBadge");
     const now = Date.now();
     const isRecapOpen = Boolean(activeRecapSession && dsh);
-    const recapTaskMeta = activeRecapSession?.taskId ? taskMetaById.get(activeRecapSession.taskId) : void 0;
-    const menuElement = contextMenu && contextMenuRecord ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    const recapTaskMeta = activeRecapSession?.taskId ? taskMetaById.get(activeRecapSession.taskId) ?? taskMetaById.get(taskCodeKey(activeRecapSession.taskId)) : void 0;
+    const menuElement = contextMenu && contextMenuRecord ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
       TaskContextMenu,
       {
-        taskCode: taskMetaById.get(contextMenuRecord.task.id)?.code,
+        taskCode: taskMetaById.get(contextMenuRecord.task.code)?.code ?? contextMenuRecord.task.code,
         taskTitle: contextMenuRecord.task.title,
         archived: contextMenuRecord.task.archived,
         point: contextMenu.point,
         showCollab: Boolean(dsh),
         canReveal: Boolean(revealTask),
-        onOpenDetail: () => handleOpenTaskDetail(contextMenuRecord.task.id),
-        onReveal: revealTask ? () => void handleRevealTask(contextMenuRecord.task.id) : void 0,
-        onCollab: (action) => handleTaskCollab(contextMenuRecord.task.id, action),
-        onToggleArchive: () => void handleToggleTaskArchive(contextMenuRecord.task.id),
-        onDelete: () => void handleDeleteTask(contextMenuRecord.task.id),
+        onOpenDetail: () => handleOpenTaskDetail(contextMenuRecord.task.code),
+        onReveal: revealTask ? () => void handleRevealTask(contextMenuRecord.task.code) : void 0,
+        onCollab: (action) => handleTaskCollab(contextMenuRecord.task.code, action),
+        onToggleArchive: () => void handleToggleTaskArchive(contextMenuRecord.task.code),
+        onDelete: () => void handleDeleteTask(contextMenuRecord.task.code),
         onClose: () => setContextMenu(void 0)
       }
     ) : null;
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: `taskmd-app taskmd-full${isRecapOpen ? " is-recap-open" : ""}`, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("style", { children: styles }),
-      isRecapOpen && activeRecapSession && dsh ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: `taskmd-app taskmd-full${isRecapOpen ? " is-recap-open" : ""}`, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("style", { children: styles }),
+      isRecapOpen && activeRecapSession && dsh ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
         DshSessionRecapPanel,
         {
           session: activeRecapSession,
@@ -18474,9 +18665,9 @@
           onOpenDsh: () => void handleOpenDsh(activeRecapSession),
           onCopyText: copyToClipboard
         }
-      ) : detailRecord && state ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-detail-panel", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-agy-back-bar", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { type: "button", onClick: () => setDetailTaskId(void 0), children: "\u2190 \u8FD4\u56DE\u4EFB\u52A1\u5927\u7EB2" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+      ) : detailRecord && state ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-detail-panel", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "taskmd-agy-back-bar", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", onClick: () => setDetailTaskId(void 0), children: "\u2190 \u8FD4\u56DE\u4EFB\u52A1\u5927\u7EB2" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
           TaskDetail,
           {
             record: detailRecord,
@@ -18484,41 +18675,45 @@
             port,
             sessions,
             sessionId,
-            onChanged: refresh
+            onChanged: refresh,
+            onCodeChanged: (nextCode) => {
+              setSelected(nextCode);
+              setDetailTaskId(nextCode);
+            }
           },
-          detailRecord.task.id
+          detailRecord.task.code
         ),
-        detailDshSessions.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "taskmd-sessions taskmd-dsh-detail-sessions", "aria-label": "DSH \u5173\u8054\u4F1A\u8BDD", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h3", { children: "DSH \u5173\u8054\u4F1A\u8BDD" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("ul", { children: detailDshSessions.map((item) => {
+        detailDshSessions.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("section", { className: "taskmd-sessions taskmd-dsh-detail-sessions", "aria-label": "DSH \u5173\u8054\u4F1A\u8BDD", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h3", { children: "DSH \u5173\u8054\u4F1A\u8BDD" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("ul", { children: detailDshSessions.map((item) => {
             const level = item.pending ? "attention" : item.running ? "running" : "idle";
             const statusLabel = item.pending ? pendingKindLabel(item.pending) : item.running ? "\u8FD0\u884C\u4E2D" : "\u7A7A\u95F2";
-            return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("li", { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-source-tag is-dsh", title: `DSH \xB7 ${item.profile}`, children: formatDshBadge(item.profile) }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+            return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("li", { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: `taskmd-session-dot is-${level}`, "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-source-tag is-dsh", title: `DSH \xB7 ${item.profile}`, children: formatDshBadge(item.profile) }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                 "button",
                 {
                   type: "button",
                   className: "taskmd-dsh-detail-title-btn",
                   title: `\u901F\u89C8\u300C${item.title || item.sessionId}\u300D`,
-                  onClick: () => handleOpenDshRecap(item, detailRecord.task.id),
+                  onClick: () => handleOpenDshRecap(item, detailRecord.task.code),
                   children: item.title || item.sessionId
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: `taskmd-status-text is-${level}`, children: statusLabel }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { type: "button", onClick: () => void handleReferenceDsh(item), children: referencedKey === item.key ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { type: "button", onClick: () => void handleOpenDsh(item), children: "\u524D\u5F80 DSH \u2197" })
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: `taskmd-status-text is-${level}`, children: statusLabel }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", onClick: () => void handleReferenceDsh(item), children: referencedKey === item.key ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528" }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", onClick: () => void handleOpenDsh(item), children: "\u524D\u5F80 DSH \u2197" })
             ] }, item.key);
           }) })
         ] })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("header", { className: "taskmd-header", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-heading", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { children: "\u4EFB\u52A1" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-count", children: activeTaskCount ?? "\u2026" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("header", { className: "taskmd-header", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-heading", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: "\u4EFB\u52A1" }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-count", children: activeTaskCount ?? "\u2026" })
           ] }),
-          dsh && !dshSnapshot.online && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          dsh && !dshSnapshot.online && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             "span",
             {
               className: "taskmd-source-status is-offline",
@@ -18526,39 +18721,39 @@
               children: "DSH \u79BB\u7EBF"
             }
           ),
-          agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
+          agent.totals.fresh > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { className: "taskmd-agent-pill is-fresh", title: "\u6709\u65B0\u7ED3\u679C\u7684 Session", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", children: "\u2713" }),
             " ",
             agent.totals.fresh
           ] }),
-          highlightedRecord && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          highlightedRecord && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             "button",
             {
               type: "button",
               className: "taskmd-agy-detail-btn",
               title: `\u6253\u5F00\u300C${highlightedRecord.task.title}\u300D\u6B63\u6587\u4E0E\u8BBE\u7F6E`,
-              onClick: () => handleOpenTaskDetail(highlightedRecord.task.id),
+              onClick: () => handleOpenTaskDetail(highlightedRecord.task.code),
               children: "\u6B63\u6587\u4E0E\u8BBE\u7F6E"
             }
           )
         ] }),
-        error && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
+        error && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { role: "alert", className: "taskmd-error", children: [
           error,
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { onClick: () => void refresh(), children: "\u91CD\u8BD5" })
         ] }),
-        (pinnedItems.attention.length > 0 || pinnedItems.running.length > 0) && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "taskmd-agy-pinned", "aria-label": "\u8DE8\u7AEF\u6D3B\u8DC3\u4F1A\u8BDD", children: [
-          pinnedItems.attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-section taskmd-agy-attention-section", role: "region", "aria-label": "\u7B49\u4F60\u5904\u7406", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-section-head is-attention", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("strong", { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
+        (pinnedItems.attention.length > 0 || pinnedItems.running.length > 0) && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("section", { className: "taskmd-agy-pinned", "aria-label": "\u8DE8\u7AEF\u6D3B\u8DC3\u4F1A\u8BDD", children: [
+          pinnedItems.attention.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-section taskmd-agy-attention-section", role: "region", "aria-label": "\u7B49\u4F60\u5904\u7406", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-section-head is-attention", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("strong", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", children: "\u26A0" }),
                 " \u7B49\u4F60\u5904\u7406"
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-count", children: pinnedItems.attention.length })
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-count", children: pinnedItems.attention.length })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-agy-attention-list", children: pinnedItems.attention.map((item) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-attention-card", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-attention-top", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "taskmd-agy-attention-list", children: pinnedItems.attention.map((item) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-attention-card", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-attention-top", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   "span",
                   {
                     className: `taskmd-source-tag is-${item.source}`,
@@ -18566,8 +18761,8 @@
                     children: item.source === "dsh" ? formatDshBadge(item.profile) : "AGY"
                   }
                 ),
-                item.taskCode && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-code-badge", title: item.taskTitle || item.taskCode, children: item.taskCode }),
-                item.dshSession && dsh?.preview ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                item.taskCode && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-code-badge", title: item.taskTitle || item.taskCode, children: item.taskCode }),
+                item.dshSession && dsh?.preview ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   "button",
                   {
                     type: "button",
@@ -18576,12 +18771,12 @@
                     onClick: () => handleOpenDshRecap(item.dshSession),
                     children: item.title
                   }
-                ) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-agy-attention-title", title: item.title, children: item.title }),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-agy-pending-kind", children: pendingKindLabel(item.pending) })
+                ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-agy-attention-title", title: item.title, children: item.title }),
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-agy-pending-kind", children: pendingKindLabel(item.pending) })
               ] }),
-              item.interactionSummary && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { className: "taskmd-agy-attention-summary", title: item.interactionSummary, children: item.interactionSummary }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-attention-actions", children: [
-                item.dshSession && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              item.interactionSummary && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { className: "taskmd-agy-attention-summary", title: item.interactionSummary, children: item.interactionSummary }),
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-attention-actions", children: [
+                item.dshSession && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   "button",
                   {
                     type: "button",
@@ -18591,7 +18786,7 @@
                     children: referencedKey === item.key ? "\u5DF2\u5F15\u7528" : "\u5F15\u7528"
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                   "button",
                   {
                     type: "button",
@@ -18610,16 +18805,16 @@
               ] })
             ] }, item.key)) })
           ] }),
-          pinnedItems.running.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-section taskmd-agy-running-section", role: "region", "aria-label": "\u6B63\u5728\u8FD0\u884C", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-section-head is-running", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("strong", { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
+          pinnedItems.running.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-section taskmd-agy-running-section", role: "region", "aria-label": "\u6B63\u5728\u8FD0\u884C", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-section-head is-running", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("strong", { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", children: "\u25CF" }),
                 " \u6B63\u5728\u8FD0\u884C"
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-count", children: pinnedItems.running.length })
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-count", children: pinnedItems.running.length })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-agy-running-list", children: pinnedItems.running.map((item) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-agy-running-row", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "taskmd-agy-running-list", children: pinnedItems.running.map((item) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-running-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
                 "button",
                 {
                   type: "button",
@@ -18634,15 +18829,15 @@
                     }
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-session-dot is-running", "aria-hidden": "true" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: `taskmd-source-tag is-${item.source}`, children: item.source === "dsh" ? formatDshBadge(item.profile) : "AGY" }),
-                    item.taskCode && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-code-badge", title: item.taskTitle || item.taskCode, children: item.taskCode }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-agy-running-title", children: item.title }),
-                    item.updatedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "taskmd-agy-running-time", children: formatDuration(now - item.updatedAt) })
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-session-dot is-running", "aria-hidden": "true" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: `taskmd-source-tag is-${item.source}`, children: item.source === "dsh" ? formatDshBadge(item.profile) : "AGY" }),
+                    item.taskCode && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-code-badge", title: item.taskTitle || item.taskCode, children: item.taskCode }),
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-agy-running-title", children: item.title }),
+                    item.updatedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "taskmd-agy-running-time", children: formatDuration(now - item.updatedAt) })
                   ]
                 }
               ),
-              item.dshSession && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              item.dshSession && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
                 "button",
                 {
                   type: "button",
@@ -18655,7 +18850,7 @@
             ] }, item.key)) })
           ] })
         ] }),
-        !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        !state ? error ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
           HomeConfiguration,
           {
             settings: { homeDirectory: "", homeWorkspaceId: null, tasksDirectory: "tasks" },
@@ -18664,8 +18859,8 @@
             onChanged: refresh,
             workspaceLabel: "\u5DE5\u4F5C\u533A"
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "taskmd-outline-only", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        ) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026" }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-outline-only", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             TaskOutline,
             {
               state,
@@ -18683,7 +18878,7 @@
               popoverPlacement: "below"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
             HomeConfiguration,
             {
               settings: state.settings,
@@ -18694,8 +18889,8 @@
             },
             `${state.settings.homeDirectory}:${state.settings.tasksDirectory}`
           ),
-          prefsLoaded && updatePrefs && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "taskmd-agy-prefs", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("label", { title: "\u9700\u5728\u53F3\u4FA7\u680F\u56FA\u5B9A\uFF08Pin\uFF09Taskmd Tab\uFF0C\u6216\u5F53\u524D\u5BF9\u8BDD\u5DF2\u5B58\u5728 Taskmd Tab", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          prefsLoaded && updatePrefs && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "taskmd-agy-prefs", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("label", { title: "\u9700\u5728\u53F3\u4FA7\u680F\u56FA\u5B9A\uFF08Pin\uFF09Taskmd Tab\uFF0C\u6216\u5F53\u524D\u5BF9\u8BDD\u5DF2\u5B58\u5728 Taskmd Tab", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
               "input",
               {
                 type: "checkbox",
@@ -18704,14 +18899,14 @@
                 onChange: (event) => handleToggleAutoOpen(event.target.checked)
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: "\u8FDB\u5165\u5BF9\u8BDD\u65F6\u81EA\u52A8\u6253\u5F00\u4FA7\u8FB9\u680F\u5E76\u5207\u5230 Taskmd" })
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: "\u8FDB\u5165\u5BF9\u8BDD\u65F6\u81EA\u52A8\u6253\u5F00\u4FA7\u8FB9\u680F\u5E76\u5207\u5230 Taskmd" })
           ] }) }),
-          !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("details", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("summary", { children: [
+          !!state.diagnostics.length && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("details", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("summary", { children: [
               "\u6587\u4EF6\u63D0\u793A \xB7 ",
               state.diagnostics.length
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("ul", { children: state.diagnostics.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("li", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("ul", { children: state.diagnostics.map((item, index) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("li", { children: [
               item.path,
               "\uFF1A",
               item.message
@@ -18725,7 +18920,7 @@
   __name(AgyOutlinePane, "AgyOutlinePane");
 
   // src/agy/client.tsx
-  var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
   var agyThemeStyles = `
 .taskmd-agy-shell {
   width: 100%;
@@ -19422,9 +19617,9 @@ body .taskmd-task-menu-confirm-btn.is-danger {
     const adapters = createAgyAdapters();
     const root = (0, import_client.createRoot)(rootElement);
     root.render(
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "taskmd-agy-shell", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("style", { children: agyThemeStyles }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "taskmd-agy-shell", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("style", { children: agyThemeStyles }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
           AgyOutlinePane,
           {
             port: adapters.port,

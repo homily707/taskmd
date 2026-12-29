@@ -152,14 +152,41 @@ test('left sidebar rechecks the stored code for local navigation and opens mater
   assert.deepEqual(openedTasks, []);
   assert.deepEqual(checked, ['a']);
   assert.doesNotMatch(row('b').props['aria-label'], /T1|DSH/);
-  assert.match(row('c').props['aria-label'], /DSH · prod，仅资料/);
-  await act(async () => view.root.findByProps({ 'aria-label': '查看和编辑 Task a 的资料' }).props.onClick());
+  assert.match(row('c').props['aria-label'], /DSH · prod，其他端/);
+  const codeButton = view.root.findByProps({ 'aria-label': 'a 查看和编辑 Task a 的正文' });
+  assert.equal(text(codeButton), 'a');
+  assert.match(row('a').props.title, /DSH · lab · 运行中/);
+  await act(async () => codeButton.props.onClick());
   for (const id of ['b', 'c', 'd']) await act(async () => row(id).props.onClick());
   owners[0] = { ...local, sessionId: 'replacement' };
   await act(async () => row('a').props.onClick());
   assert.deepEqual(openedTasks, ['a', 'b', 'c', 'd', 'a']);
   assert.deepEqual(openedSessions, ['s1']);
   assert.match(text(view.root), /主会话关联已变化/);
+});
+test('AGY takeover replaces the local task light even while the original conversation stays active', async t => {
+  const f = fixture([record('T8')]);
+  let binding = owner('T8', 's');
+  const capability = sessions({
+    list: async () => [binding],
+    statuses: () => ({ get: () => new Map([['s', { sessionId: 's', running: true }]]), subscribe: () => () => {} }),
+  });
+  const view = await mount(t, createElement(TaskmdLeftSidebar, { port: f.port, sessions: capability, wide: true,
+    activeSessionId: 's', expandSidebar() {}, showSessions() {}, onOpenTask() {} }));
+  const nav = view.root.findByProps({ 'aria-label': '任务导航' });
+  const row = () => nav.findByProps({ className: 'taskmd-nav-hit' });
+  assert.equal(row().props['aria-current'], 'true');
+  assert.equal(nav.findAllByProps({ className: 'taskmd-session-dot is-running' }).length, 1);
+  binding = owner('T8', 's', { runtime: 'agy', profile: undefined, local: false });
+  await act(async () => f.external('T8', {}));
+  assert.equal(row().props['aria-current'], undefined);
+  assert.equal(text(nav.findByProps({ className: 'taskmd-remote-host' })), 'AGY');
+  assert.equal(nav.findAll(node => node.props.className?.startsWith('taskmd-session-dot')).length, 0);
+  assert.equal(view.root.findByProps({ 'aria-label': '最近会话' }).findAllByProps({ className: 'taskmd-session-dot is-running' }).length, 1);
+  binding = owner('T8', 's');
+  await act(async () => f.external('T8', {}));
+  assert.equal(nav.findAllByProps({ className: 'taskmd-remote-host' }).length, 0);
+  assert.equal(nav.findAllByProps({ className: 'taskmd-session-dot is-running' }).length, 1);
 });
 test('outline navigation does not inherit a child owner or local status from a different profile', async t => {
   const f = fixture([record('parent'), record('child', { parent: 'parent' }), record('other')]);
@@ -174,13 +201,15 @@ test('outline navigation does not inherit a child owner or local status from a d
   const row = (id: string) => view.root.findAllByProps({ className: 'taskmd-outline-label' }).find(node => text(node).includes(`Task ${id}`))!;
   assert.doesNotMatch(text(row('parent')), /运行中/);
   assert.match(text(row('child')), /DSH · lab运行中/);
-  assert.match(text(row('other')), /DSH · prod仅资料/);
+  assert.equal(text(row('other').findByProps({ className: 'taskmd-remote-host' })), 'DSH · prod');
   await act(async () => row('parent').props.onClick());
   await act(async () => row('other').props.onClick());
   assert.deepEqual(opened, []);
   await act(async () => row('child').props.onClick());
   assert.deepEqual(opened, ['fork']);
-  await act(async () => view.root.findByProps({ 'aria-label': '查看和编辑 Task child 的资料' }).props.onClick());
+  assert.equal(row('child').props['data-single-line'], true);
+  assert.equal(row('parent').props['data-single-line'], true);
+  await act(async () => view.root.findByProps({ 'aria-label': 'child 查看和编辑 Task child 的正文' }).props.onClick());
   assert.equal(cancelled, 3);
   assert.equal(text(view.root.findByProps({ className: 'taskmd-detail-title' })), 'Task child');
   assert.deepEqual(opened, ['fork']);

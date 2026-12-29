@@ -12,7 +12,7 @@ import {
 } from './session-popover.js';
 import { failure, sessionLabel, subtreeViews, useAgentView } from './shared.js';
 import { mainSession, openMainSession } from './main-session.js';
-import { MainSessionBadge, TaskMaterials } from './session-controls.js';
+import { MainSessionBadge, TaskCode } from './session-controls.js';
 
 export function TaskOutline({
   state,
@@ -118,10 +118,14 @@ export function TaskOutline({
           {hasChildren ? <button type="button" className="taskmd-fold" aria-label={`${collapsed.has(task.code) ? '展开' : '收起'} ${task.title}`} aria-expanded={!collapsed.has(task.code)} onClick={() => setCollapsed(previous => {
             const next = new Set(previous); if (next.has(task.code)) next.delete(task.code); else next.add(task.code); return next;
           })}>{collapsed.has(task.code) ? '▸' : '▾'}</button> : <span className="taskmd-fold" aria-hidden="true" />}
-          {!sessions?.mainSessionOnly && <span className="taskmd-code-badge" title={`任务代号：${taskCode}`}>{taskCode}</span>}
+          {sessions?.mainSessionOnly
+            ? <TaskCode code={taskCode} title={task.title} onOpen={() => (onOpenTask ?? onSelect)(task.code)} />
+            : <span className="taskmd-code-badge" title={`任务代号：${taskCode}`}>{taskCode}</span>}
           <button
             type="button"
             className="taskmd-outline-label"
+            data-single-line={sessions?.mainSessionOnly || undefined}
+            title={sessions?.mainSessionOnly ? `${taskCode} ${task.title}${main ? ` · ${main.host} · ${main.label} · ${main.hint}` : ''}` : undefined}
             aria-current={selected === task.code ? 'page' : undefined}
             aria-label={main ? `${taskCode} ${task.title}，${main.host}，${main.label}，${main.hint}` : undefined}
             onClick={() => {
@@ -146,13 +150,10 @@ export function TaskOutline({
               onTaskContextMenu(task.code, { x: rect.left + 16, y: rect.bottom + 4 });
             }}
           >
-            {sessions?.mainSessionOnly
-              ? <span className="taskmd-row-title"><span className="taskmd-code-badge">{taskCode}</span><strong>{task.title}</strong></span>
-              : <strong>{task.title}</strong>}
+            <strong>{task.title}</strong>
             {task.archived && <small>已归档</small>}
             {main && <MainSessionBadge main={main} />}
           </button>
-          {sessions?.mainSessionOnly && <TaskMaterials title={task.title} onOpen={() => (onOpenTask ?? onSelect)(task.code)} />}
           {badge ? (
             <button
               type="button"

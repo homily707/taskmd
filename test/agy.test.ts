@@ -27,6 +27,7 @@ import { createAgyPrefsStore } from '../src/agy/prefs.js';
 import { registerTaskmdSidecar, type SidecarAppLike } from '../src/agy/sidecar.js';
 import { startControlServer } from '../src/dsh/control-server.js';
 import { TaskFiles } from '../src/core/files.js';
+import { mainSessionPrompt } from '../src/dsh/main-session-prompt.js';
 import { TaskError, type State, type Task, type TaskChanges, type TaskRecord } from '../src/types.js';
 import type { SessionCapability, TaskPort } from '../src/ui/port.js';
 import { clearLocal } from '../src/ui/task-editing.js';
@@ -107,25 +108,39 @@ test('registerTaskmdSidecar creates tasks, binds sessions, and reports statuses'
   const reg = registerTaskmdSidecar(fake.app, { files, ls, projectId: 'proj-1' });
   try {
     await fake.invokeApi('/api/configure', { homeDirectory: homeDir, tasksDirectory: 'tasks' });
-    const createdTask = await fake.invokeApi<{ task: { id: string }; path: string }>('/api/tasks/create', {
+    const createdTask = await fake.invokeApi<{ task: { code: string }; path: string }>('/api/tasks/create', {
       title: 'Migrate taskmd',
       sessionId: 'conv-existing',
     });
 
     // The sidecar inherits the nested layout: a child task folder lives inside its parent.
-    const childTask = await fake.invokeApi<{ task: { id: string }; path: string }>('/api/tasks/create', {
+    const childTask = await fake.invokeApi<{ task: { code: string }; path: string }>('/api/tasks/create', {
       title: 'Sidecar child',
-      parent: createdTask.task.id,
+      parent: createdTask.task.code,
     });
     assert.equal(childTask.path, join(createdTask.path, 'Sidecar child'));
-    const nested = await fake.invokeApi<{ tasks: Array<{ task: { id: string; parent: string | null } }> }>('/api/state', {}, 'GET');
-    assert.equal(nested.tasks.find(item => item.task.id === childTask.task.id)?.task.parent, createdTask.task.id);
+    const nested = await fake.invokeApi<{ tasks: Array<{ task: { code: string; parent: string | null } }> }>('/api/state', {}, 'GET');
+    assert.equal(nested.tasks.find(item => item.task.code === childTask.task.code)?.task.parent, createdTask.task.code);
 
     const initialBindings = await fake.invokeApi<{ bindings: Array<{ taskId: string; sessionId: string }> }>('/api/bindings', {
-      taskId: createdTask.task.id,
+      taskId: createdTask.task.code,
     });
     assert.equal(initialBindings.bindings.length, 1);
     assert.equal(initialBindings.bindings[0].sessionId, 'conv-existing');
+
+    // Renaming a task code migrates local AGY session bindings to the new code.
+    const currentRecord = await fake.invokeApi<{ version: string }>('/api/tasks/read', { id: createdTask.task.code });
+    await fake.invokeApi('/api/tasks/update', {
+      id: createdTask.task.code,
+      changes: { code: 'MIG1' },
+      expectedVersion: currentRecord.version,
+    });
+    const migratedBindings = await fake.invokeApi<{ bindings: Array<{ taskId: string; sessionId: string }> }>('/api/bindings', {
+      taskId: 'mig1',
+    });
+    assert.deepEqual(migratedBindings.bindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })), [
+      { taskId: 'MIG1', sessionId: 'conv-existing' },
+    ]);
 
     const statuses = await fake.invokeApi<{ statuses: Array<{ sessionId: string }> }>('/api/sessions/statuses', {}, 'GET');
     assert.equal(statuses.statuses[0].sessionId, 'conv-existing');
@@ -217,21 +232,17 @@ test('CDP bridge handles getState, getPrompt, insertText, autoBind, bind, unbind
     await files.configure({ homeDirectory: homeDir, homeWorkspaceId: null, tasksDirectory: 'tasks' });
     const created = await files.create({ title: 'CDP Task' });
     const archivedParent = await files.create({ title: 'Archived Parent' });
-    await files.create({ title: 'Hidden Child', parent: archivedParent.task.id });
-    await files.update(archivedParent.task.id, { archived: true }, archivedParent.version);
+    await files.create({ title: 'Hidden Child', parent: archivedParent.task.code });
+    await files.update(archivedParent.task.code, { archived: true }, archivedParent.version);
 
-    const promptRes = (await handleBridgeRequest(files, 'getPrompt', { taskId: created.task.id })) as {
+    const promptRes = (await handleBridgeRequest(files, 'getPrompt', { taskId: created.task.code })) as {
       taskId: string;
       prompt: string;
       marker: string;
     };
-    assert.equal(promptRes.taskId, created.task.id);
+    assert.equal(promptRes.taskId, created.task.code);
     assert.equal(promptRes.marker, created.path);
-    assert.equal(promptRes.prompt, [
-      '任务：CDP Task',
-      `任务目录：${created.path}`,
-      '请先阅读该目录下的 README.md 与其中的材料。',
-    ].join('\n'));
+    assert.equal(promptRes.prompt, mainSessionPrompt(created));
     await assert.rejects(() => handleBridgeRequest(files, 'getPrompt', {}), /taskId is required/);
 
     const insertedTexts: string[] = [];
@@ -246,17 +257,17 @@ test('CDP bridge handles getState, getPrompt, insertText, autoBind, bind, unbind
     assert.deepEqual(insertedTexts, [promptRes.prompt]);
     assert.deepEqual(await handleBridgeRequest(files, 'insertText', { text: '' }), { inserted: false });
 
-    await handleBridgeRequest(files, 'bind', { taskId: created.task.id, sessionId: 'conv-cdp' }, () => { mutations += 1; });
+    await handleBridgeRequest(files, 'bind', { taskId: created.task.code, sessionId: 'conv-cdp' }, () => { mutations += 1; });
     const state = (await handleBridgeRequest(files, 'getState', {})) as {
       tasks: Array<{ id: string; title: string; depth?: number }>;
       bindings: Array<{ taskId: string; sessionId: string }>;
     };
     assert.deepEqual(state.tasks.map(item => item.title), ['CDP Task']);
-    assert.deepEqual(state.bindings, [{ taskId: created.task.id, sessionId: 'conv-cdp' }]);
+    assert.deepEqual(state.bindings, [{ taskId: created.task.code, sessionId: 'conv-cdp' }]);
 
     const otherTask = await files.create({ title: 'Other Task' });
     const skippedBound = await handleBridgeRequest(files, 'autoBind', {
-      taskId: otherTask.task.id,
+      taskId: otherTask.task.code,
       sessionId: 'conv-cdp',
     });
     assert.deepEqual(skippedBound, { bound: false, skipped: 'already_bound' });
@@ -272,26 +283,97 @@ test('CDP bridge handles getState, getPrompt, insertText, autoBind, bind, unbind
       },
     };
     const skippedOld = await handleBridgeRequest(files, 'autoBind', {
-      taskId: otherTask.task.id,
+      taskId: otherTask.task.code,
       sessionId: 'conv-old',
       armedAt,
     }, () => { mutations += 1; }, undefined, ls);
     assert.deepEqual(skippedOld, { bound: false, skipped: 'existing_session' });
 
     const boundNew = await handleBridgeRequest(files, 'autoBind', {
-      taskId: otherTask.task.id,
+      taskId: otherTask.task.code,
       sessionId: 'conv-new',
       armedAt,
     }, () => { mutations += 1; }, undefined, ls);
     assert.deepEqual(boundNew, { bound: true });
 
-    await handleBridgeRequest(files, 'unbind', { taskId: created.task.id, sessionId: 'conv-cdp' }, () => { mutations += 1; });
-    await handleBridgeRequest(files, 'unbind', { taskId: otherTask.task.id, sessionId: 'conv-new' }, () => { mutations += 1; });
+    await handleBridgeRequest(files, 'unbind', { taskId: created.task.code, sessionId: 'conv-cdp' }, () => { mutations += 1; });
+    await handleBridgeRequest(files, 'unbind', { taskId: otherTask.task.code, sessionId: 'conv-new' }, () => { mutations += 1; });
     const afterUnbind = (await handleBridgeRequest(files, 'getState', {})) as { bindings: unknown[] };
     assert.equal(afterUnbind.bindings.length, 0);
     assert.equal(mutations, 4);
   } finally {
     files.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('AGY shared main-session bindings overwrite DSH main session and surface taskOwners', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'taskmd-agy-shared-'));
+  const homeDir = join(root, 'home');
+  const agyDataDir = join(root, 'agy-data');
+  const dshDataDir = join(root, 'dsh-data');
+  const sharedDir = join(root, 'shared-bindings');
+  await mkdir(join(homeDir, 'tasks'), { recursive: true });
+  const dshFiles = new TaskFiles({
+    localDirectory: dshDataDir,
+    bindingsDirectory: sharedDir,
+    runtime: 'dsh',
+    profile: 'web',
+  });
+  const agyFiles = new TaskFiles({
+    localDirectory: agyDataDir,
+    bindingsDirectory: sharedDir,
+    runtime: 'agy',
+  });
+  await Promise.all([dshFiles.init(), agyFiles.init()]);
+  try {
+    await dshFiles.configure({ homeDirectory: homeDir, homeWorkspaceId: null, tasksDirectory: 'tasks' });
+    await agyFiles.configure({ homeDirectory: homeDir, homeWorkspaceId: null, tasksDirectory: 'tasks' });
+    const created = await dshFiles.create({ title: 'Shared Main Session Task', code: 'T8' });
+
+    // DSH binds T8 first.
+    await dshFiles.bindMain('T8', 'dsh-ses-1');
+    const before = (await handleBridgeRequest(agyFiles, 'getState', {})) as {
+      bindings: Array<{ taskId: string; sessionId: string }>;
+      taskOwners: Record<string, string>;
+    };
+    assert.deepEqual(before.bindings, []);
+    assert.equal(before.taskOwners['T8'], 'DSH · web');
+
+    // AGY binds T8 via CDP bridge -> overwrites DSH's main session in shared store.
+    await handleBridgeRequest(agyFiles, 'bind', { taskId: 'T8', sessionId: 'agy-conv-1' });
+    const dshView = await dshFiles.mainSessions('T8');
+    assert.deepEqual(dshView, [{ code: 'T8', runtime: 'agy', sessionId: 'agy-conv-1', local: false }]);
+
+    const agyView = await agyFiles.mainSessions('T8');
+    assert.deepEqual(agyView, [{ code: 'T8', runtime: 'agy', sessionId: 'agy-conv-1', local: true }]);
+
+    const after = (await handleBridgeRequest(agyFiles, 'getState', {})) as {
+      bindings: Array<{ taskId: string; sessionId: string }>;
+      taskOwners: Record<string, string>;
+    };
+    assert.deepEqual(after.bindings, [{ taskId: 'T8', sessionId: 'agy-conv-1' }]);
+    assert.equal(after.taskOwners['T8'], 'AGY');
+
+    // Sidecar /api/bind and /api/bindings also operate on the shared store.
+    const fake = createFakeSidecarApp();
+    const reg = registerTaskmdSidecar(fake.app, {
+      files: agyFiles,
+      ls: { async listConversations() { return []; }, async getConversation() { return undefined; } },
+    });
+    try {
+      await fake.invokeApi('/api/bind', { taskId: created.task.code, sessionId: 'agy-conv-2' });
+      const listed = await fake.invokeApi<{ bindings: Array<{ taskId: string; runtime?: string; sessionId: string; local?: boolean }> }>('/api/bindings', {
+        taskId: 'T8',
+      });
+      assert.deepEqual(listed.bindings, [{ taskId: 'T8', runtime: 'agy', sessionId: 'agy-conv-2', local: true }]);
+      assert.deepEqual(await dshFiles.mainSessions('T8'), [{ code: 'T8', runtime: 'agy', sessionId: 'agy-conv-2', local: false }]);
+    } finally {
+      reg.dispose();
+    }
+  } finally {
+    dshFiles.close();
+    agyFiles.close();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -341,11 +423,11 @@ test('createConversationServiceClient paginates and registerTaskmdSidecar resolv
   });
   try {
     await fake.invokeApi('/api/configure', { homeDirectory: homeDir, tasksDirectory: 'tasks' });
-    const created = await fake.invokeApi<{ task: { id: string } }>('/api/tasks/create', {
+    const created = await fake.invokeApi<{ task: { code: string } }>('/api/tasks/create', {
       title: 'Bound older',
       sessionId: 'c-older',
     });
-    assert.ok(created.task.id);
+    assert.ok(created.task.code);
     const touchRes = await fake.invokeApi<{ touched: boolean }>('/api/touch', { sessionId: 'c-older' });
     assert.deepEqual(touchRes, { touched: true });
     const statuses = await fake.invokeApi<{ statuses: Array<{ sessionId: string; title?: string }> }>('/api/sessions/statuses', {}, 'GET');
@@ -359,17 +441,17 @@ test('createConversationServiceClient paginates and registerTaskmdSidecar resolv
 
 test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, and hides inbox hint', async t => {
   clearLocal();
-  const makeRecord = (id: string, title: string, extra: Partial<Task> = {}): TaskRecord => ({
-    task: { id, title, parent: null, order: 0, archived: false, body: '# Notes', ...extra },
+  const makeRecord = (code: string, title: string, extra: Partial<Task> = {}): TaskRecord => ({
+    task: { code, title, parent: null, order: 0, archived: false, body: '# Notes', ...extra },
     version: 'v1',
     path: `/home/tasks/${title}`,
   });
   let state: State = {
     settings: { homeDirectory: '/home', homeWorkspaceId: '/home', tasksDirectory: 'tasks' },
     tasks: [
-      makeRecord('11111111-1111-4111-8111-111111111111', 'Sessionless Task'),
-      makeRecord('22222222-2222-4222-8222-222222222222', 'Session Task'),
-      makeRecord('33333333-3333-4333-8333-333333333333', 'Archived Task', { archived: true }),
+      makeRecord('T1', 'Sessionless Task'),
+      makeRecord('T2', 'Session Task'),
+      makeRecord('T3', 'Archived Task', { archived: true }),
     ],
     diagnostics: [],
   };
@@ -378,28 +460,28 @@ test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, 
   const port: TaskPort = {
     getState: async () => state,
     configure: async settings => { state = { ...state, settings }; emit(); return state; },
-    readTask: async id => {
-      const found = state.tasks.find(item => item.task.id === id);
+    readTask: async code => {
+      const found = state.tasks.find(item => item.task.code === code);
       if (!found) throw new TaskError('not_found', 'missing');
       return found;
     },
     createTask: async input => {
-      const created = makeRecord('44444444-4444-4444-8444-444444444444', input.title, { parent: input.parent ?? null });
+      const created = makeRecord(input.code ?? 'T4', input.title, { parent: input.parent ?? null });
       state = { ...state, tasks: [...state.tasks, created] };
       emit();
       return created;
     },
-    updateTask: async (id, changes: TaskChanges) => {
-      const prev = await port.readTask(id);
+    updateTask: async (code, changes: TaskChanges) => {
+      const prev = await port.readTask(code);
       const next = { ...prev, version: `${prev.version}+`, task: { ...prev.task, ...changes } };
-      state = { ...state, tasks: state.tasks.map(item => item.task.id === id ? next : item) };
+      state = { ...state, tasks: state.tasks.map(item => item.task.code === code ? next : item) };
       emit();
       return next;
     },
-    deleteTask: async id => {
-      state = { ...state, tasks: state.tasks.filter(item => item.task.id !== id) };
+    deleteTask: async code => {
+      state = { ...state, tasks: state.tasks.filter(item => item.task.code !== code) };
       emit();
-      return [id];
+      return [code];
     },
     readAttachment: async () => ({ path: '/home/a.txt', mime: 'text/plain', content: 'ok' }),
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -407,7 +489,7 @@ test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, 
   const opened: string[] = [];
   const statuses = new Map([['s-live', { sessionId: 's-live', running: false, title: 'Live session', updatedAt: 100 }]]);
   const sessions: SessionCapability = {
-    list: async () => [{ taskId: '22222222-2222-4222-8222-222222222222', sessionId: 's-live', createdAt: '2026-12-05T00:00:00Z' }],
+    list: async () => [{ taskId: 'T2', sessionId: 's-live', createdAt: '2026-12-05T00:00:00Z' }],
     statuses: () => ({ get: () => statuses, subscribe: () => () => {} }),
     open: async id => { opened.push(id); },
     bind: async () => {},
@@ -771,10 +853,10 @@ test('CDP bridge returns resolved task codes and session titles, and script rend
   try {
     await files.configure({ homeDirectory: homeDir, homeWorkspaceId: null, tasksDirectory: 'tasks' });
     const parent = await files.create({ title: 'Agentic Observability', code: 'AM0' });
-    const child1 = await files.create({ title: 'Phase 1', parent: parent.task.id });
-    const child2 = await files.create({ title: 'Phase 2', parent: parent.task.id });
-    await files.bind(child1.task.id, 'conv-id-match');
-    await files.bind(child2.task.id, 'conv-title-match');
+    const child1 = await files.create({ title: 'Phase 1', parent: parent.task.code });
+    const child2 = await files.create({ title: 'Phase 2', parent: parent.task.code });
+    await files.bind(child1.task.code, 'conv-id-match');
+    await files.bind(child2.task.code, 'conv-title-match');
 
     const ls: ConversationServiceClient = {
       async listConversations() {
@@ -793,9 +875,9 @@ test('CDP bridge returns resolved task codes and session titles, and script rend
       bindings: Array<{ taskId: string; sessionId: string }>;
       sessionTitles: Record<string, string>;
     };
-    assert.equal(bridgeState.taskCodes[parent.task.id], 'AM0');
-    assert.equal(bridgeState.taskCodes[child1.task.id], 'AM0.1');
-    assert.equal(bridgeState.taskCodes[child2.task.id], 'AM0.2');
+    assert.equal(bridgeState.taskCodes[parent.task.code], 'AM0');
+    assert.equal(bridgeState.taskCodes[child1.task.code], 'AM0.1');
+    assert.equal(bridgeState.taskCodes[child2.task.code], 'AM0.2');
     assert.equal(bridgeState.sessionTitles['conv-id-match'], 'GLM Agentic 可观测性任务');
     assert.equal(bridgeState.sessionTitles['conv-title-match'], 'macOS 用 pmset 关闭休眠');
 
@@ -1129,7 +1211,7 @@ test('createDshControlClient discovers profiles over real Unix sockets and expos
       sessions: [
         {
           sessionId: 'ses-approve',
-          taskId: 'task-1',
+          taskCode: 'T1',
           title: '数据迁移方案',
           updatedAt: 2000,
           live: true,
@@ -1145,7 +1227,7 @@ test('createDshControlClient discovers profiles over real Unix sockets and expos
     sessions: [
       {
         sessionId: 'ses-archived',
-        taskId: 'task-1',
+        taskCode: 'T1',
         title: '已归档会话',
         updatedAt: 1800,
         live: false,
@@ -1238,11 +1320,10 @@ test('createDshControlClient discovers profiles over real Unix sockets and expos
 });
 
 test('AgyOutlinePane renders cross-agent DSH attention cards, running rows, and reference/open actions', async () => {
-  const taskId = '11111111-1111-4111-8111-111111111111';
+  const taskId = 'T8';
   const task: Task = {
-    id: taskId,
     title: '任务物理归档与编号稳定性',
-    code: 'T8',
+    code: taskId,
     parent: null,
     order: 0,
     archived: false,
@@ -1612,7 +1693,7 @@ test('sidecar exposes /api/dsh/preview over Unix socket and /api/tasks/reveal wi
 
     const revealed = await fake.invokeApi<{ revealed: boolean; path: string }>(
       '/api/tasks/reveal',
-      { id: created.task.id },
+      { id: created.task.code },
       'POST',
     );
     assert.equal(revealed.revealed, true);
@@ -1627,11 +1708,10 @@ test('sidecar exposes /api/dsh/preview over Unix socket and /api/tasks/reveal wi
 });
 
 test('AgyOutlinePane supports task right-click collab menu and restrained DSH session recap', async () => {
-  const taskId = '11111111-1111-4111-8111-111111111111';
+  const taskId = 'T8';
   const task: Task = {
-    id: taskId,
     title: '任务物理归档与编号稳定性',
-    code: 'T8',
+    code: taskId,
     parent: null,
     order: 0,
     archived: false,

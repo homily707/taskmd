@@ -8,6 +8,7 @@ import {
   type TaskRecord,
   type TaskSessionBinding,
 } from '../types.js';
+import { mainSessionPrompt } from '../dsh/main-session-prompt.js';
 import type { AgyPrefs } from './prefs.js';
 import { EMPTY_DSH_SNAPSHOT, type DshSessionRecap, type DshSnapshot } from './dsh-ref.js';
 import type {
@@ -321,6 +322,7 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
   };
 
   const sessions: SessionCapability = {
+    mainSessionOnly: true,
     list: async (taskId, signal) => {
       const { bindings } = await requestJson<{ bindings: TaskSessionBinding[] }>(fetcher, '/api/bindings', {
         body: taskId ? { taskId } : {},
@@ -340,9 +342,14 @@ export function createAgyAdapters(sidecar: WindowSidecar | undefined = getWindow
       sidecar.ui.toggleConversation(sessionId);
       void requestJson(fetcher, '/api/touch', { body: { sessionId } }).then(() => notifyTasks()).catch(() => {});
     },
-    bind: async (taskId, sessionId) => {
-      await requestJson(fetcher, '/api/bind', { body: { taskId, sessionId } });
+    bind: async (taskId, targetSessionId) => {
+      await requestJson(fetcher, '/api/bind', { body: { taskId, sessionId: targetSessionId } });
       notifyTasks();
+      if (sessionId && targetSessionId === sessionId) {
+        void port.readTask(taskId)
+          .then(record => dsh.insertReference(mainSessionPrompt(record)))
+          .catch(() => {});
+      }
     },
     unbind: async (taskId, sessionId) => {
       await requestJson(fetcher, '/api/unbind', { body: { taskId, sessionId } });

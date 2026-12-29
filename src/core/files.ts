@@ -189,6 +189,7 @@ export class TaskFiles {
     }
     this.pollIntervalMs = Math.max(250, Math.round(options.pollIntervalMs ?? 2000));
   }
+  get isShared(): boolean { return Boolean(this.shared); }
   async init(): Promise<void> {
     await serialized(async () => {
       await this.prepareLocal();
@@ -521,6 +522,15 @@ export class TaskFiles {
           delete rows[from];
         }
         if (nextTask.archived) delete rows[to];
+      } else if (current.task.code !== nextTask.code) {
+        const from = taskCodeKey(current.task.code);
+        const data = await this.bindingData();
+        const key = this.bindingKey();
+        const items = data[key];
+        if (items?.some(item => taskCodeKey(item.taskId) === from)) {
+          data[key] = items.map(item => (taskCodeKey(item.taskId) === from ? { ...item, taskId: nextTask.code } : item));
+          await writeJson(join(this.localDirectory, 'bindings.json'), data);
+        }
       }
       return updated;
     });
@@ -647,8 +657,9 @@ export class TaskFiles {
 
   // The independent AGY sidecar keeps its profile-local list.
   private async dropBindings(tasks: Set<string>, commit?: () => Promise<void>): Promise<void> {
+    const doomedKeys = new Set([...tasks].map(taskCodeKey));
     const data = await this.bindingData(); const key = this.bindingKey();
-    data[key] = (data[key] ?? []).filter(binding => !tasks.has(binding.taskId));
+    data[key] = (data[key] ?? []).filter(binding => !doomedKeys.has(taskCodeKey(binding.taskId)));
     await commit?.();
     await writeJson(join(this.localDirectory, 'bindings.json'), data);
   }
@@ -656,7 +667,10 @@ export class TaskFiles {
     return serialized(async () => {
       await this.prepare(); if (!this.directory) return [];
       if (taskId !== undefined) validateTaskCode(taskId);
-      return ((await this.bindingData())[this.bindingKey()] ?? []).filter(item => taskId === undefined || item.taskId === taskId);
+      const targetKey = taskId !== undefined ? taskCodeKey(taskId) : undefined;
+      return ((await this.bindingData())[this.bindingKey()] ?? []).filter(
+        item => targetKey === undefined || taskCodeKey(item.taskId) === targetKey,
+      );
     });
   }
   /** The Task that currently owns one Session in this Home, if any. */
@@ -673,7 +687,7 @@ export class TaskFiles {
       taskId = this.current(await this.scan(), taskId).task.code; assertSessionId(id);
       const data = await this.bindingData(); const key = this.bindingKey(); const items = data[key] ?? [];
       const previous = items.find(item => item.sessionId === id);
-      if (previous?.taskId === taskId) return;
+      if (previous && taskCodeKey(previous.taskId) === taskCodeKey(taskId) && previous.taskId === taskId) return;
       data[key] = [...items.filter(item => item.sessionId !== id), { taskId, sessionId: id, createdAt: new Date().toISOString() }];
       await writeJson(join(this.localDirectory, 'bindings.json'), data); this.notify();
     });
@@ -681,8 +695,9 @@ export class TaskFiles {
   unbind(taskId: string, id: string): Promise<void> {
     return serialized(async () => {
       await this.prepare(); this.configured(); validateTaskCode(taskId); assertSessionId(id);
+      const targetKey = taskCodeKey(taskId);
       const data = await this.bindingData(); const key = this.bindingKey();
-      data[key] = (data[key] ?? []).filter(item => item.taskId !== taskId || item.sessionId !== id);
+      data[key] = (data[key] ?? []).filter(item => taskCodeKey(item.taskId) !== targetKey || item.sessionId !== id);
       await writeJson(join(this.localDirectory, 'bindings.json'), data); this.notify();
     });
   }

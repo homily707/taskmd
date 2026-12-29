@@ -12,11 +12,11 @@ import type { TaskmdRemote } from './remote.js';
 export function taskTool(api: Omit<TaskmdRemote, 'watch'>) {
   return defineTool({
     name: 'taskmd',
-    description: 'Manage Home tasks. When asked to turn a discussion into a task, create it with a title, summary and concise body. Return its code, title and a link to README.md. Creation leaves it unbound. Bind only on explicit request. Binding immediately replaces both previous associations. Only local sessions can open or unbind here.',
+    description: 'Manage Home tasks. When asked to turn a discussion into a task, create it with a short uppercase topic code (2-4 chars, e.g. RE, SC, IM1; child like SC.1 or RE.KV — avoid defaulting everything to T<n>), title, summary and concise body. Return its code, title and a link to README.md. Creation leaves it unbound. Bind only on explicit request. Binding immediately replaces both previous associations. Only local sessions can open or unbind here.',
     parameters: {
       action: { type: 'string', required: true, enum: ['create', 'delete', 'configure', 'bindings', 'bind', 'unbind', 'attachment'] },
       title: { type: 'string', description: 'Folder name / title of a new task.' },
-      code: { type: 'string', description: 'Task code (e.g. AM0, AM0.1). Required for bind, unbind, delete and attachment. Optional filter for bindings. Auto-assigned on create if omitted.' },
+      code: { type: 'string', description: 'Short uppercase task code (2-4 chars preferred, e.g. RE, SC, IM1; child like SC.1 or RE.KV). Prefer passing a meaningful uppercase code on create instead of falling back to T<n>. Required for bind, unbind, delete and attachment. Optional filter for bindings.' },
       summary: { type: 'string', description: 'Optional one-line digest of a new task.' },
       body: { type: 'string', description: 'Optional README.md. Capture the goal, confirmed decisions and rationale, evidence links and next steps. Keep proposals distinct.' },
       parent: { type: 'string', description: 'Optional parent task code. Creates the new folder inside the parent task folder.' },

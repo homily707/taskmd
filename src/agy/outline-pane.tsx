@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { resolveTaskCodes } from '../core/codes.js';
+import { resolveTaskCodes, taskCodeKey } from '../core/codes.js';
 import type { TaskSessionBinding } from '../types.js';
 import { agentView, formatDuration, type TaskAgentView } from '../ui/agent-status.js';
 import type { SessionCapability, SessionStatus, TaskPort } from '../ui/port.js';
@@ -96,6 +96,8 @@ function dshToSessionStatus(session: DshSessionSummary): SessionStatus {
 export function mergeCrossAgentView(
   agent: ReturnType<typeof useAgentView>,
   dshSnapshot: DshSnapshot,
+  canonicalCodes?: Map<string, string>,
+  mainSessionOnly = false,
 ): ReturnType<typeof useAgentView> {
   if (!dshSnapshot.sessions.length) return agent;
 
@@ -115,17 +117,18 @@ export function mergeCrossAgentView(
 
   for (const session of dshSnapshot.sessions) {
     statuses.set(session.key, dshToSessionStatus(session));
-    if (session.taskId) {
+    if (!mainSessionOnly && session.taskId) {
+      const normalizedTaskId = canonicalCodes?.get(taskCodeKey(session.taskId)) ?? session.taskId;
       const iso = session.updatedAt ? new Date(session.updatedAt).toISOString() : '';
       const virtualBinding: TaskSessionBinding = {
-        taskId: session.taskId,
+        taskId: normalizedTaskId,
         sessionId: session.key,
         createdAt: iso,
         ...(iso ? { lastOpenedAt: iso } : {}),
       };
-      const list = bindingsByTask.get(session.taskId) ?? [];
+      const list = bindingsByTask.get(normalizedTaskId) ?? [];
       list.push(virtualBinding);
-      bindingsByTask.set(session.taskId, list);
+      bindingsByTask.set(normalizedTaskId, list);
       allBindings.push(virtualBinding);
     } else if (session.pending) {
       unboundAttention += 1;
@@ -134,8 +137,10 @@ export function mergeCrossAgentView(
     }
   }
 
-  for (const list of bindingsByTask.values()) {
-    list.sort(compareBindings);
+  if (!mainSessionOnly) {
+    for (const list of bindingsByTask.values()) {
+      list.sort(compareBindings);
+    }
   }
 
   const views = new Map<string, TaskAgentView>();
@@ -185,7 +190,18 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
   const { state, error, refresh } = useTasks(port);
   const agyAgent = useAgentView(sessions, port);
   const dshSnapshot = useDshSnapshot(dsh);
-  const agent = useMemo(() => mergeCrossAgentView(agyAgent, dshSnapshot), [agyAgent, dshSnapshot]);
+  const canonicalCodes = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!state?.tasks.length) return map;
+    for (const record of state.tasks) {
+      map.set(taskCodeKey(record.task.code), record.task.code);
+    }
+    return map;
+  }, [state]);
+  const agent = useMemo(
+    () => mergeCrossAgentView(agyAgent, dshSnapshot, canonicalCodes, Boolean(sessions.mainSessionOnly)),
+    [agyAgent, dshSnapshot, canonicalCodes, sessions.mainSessionOnly],
+  );
   const [selected, setSelected] = useState<string>();
   const [detailTaskId, setDetailTaskId] = useState<string>();
   const [recapTarget, setRecapTarget] = useState<{ session: DshSessionSummary; returnDetailTaskId?: string }>();
@@ -217,10 +233,10 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
     if (!state?.tasks.length) return map;
     const codes = resolveTaskCodes(state.tasks.map(item => item.task));
     for (const record of state.tasks) {
-      map.set(record.task.id, {
-        code: codes.get(record.task.id),
-        title: record.task.title,
-      });
+      const code = codes.get(record.task.code) ?? record.task.code;
+      const meta = { code, title: record.task.title };
+      map.set(record.task.code, meta);
+      map.set(taskCodeKey(record.task.code), meta);
     }
     return map;
   }, [state]);
@@ -239,7 +255,8 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
 
     for (const session of dshSnapshot.sessions) {
       if (!session.pending && !session.running) continue;
-      const taskMeta = session.taskId ? taskMetaById.get(session.taskId) : undefined;
+      const canonicalTaskId = session.taskId ? (canonicalCodes.get(taskCodeKey(session.taskId)) ?? session.taskId) : undefined;
+      const taskMeta = canonicalTaskId ? (taskMetaById.get(canonicalTaskId) ?? taskMetaById.get(taskCodeKey(canonicalTaskId))) : undefined;
       push(
         {
           key: session.key,
@@ -247,8 +264,8 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
           profile: session.profile,
           sessionId: session.sessionId,
           title: session.title || session.sessionId,
-          taskId: session.taskId,
-          taskCode: taskMeta?.code,
+          taskId: canonicalTaskId,
+          taskCode: taskMeta?.code ?? canonicalTaskId,
           taskTitle: taskMeta?.title,
           pending: session.pending,
           interactionSummary: session.interaction?.summary,
@@ -318,25 +335,27 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
   const activeTaskId = useMemo(() => {
     if (!sessionId) return undefined;
     for (const [taskId, list] of agyAgent.bindingsByTask) {
-      if (list.some(item => item.sessionId === sessionId)) return taskId;
+      if (list.some(item => item.local !== false && item.sessionId === sessionId)) return taskId;
     }
     return undefined;
   }, [agyAgent.bindingsByTask, sessionId]);
 
   const highlighted = selected ?? activeTaskId;
-  const detailRecord = detailTaskId ? state?.tasks.find(item => item.task.id === detailTaskId) : undefined;
+  const detailRecord = detailTaskId ? state?.tasks.find(item => item.task.code === detailTaskId) : undefined;
   const detailDshSessions = useMemo(
-    () => (detailRecord ? dshSnapshot.sessions.filter(item => item.taskId === detailRecord.task.id) : []),
+    () => (detailRecord
+      ? dshSnapshot.sessions.filter(item => item.taskId && taskCodeKey(item.taskId) === taskCodeKey(detailRecord.task.code))
+      : []),
     [detailRecord, dshSnapshot.sessions],
   );
   const activeRecapSession = recapTarget
     ? (dshByKey.get(recapTarget.session.key) ?? recapTarget.session)
     : undefined;
   const contextMenuRecord = contextMenu
-    ? state?.tasks.find(item => item.task.id === contextMenu.taskId)
+    ? state?.tasks.find(item => item.task.code === contextMenu.taskId)
     : undefined;
   const activeTaskCount = state?.tasks.filter(item => !item.task.archived).length;
-  const highlightedRecord = highlighted ? state?.tasks.find(item => item.task.id === highlighted) : undefined;
+  const highlightedRecord = highlighted ? state?.tasks.find(item => item.task.code === highlighted) : undefined;
 
   useEffect(() => {
     if (detailTaskId && state && !detailRecord) {
@@ -361,7 +380,7 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
       void handleOpenDsh(session);
       return;
     }
-    if (session.taskId) setSelected(session.taskId);
+    if (session.taskId) setSelected(canonicalCodes.get(taskCodeKey(session.taskId)) ?? session.taskId);
     setContextMenu(undefined);
     setRecapTarget({ session, returnDetailTaskId });
   };
@@ -379,10 +398,10 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
   };
 
   const handleTaskCollab = (taskId: string, action: CollabActionId) => {
-    const record = state?.tasks.find(item => item.task.id === taskId);
+    const record = state?.tasks.find(item => item.task.code === taskId);
     if (!record) return;
     const meta = taskMetaById.get(taskId);
-    const prompt = buildCollabPrompt(action, { code: meta?.code, title: record.task.title });
+    const prompt = buildCollabPrompt(action, { code: meta?.code ?? record.task.code, title: record.task.title });
     void handleInsertPrompt(prompt);
   };
 
@@ -396,10 +415,10 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
   };
 
   const handleToggleTaskArchive = async (taskId: string) => {
-    const record = state?.tasks.find(item => item.task.id === taskId);
+    const record = state?.tasks.find(item => item.task.code === taskId);
     if (!record) return;
     try {
-      await port.updateTask(record.task.id, { archived: !record.task.archived }, record.version);
+      await port.updateTask(record.task.code, { archived: !record.task.archived }, record.version);
       await refresh();
     } catch {
       // No banner hint in outline pane.
@@ -407,10 +426,10 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    const record = state?.tasks.find(item => item.task.id === taskId);
+    const record = state?.tasks.find(item => item.task.code === taskId);
     if (!record) return;
     try {
-      await port.deleteTask(record.task.id, record.version);
+      await port.deleteTask(record.task.code, record.version);
       if (detailTaskId === taskId) setDetailTaskId(undefined);
       if (selected === taskId) setSelected(undefined);
       await refresh();
@@ -485,6 +504,10 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
 
   const handleSelect = (taskId: string) => {
     setSelected(taskId);
+    if (sessions.mainSessionOnly) {
+      setDetailTaskId(taskId);
+      return;
+    }
     const targetSessionId = pickPreferredSessionId(taskId, agent.bindingsByTask, agent.statuses);
     if (!targetSessionId) {
       setDetailTaskId(taskId);
@@ -496,21 +519,23 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
   const formatDshBadge = (profile?: string) => (showProfileName && profile ? `DSH · ${profile}` : 'DSH');
   const now = Date.now();
   const isRecapOpen = Boolean(activeRecapSession && dsh);
-  const recapTaskMeta = activeRecapSession?.taskId ? taskMetaById.get(activeRecapSession.taskId) : undefined;
+  const recapTaskMeta = activeRecapSession?.taskId
+    ? (taskMetaById.get(activeRecapSession.taskId) ?? taskMetaById.get(taskCodeKey(activeRecapSession.taskId)))
+    : undefined;
 
   const menuElement = contextMenu && contextMenuRecord ? (
     <TaskContextMenu
-      taskCode={taskMetaById.get(contextMenuRecord.task.id)?.code}
+      taskCode={taskMetaById.get(contextMenuRecord.task.code)?.code ?? contextMenuRecord.task.code}
       taskTitle={contextMenuRecord.task.title}
       archived={contextMenuRecord.task.archived}
       point={contextMenu.point}
       showCollab={Boolean(dsh)}
       canReveal={Boolean(revealTask)}
-      onOpenDetail={() => handleOpenTaskDetail(contextMenuRecord.task.id)}
-      onReveal={revealTask ? () => void handleRevealTask(contextMenuRecord.task.id) : undefined}
-      onCollab={action => handleTaskCollab(contextMenuRecord.task.id, action)}
-      onToggleArchive={() => void handleToggleTaskArchive(contextMenuRecord.task.id)}
-      onDelete={() => void handleDeleteTask(contextMenuRecord.task.id)}
+      onOpenDetail={() => handleOpenTaskDetail(contextMenuRecord.task.code)}
+      onReveal={revealTask ? () => void handleRevealTask(contextMenuRecord.task.code) : undefined}
+      onCollab={action => handleTaskCollab(contextMenuRecord.task.code, action)}
+      onToggleArchive={() => void handleToggleTaskArchive(contextMenuRecord.task.code)}
+      onDelete={() => void handleDeleteTask(contextMenuRecord.task.code)}
       onClose={() => setContextMenu(undefined)}
     />
   ) : null;
@@ -543,13 +568,17 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
             </button>
           </div>
           <TaskDetail
-            key={detailRecord.task.id}
+            key={detailRecord.task.code}
             record={detailRecord}
             state={state}
             port={port}
             sessions={sessions}
             sessionId={sessionId}
             onChanged={refresh}
+            onCodeChanged={nextCode => {
+              setSelected(nextCode);
+              setDetailTaskId(nextCode);
+            }}
           />
           {detailDshSessions.length > 0 && (
             <section className="taskmd-sessions taskmd-dsh-detail-sessions" aria-label="DSH 关联会话">
@@ -572,7 +601,7 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
                         type="button"
                         className="taskmd-dsh-detail-title-btn"
                         title={`速览「${item.title || item.sessionId}」`}
-                        onClick={() => handleOpenDshRecap(item, detailRecord.task.id)}
+                        onClick={() => handleOpenDshRecap(item, detailRecord.task.code)}
                       >
                         {item.title || item.sessionId}
                       </button>
@@ -613,7 +642,7 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
                 type="button"
                 className="taskmd-agy-detail-btn"
                 title={`打开「${highlightedRecord.task.title}」正文与设置`}
-                onClick={() => handleOpenTaskDetail(highlightedRecord.task.id)}
+                onClick={() => handleOpenTaskDetail(highlightedRecord.task.code)}
               >
                 正文与设置
               </button>

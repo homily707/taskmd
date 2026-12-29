@@ -33,6 +33,7 @@ export interface DshControlClient {
 
 interface RawDshSession {
   sessionId?: unknown;
+  taskCode?: unknown;
   taskId?: unknown;
   title?: unknown;
   cwd?: unknown;
@@ -154,7 +155,9 @@ function mapRawDshSession(profile: string, raw: RawDshSession): DshSessionSummar
     : undefined;
   const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : undefined;
   const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined;
-  const taskId = typeof raw.taskId === 'string' && raw.taskId.trim() ? raw.taskId.trim() : undefined;
+  const taskId = typeof raw.taskCode === 'string' && raw.taskCode.trim()
+    ? raw.taskCode.trim()
+    : (typeof raw.taskId === 'string' && raw.taskId.trim() ? raw.taskId.trim() : undefined);
   const cwd = typeof raw.cwd === 'string' && raw.cwd.trim() ? raw.cwd.trim() : undefined;
   const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : undefined;
   const reasoningEffort = typeof raw.reasoningEffort === 'string' && raw.reasoningEffort.trim()

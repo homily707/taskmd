@@ -3,8 +3,8 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { TaskFiles } from '../core/files.js';
-import { TaskError, type CreateTaskInput, type HomeSettings, type TaskChanges } from '../types.js';
+import { machineBindingsDirectory, TaskFiles } from '../core/files.js';
+import { TaskError, type CreateTaskInput, type HomeSettings, type TaskChanges, type TaskSessionBinding } from '../types.js';
 import { startCdpComposerBridge, type ComposerInserter } from './cdp-composer.js';
 import { createDshControlClient, type DshControlClient } from './dsh-control.js';
 import { createConversationServiceClient, type ConversationServiceClient } from './ls.js';
@@ -56,7 +56,7 @@ async function defaultRevealPath(targetPath: string): Promise<void> {
 function errorPayload(error: unknown): SidecarResponseLike {
   if (error instanceof TaskError) {
     const status = error.code === 'version_conflict' ? 409
-      : error.code === 'not_found' ? 404
+      : (error.code === 'not_found' || error.code === 'task_not_found') ? 404
         : 400;
     return {
       status,
@@ -162,6 +162,20 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
 
   app.api('/api/tasks/read', wrap(async data => files.read(asString(data.id, 'id'))));
 
+  const listBindings = async (taskId?: string): Promise<TaskSessionBinding[]> => {
+    if (!files.isShared) return files.bindings(taskId);
+    const rows = await files.mainSessions(taskId);
+    return rows.map(({ code, ...session }) => ({ taskId: code, ...session }));
+  };
+  const bindSession = async (taskId: string, sessionId: string): Promise<void> => {
+    if (files.isShared) await files.bindMain(taskId, sessionId);
+    else await files.bind(taskId, sessionId);
+  };
+  const unbindSession = async (taskId: string, sessionId: string): Promise<void> => {
+    if (files.isShared) await files.unbindMain(taskId, sessionId);
+    else await files.unbind(taskId, sessionId);
+  };
+
   app.api('/api/tasks/create', wrap(async data => {
     const input: CreateTaskInput = {
       title: asString(data.title, 'title'),
@@ -172,7 +186,7 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
     };
     const record = await files.create(input);
     if (typeof data.sessionId === 'string' && data.sessionId.trim()) {
-      await files.bind(record.task.id, data.sessionId.trim());
+      await bindSession(record.task.code, data.sessionId.trim());
     }
     bumpRevision();
     return record;
@@ -210,13 +224,13 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
   }));
 
   app.api('/api/bindings', wrap(async data => ({
-    bindings: await files.bindings(typeof data.taskId === 'string' && data.taskId ? data.taskId : undefined),
+    bindings: await listBindings(typeof data.taskId === 'string' && data.taskId ? data.taskId : undefined),
   })));
 
   app.api('/api/bind', wrap(async data => {
     const taskId = asString(data.taskId, 'taskId');
     const sessionId = asString(data.sessionId, 'sessionId');
-    await files.bind(taskId, sessionId);
+    await bindSession(taskId, sessionId);
     bumpRevision();
     return { bound: true };
   }));
@@ -224,13 +238,14 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
   app.api('/api/unbind', wrap(async data => {
     const taskId = asString(data.taskId, 'taskId');
     const sessionId = asString(data.sessionId, 'sessionId');
-    await files.unbind(taskId, sessionId);
+    await unbindSession(taskId, sessionId);
     bumpRevision();
     return { unbound: true };
   }));
 
   app.api('/api/touch', wrap(async data => {
     const sessionId = asString(data.sessionId, 'sessionId');
+    if (files.isShared) return { touched: false };
     const touched = await files.touch(sessionId);
     if (touched) bumpRevision();
     return { touched };
@@ -239,9 +254,9 @@ export function registerTaskmdSidecar(app: SidecarAppLike, options: TaskmdSideca
   app.api('/api/sessions/statuses', wrap(async () => {
     const statuses = [...await ls.listConversations({ includeArchived: true, pageSize: 100 })];
     const seen = new Set(statuses.map(item => item.sessionId));
-    const bindings = await files.bindings().catch(() => []);
+    const bindings = await listBindings().catch(() => []);
     const now = Date.now();
-    const missingIds = [...new Set(bindings.map(item => item.sessionId))]
+    const missingIds = [...new Set(bindings.filter(item => item.local !== false).map(item => item.sessionId))]
       .filter(id => !seen.has(id) && (now - (missedLookups.get(id) ?? 0)) >= 30_000);
     if (missingIds.length) {
       const resolved = await Promise.all(
@@ -311,7 +326,12 @@ export async function startTaskmdSidecar(): Promise<void> {
   const app = new SidecarApp();
   const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR
     || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'taskmd');
-  const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 10000 });
+  const files = new TaskFiles({
+    localDirectory: dataDir,
+    pollIntervalMs: 10000,
+    bindingsDirectory: machineBindingsDirectory(),
+    runtime: 'agy',
+  });
   await files.init();
   const prefs = createAgyPrefsStore(dataDir);
   let notifyPrefs: ((next: AgyPrefs) => void) | undefined;

@@ -117,8 +117,8 @@ var require_react_production = __commonJS({
       return ReactElement(oldElement.type, newKey, oldElement.props);
     }
     __name(cloneAndReplaceKey, "cloneAndReplaceKey");
-    function isValidElement(object2) {
-      return "object" === typeof object2 && null !== object2 && object2.$$typeof === REACT_ELEMENT_TYPE;
+    function isValidElement(object3) {
+      return "object" === typeof object3 && null !== object3 && object3.$$typeof === REACT_ELEMENT_TYPE;
     }
     __name(isValidElement, "isValidElement");
     function escape(key) {
@@ -733,8 +733,8 @@ var require_react_development = __commonJS({
         isValidElement(node) ? node._store && (node._store.validated = 1) : "object" === typeof node && null !== node && node.$$typeof === REACT_LAZY_TYPE && ("fulfilled" === node._payload.status ? isValidElement(node._payload.value) && node._payload.value._store && (node._payload.value._store.validated = 1) : node._store && (node._store.validated = 1));
       }
       __name(validateChildKeys, "validateChildKeys");
-      function isValidElement(object2) {
-        return "object" === typeof object2 && null !== object2 && object2.$$typeof === REACT_ELEMENT_TYPE;
+      function isValidElement(object3) {
+        return "object" === typeof object3 && null !== object3 && object3.$$typeof === REACT_ELEMENT_TYPE;
       }
       __name(isValidElement, "isValidElement");
       function escape(key) {
@@ -1542,21 +1542,22 @@ var require_react = __commonJS({
 // src/agy/sidecar.ts
 import { execFile as execFile2 } from "node:child_process";
 import { existsSync as existsSync4, readFileSync as readFileSync3, realpathSync } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import { dirname as dirname3, join as join5 } from "node:path";
+import { homedir as homedir4 } from "node:os";
+import { dirname as dirname3, join as join6 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // src/core/files.ts
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { lstat, mkdir as mkdir2, open, readdir as readdir2, realpath, rename as rename2, stat, unlink } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, extname, isAbsolute as isAbsolute2, join as join2, relative, resolve, sep } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
 
 // src/types.ts
 var TaskError = class extends Error {
-  constructor(code2, message, details) {
+  constructor(code, message, details) {
     super(message);
-    this.code = code2;
+    this.code = code;
     this.details = details;
     this.name = "TaskError";
   }
@@ -1565,22 +1566,37 @@ var TaskError = class extends Error {
   }
 };
 
+// src/core/bindings.ts
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, rename, rmdir } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
 // src/core/codes.ts
 var TASK_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/;
 function normalizeTaskCode(value) {
   return value.trim();
 }
 __name(normalizeTaskCode, "normalizeTaskCode");
-function taskCodeKey(code2) {
-  return code2.trim().toUpperCase();
+function taskCodeKey(code) {
+  return code.trim().toUpperCase();
 }
 __name(taskCodeKey, "taskCodeKey");
-function isValidTaskCode(code2) {
-  return TASK_CODE_PATTERN.test(code2.trim());
+function isValidTaskCode(code) {
+  return TASK_CODE_PATTERN.test(code.trim());
 }
 __name(isValidTaskCode, "isValidTaskCode");
-function validateTaskCode(code2) {
-  if (typeof code2 !== "string" || !isValidTaskCode(code2)) {
+function taskByCode(records, code) {
+  validateTaskCode(code);
+  const key = taskCodeKey(code);
+  const matches = records.filter(({ task }) => taskCodeKey(task.code) === key);
+  if (!matches.length) throw new TaskError("task_not_found", `\u6CA1\u6709\u4EE3\u53F7\u4E3A ${code} \u7684\u4EFB\u52A1\u3002`);
+  if (matches.length > 1) throw new TaskError("duplicate_code", `\u4EFB\u52A1\u4EE3\u53F7 ${code} \u91CD\u590D\u3002`);
+  return matches[0];
+}
+__name(taskByCode, "taskByCode");
+function validateTaskCode(code) {
+  if (typeof code !== "string" || !isValidTaskCode(code)) {
     throw new TaskError(
       "invalid_document",
       'Task code must be 1\u201324 characters of letters, digits, ".", "_" or "-", starting with a letter or digit.'
@@ -1588,14 +1604,6 @@ function validateTaskCode(code2) {
   }
 }
 __name(validateTaskCode, "validateTaskCode");
-function compareStrings(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-__name(compareStrings, "compareStrings");
-function compareTasksForCode(a, b) {
-  return a.order - b.order || compareStrings(a.title, b.title) || compareStrings(a.id, b.id);
-}
-__name(compareTasksForCode, "compareTasksForCode");
 function nextTopLevelCode(usedKeys) {
   let n = 1;
   while (usedKeys.has(`T${n}`)) n += 1;
@@ -1610,94 +1618,161 @@ function nextChildCode(parentCode, usedKeys) {
 }
 __name(nextChildCode, "nextChildCode");
 function resolveTaskCodes(tasks) {
-  const sorted = [...tasks].sort(compareTasksForCode);
-  const byId = new Map(sorted.map((task) => [task.id, task]));
-  const resolved = /* @__PURE__ */ new Map();
-  const usedKeys = /* @__PURE__ */ new Set();
-  for (const task of sorted) {
-    if (typeof task.code === "string" && isValidTaskCode(task.code)) {
-      const normalized = normalizeTaskCode(task.code);
-      resolved.set(task.id, normalized);
-      usedKeys.add(taskCodeKey(normalized));
-    }
-  }
-  const children = /* @__PURE__ */ new Map();
-  for (const task of sorted) {
-    const parentId = task.parent && byId.has(task.parent) ? task.parent : null;
-    const list = children.get(parentId);
-    if (list) list.push(task);
-    else children.set(parentId, [task]);
-  }
-  const visited = /* @__PURE__ */ new Set();
-  const visit = /* @__PURE__ */ __name((parentId) => {
-    for (const task of children.get(parentId) ?? []) {
-      if (visited.has(task.id)) continue;
-      visited.add(task.id);
-      if (!resolved.has(task.id)) {
-        const parentCode = parentId !== null ? resolved.get(parentId) : void 0;
-        const allocated = parentCode ? nextChildCode(parentCode, usedKeys) : nextTopLevelCode(usedKeys);
-        resolved.set(task.id, allocated);
-        usedKeys.add(taskCodeKey(allocated));
-      }
-      visit(task.id);
-    }
-  }, "visit");
-  visit(null);
-  for (const task of sorted) {
-    if (!resolved.has(task.id)) {
-      const allocated = nextTopLevelCode(usedKeys);
-      resolved.set(task.id, allocated);
-      usedKeys.add(taskCodeKey(allocated));
-    }
-  }
-  return resolved;
+  return new Map(tasks.map((task) => [task.code, task.code]));
 }
 __name(resolveTaskCodes, "resolveTaskCodes");
-function assertUniqueExplicitCode(tasks, code2, excludeTaskId) {
-  const key = taskCodeKey(code2);
+function assertUniqueExplicitCode(tasks, code, previousCode) {
+  const key = taskCodeKey(code);
   const conflict = tasks.find(
-    (task) => task.id !== excludeTaskId && typeof task.code === "string" && taskCodeKey(task.code) === key
+    (task) => task.code !== previousCode && taskCodeKey(task.code) === key
   );
   if (conflict) {
-    throw new TaskError("duplicate_code", `Task code ${code2} is already used by ${conflict.title}.`);
+    throw new TaskError("duplicate_code", `Task code ${code} is already used by ${conflict.title}.`);
   }
 }
 __name(assertUniqueExplicitCode, "assertUniqueExplicitCode");
-function allocateCodeForCreate(tasks, parentId, requestedCode) {
+function allocateCodeForCreate(tasks, parentCode, requestedCode) {
   if (requestedCode !== void 0 && requestedCode.trim() !== "") {
     validateTaskCode(requestedCode);
     const normalized = normalizeTaskCode(requestedCode);
     assertUniqueExplicitCode(tasks, normalized);
     return normalized;
   }
-  const resolved = resolveTaskCodes(tasks);
-  const usedKeys = new Set([...resolved.values()].map(taskCodeKey));
-  const parentCode = parentId !== null ? resolved.get(parentId) : void 0;
-  return parentCode ? nextChildCode(parentCode, usedKeys) : nextTopLevelCode(usedKeys);
+  const usedKeys = new Set(tasks.map((task) => taskCodeKey(task.code)));
+  if (parentCode) {
+    const child = nextChildCode(parentCode, usedKeys);
+    if (isValidTaskCode(child)) return child;
+  }
+  return nextTopLevelCode(usedKeys);
 }
 __name(allocateCodeForCreate, "allocateCodeForCreate");
 
+// src/core/bindings.ts
+function validName(value) {
+  return typeof value === "string" && !!value.trim() && value.length <= 500 && !value.includes("\0");
+}
+__name(validName, "validName");
+function assertSessionId(value) {
+  if (!validName(value)) throw new TaskError("invalid_session", "Session ID must be a nonempty string of at most 500 characters.");
+}
+__name(assertSessionId, "assertSessionId");
+function validHost(runtime, profile) {
+  return runtime === "dsh" ? validName(profile) : runtime === "agy" && (profile === void 0 || validName(profile));
+}
+__name(validHost, "validHost");
+function bindingHost(runtime, profile) {
+  if (!validHost(runtime, profile)) {
+    throw new TaskError("invalid_settings", "Invalid binding runtime or profile. DSH requires a profile.");
+  }
+  return profile === void 0 ? { runtime } : { runtime, profile };
+}
+__name(bindingHost, "bindingHost");
+function isLocal(host, row) {
+  return row.runtime === host.runtime && row.profile === host.profile;
+}
+__name(isLocal, "isLocal");
+function object(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+__name(object, "object");
+function decodeBindings(value) {
+  if (value === void 0) return {};
+  const invalid2 = /* @__PURE__ */ __name(() => new TaskError("invalid_local_data", "Invalid main session bindings."), "invalid");
+  if (!object(value)) throw invalid2();
+  for (const [directory, rows] of Object.entries(value)) {
+    if (!isAbsolute(directory) || !object(rows)) throw invalid2();
+    const sessions = /* @__PURE__ */ new Set();
+    for (const [key, row] of Object.entries(rows)) {
+      if (!isValidTaskCode(key) || key !== taskCodeKey(key) || !object(row) || !validHost(row.runtime, row.profile) || !validName(row.sessionId) || Object.keys(row).some((k) => !["runtime", "profile", "sessionId"].includes(k))) throw invalid2();
+      const session = JSON.stringify([row.runtime, row.profile, row.sessionId]);
+      if (sessions.has(session)) throw invalid2();
+      sessions.add(session);
+    }
+  }
+  return value;
+}
+__name(decodeBindings, "decodeBindings");
+function errno(error) {
+  return error?.code;
+}
+__name(errno, "errno");
+async function release(directory, marker) {
+  if (marker) {
+    try {
+      await rmdir(join(directory, marker));
+    } catch (error) {
+      if (errno(error) !== "ENOENT") throw error;
+    }
+  }
+  try {
+    await rmdir(directory);
+  } catch (error) {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(errno(error) ?? "")) throw error;
+  }
+}
+__name(release, "release");
+async function recover(lock) {
+  let names;
+  try {
+    names = await readdir(lock);
+  } catch (error) {
+    if (errno(error) === "ENOENT") return;
+    throw error;
+  }
+  if (!names.length) return release(lock);
+  if (names.length !== 1 || !/^[1-9]\d{0,9}\.[a-f0-9]{16}$/.test(names[0])) {
+    throw new TaskError("invalid_local_data", "Invalid main session lock.");
+  }
+  const [pid] = names[0].split(".");
+  try {
+    process.kill(Number(pid), 0);
+  } catch (error) {
+    if (errno(error) === "ESRCH") await release(lock, names[0]);
+    else if (errno(error) !== "EPERM") throw error;
+  }
+}
+__name(recover, "recover");
+async function withBindingLock(directory, operation) {
+  const lock = join(directory, "main-sessions.lock");
+  const marker = `${process.pid}.${randomBytes(8).toString("hex")}`;
+  let owned = join(directory, `.claim-${marker}`);
+  await mkdir(join(owned, marker), { recursive: true, mode: 448 });
+  try {
+    const deadline = performance.now() + 15e3;
+    for (; ; ) {
+      try {
+        await rename(owned, lock);
+        owned = lock;
+        break;
+      } catch (error) {
+        if (!["ENOTEMPTY", "EEXIST", "EPERM"].includes(errno(error) ?? "")) throw error;
+        if (performance.now() >= deadline) throw new TaskError("binding_busy", "\u4E3B\u4F1A\u8BDD\u5173\u8054\u6B63\u5728\u66F4\u65B0\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+        await recover(lock);
+        await delay(12 + Math.random() * 28);
+      }
+    }
+    return await operation();
+  } finally {
+    await release(owned, marker);
+  }
+}
+__name(withBindingLock, "withBindingLock");
+
 // src/core/document.ts
 import { createHash } from "node:crypto";
-var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var changesFields = /* @__PURE__ */ new Set(["title", "code", "summary", "parent", "order", "archived", "body"]);
 function hash(content) {
   return createHash("sha256").update(content).digest("hex");
 }
 __name(hash, "hash");
-function validateId(id) {
-  if (typeof id !== "string" || !UUID.test(id)) throw new TaskError("invalid_id", "Task ID must be a lowercase UUID.");
-}
-__name(validateId, "validateId");
 function invalid(message) {
   throw new TaskError("invalid_document", message);
 }
 __name(invalid, "invalid");
 function validateTask(task) {
-  validateId(task.id);
   if (typeof task.title !== "string" || !task.title.trim()) invalid("Title must be a nonempty string.");
-  if (task.code !== void 0) validateTaskCode(task.code);
-  if (task.parent !== null) validateId(task.parent);
+  validateTaskCode(task.code);
+  if (task.parent !== null) validateTaskCode(task.parent);
   if (task.summary !== void 0 && (typeof task.summary !== "string" || task.summary.length > 500)) invalid("Summary must be a string of at most 500 characters.");
   if (!Number.isSafeInteger(task.order)) invalid("Order must be a safe integer.");
   if (typeof task.archived !== "boolean") invalid("Archived must be a boolean.");
@@ -1723,6 +1798,10 @@ var MAX_LOCAL = 4 * 1024 * 1024;
 var MAX_DOCUMENT = 1024 * 1024;
 var MAX_ATTACHMENT = 8 * 1024 * 1024;
 var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function machineBindingsDirectory() {
+  return join2(homedir(), ".taskmd");
+}
+__name(machineBindingsDirectory, "machineBindingsDirectory");
 var pending = Promise.resolve();
 function serialized(operation) {
   const result = pending.then(operation, operation);
@@ -1731,16 +1810,15 @@ function serialized(operation) {
   return result;
 }
 __name(serialized, "serialized");
-function code(error) {
+function fileErrorCode(error) {
   return error?.code;
 }
-__name(code, "code");
+__name(fileErrorCode, "fileErrorCode");
 function within(root, target) {
   const suffix = relative(root, target);
-  return suffix === "" || !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
+  return suffix === "" || !isAbsolute2(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
 }
 __name(within, "within");
-var ID_LENGTHS = [8, 12, 16, 20, 32, 36];
 var MAX_TITLE_BYTES = 180;
 function clipBytes(value, maxBytes) {
   if (Buffer.byteLength(value) <= maxBytes) return value;
@@ -1759,21 +1837,21 @@ function cleanFolderBase(title) {
   return clipped && !reserved ? clipped : `_${clipped || "task"}`;
 }
 __name(cleanFolderBase, "cleanFolderBase");
-function taskFolderName(title, id, idLength = 8) {
+function taskFolderName(title, code) {
   const base = cleanFolderBase(title);
-  return id ? `${base}--${id.slice(0, idLength)}` : base;
+  return code ? `${base}--${code}` : base;
 }
 __name(taskFolderName, "taskFolderName");
-function object(value) {
+function object2(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
-__name(object, "object");
+__name(object2, "object");
 function settingsOf(value) {
-  if (!object(value) || typeof value.homeDirectory !== "string" || value.homeDirectory !== "" && (!isAbsolute(value.homeDirectory) || value.homeDirectory.includes("\0")) || !(value.homeWorkspaceId === null || typeof value.homeWorkspaceId === "string")) {
+  if (!object2(value) || typeof value.homeDirectory !== "string" || value.homeDirectory !== "" && (!isAbsolute2(value.homeDirectory) || value.homeDirectory.includes("\0")) || !(value.homeWorkspaceId === null || typeof value.homeWorkspaceId === "string")) {
     throw new TaskError("invalid_settings", "Home must be an absolute workspace directory.");
   }
   const tasksDirectory = value.tasksDirectory ?? "tasks";
-  if (typeof tasksDirectory !== "string" || !tasksDirectory.trim() || isAbsolute(tasksDirectory) || /[\\\0:]/.test(tasksDirectory) || tasksDirectory.split("/").some((part) => part === ".." || part === ".")) {
+  if (typeof tasksDirectory !== "string" || !tasksDirectory.trim() || isAbsolute2(tasksDirectory) || /[\\\0:]/.test(tasksDirectory) || tasksDirectory.split("/").some((part) => part === ".." || part === ".")) {
     throw new TaskError("invalid_settings", "Tasks directory must be a relative directory within Home.");
   }
   return {
@@ -1788,7 +1866,7 @@ async function exists(path) {
     await lstat(path);
     return true;
   } catch (error) {
-    if (code(error) === "ENOENT") return false;
+    if (fileErrorCode(error) === "ENOENT") return false;
     throw error;
   }
 }
@@ -1826,14 +1904,14 @@ async function json(path) {
   try {
     return JSON.parse(await text(path, MAX_LOCAL));
   } catch (error) {
-    if (code(error) === "ENOENT") return void 0;
+    if (fileErrorCode(error) === "ENOENT") return void 0;
     if (error instanceof SyntaxError) throw new TaskError("invalid_local_data", `Invalid JSON: ${path}`);
     throw error;
   }
 }
 __name(json, "json");
 async function atomicWrite(path, content, beforeCommit) {
-  const temp = join(dirname(path), `.taskmd-${randomUUID()}.tmp`);
+  const temp = join2(dirname(path), `.taskmd-${randomBytes2(10).toString("hex")}.tmp`);
   try {
     const file = await open(temp, "wx", 384);
     try {
@@ -1843,10 +1921,10 @@ async function atomicWrite(path, content, beforeCommit) {
       await file.close();
     }
     await beforeCommit?.();
-    await rename(temp, path);
+    await rename2(temp, path);
   } finally {
     await unlink(temp).catch((error) => {
-      if (code(error) !== "ENOENT") throw error;
+      if (fileErrorCode(error) !== "ENOENT") throw error;
     });
   }
 }
@@ -1858,58 +1936,32 @@ async function writeJson(path, data) {
   await atomicWrite(path, content);
 }
 __name(writeJson, "writeJson");
-function serializeMeta(meta) {
-  return `${JSON.stringify(meta, null, 2)}
+function serializeMeta({ code, order, archived, summary }) {
+  return `${JSON.stringify({ code, order, archived, summary }, null, 2)}
 `;
 }
 __name(serializeMeta, "serializeMeta");
-function versionOf(folder, rawMeta, body) {
-  return hash(`${folder}\0${rawMeta}\0${body}`);
+function versionOf(path, parent, rawMeta, body) {
+  return hash(JSON.stringify([path, parent, rawMeta, body]));
 }
 __name(versionOf, "versionOf");
-function parseMeta(raw, title) {
+function parseMeta(raw) {
   let data;
   try {
     data = JSON.parse(raw);
   } catch {
     throw new TaskError("invalid_document", "Invalid .task.json metadata.");
   }
-  if (!object(data)) throw new TaskError("invalid_document", ".task.json must be a JSON object.");
-  const rawCode = data.code;
-  const parsedCode = typeof rawCode === "string" ? rawCode.trim() ? normalizeTaskCode(rawCode) : void 0 : rawCode;
-  const meta = {
-    taskmd: 1,
-    id: data.id,
-    parent: data.parent ?? null,
+  if (!object2(data)) throw new TaskError("invalid_document", ".task.json must be a JSON object.");
+  validateTaskCode(data.code);
+  return {
+    code: normalizeTaskCode(data.code),
     order: data.order ?? 0,
     archived: data.archived ?? false,
-    ...parsedCode !== void 0 ? { code: parsedCode } : {},
     ...data.summary !== void 0 ? { summary: data.summary } : {}
   };
-  validateTask({ ...meta, title, body: "" });
-  return meta;
 }
 __name(parseMeta, "parseMeta");
-function parentError(task, tasks) {
-  const byId = new Map(tasks.map((item) => [item.id, item]));
-  const seen = /* @__PURE__ */ new Set([task.id]);
-  let parent = task.parent;
-  while (parent !== null) {
-    if (seen.has(parent)) return "Parent hierarchy must not contain cycles.";
-    seen.add(parent);
-    const ancestor = byId.get(parent);
-    if (!ancestor) return `Parent ${parent} does not exist.`;
-    parent = ancestor.parent;
-  }
-  return void 0;
-}
-__name(parentError, "parentError");
-function assertSessionId(value) {
-  if (typeof value !== "string" || !value.trim() || value.length > 500 || value.includes("\0")) {
-    throw new TaskError("invalid_session", "Session ID must be a nonempty string of at most 500 characters.");
-  }
-}
-__name(assertSessionId, "assertSessionId");
 function isTaskDirectoryName(name) {
   return Boolean(name) && !name.startsWith(".") && name !== INBOX_DIRECTORY && name !== DELETED_DIRECTORY;
 }
@@ -1919,6 +1971,7 @@ var TaskFiles = class {
     __name(this, "TaskFiles");
   }
   localDirectory;
+  shared;
   pollIntervalMs;
   settings = { ...defaults };
   home = "";
@@ -1929,9 +1982,17 @@ var TaskFiles = class {
   polling = false;
   closed = false;
   constructor(options) {
-    if (!options.localDirectory || !isAbsolute(options.localDirectory)) throw new TaskError("invalid_settings", "Local directory must be absolute.");
+    if (!options.localDirectory || !isAbsolute2(options.localDirectory)) throw new TaskError("invalid_settings", "Local directory must be absolute.");
     this.localDirectory = resolve(options.localDirectory);
+    if (options.bindingsDirectory !== void 0 && options.runtime !== void 0) {
+      if (!isAbsolute2(options.bindingsDirectory)) throw new TaskError("invalid_settings", "Bindings directory must be absolute.");
+      const directory = resolve(options.bindingsDirectory);
+      this.shared = { directory, path: join2(directory, "main-sessions.json"), host: bindingHost(options.runtime, options.profile) };
+    }
     this.pollIntervalMs = Math.max(250, Math.round(options.pollIntervalMs ?? 2e3));
+  }
+  get isShared() {
+    return Boolean(this.shared);
   }
   async init() {
     await serialized(async () => {
@@ -1988,8 +2049,8 @@ var TaskFiles = class {
     }
   }
   async prepare() {
-    await mkdir(this.localDirectory, { recursive: true, mode: 448 });
-    this.settings = settingsOf(await json(join(this.localDirectory, "settings.json")) ?? defaults);
+    await mkdir2(this.localDirectory, { recursive: true, mode: 448 });
+    this.settings = settingsOf(await json(join2(this.localDirectory, "settings.json")) ?? defaults);
     const paths = await this.paths(this.settings);
     this.home = paths.home;
     this.directory = paths.directory;
@@ -2000,11 +2061,11 @@ var TaskFiles = class {
     if (!(await stat(home)).isDirectory()) throw new TaskError("invalid_settings", "Home must be a directory.");
     let directory = home;
     for (const part of settings.tasksDirectory.split("/").filter(Boolean)) {
-      const candidate = join(directory, part);
+      const candidate = join2(directory, part);
       try {
-        await mkdir(candidate);
+        await mkdir2(candidate);
       } catch (error) {
-        if (code(error) !== "EEXIST") throw error;
+        if (fileErrorCode(error) !== "EEXIST") throw error;
       }
       directory = await realpath(candidate);
       if (!within(home, directory) || directory === home || !(await stat(directory)).isDirectory()) {
@@ -2014,6 +2075,11 @@ var TaskFiles = class {
     if (directory === home) throw new TaskError("invalid_settings", "Tasks directory must be below Home.");
     const local = await realpath(this.localDirectory);
     if (within(directory, local) || within(local, directory)) throw new TaskError("invalid_settings", "Tasks and local settings directories must be separate.");
+    if (this.shared && this.shared.directory !== this.localDirectory) {
+      await mkdir2(this.shared.directory, { recursive: true, mode: 448 });
+      const shared = await realpath(this.shared.directory);
+      if (within(directory, shared) || within(shared, directory)) throw new TaskError("invalid_settings", "Tasks and bindings directories must be separate.");
+    }
     return { home, directory };
   }
   configured() {
@@ -2023,35 +2089,26 @@ var TaskFiles = class {
     const paths = await this.paths(this.settings);
     if (paths.home !== this.home || paths.directory !== this.directory) throw new TaskError("path_changed", "Home or tasks directory changed during the operation.");
   }
-  /**
-   * Visit task folders. A task lives directly below the tasks directory, or
-   * inside its parent task's folder; a nested folder is a task only when it
-   * already carries metadata, so ordinary material directories stay material.
-   * The callback decides whether the folder is a task and may be descended into.
-   */
-  async walkSubdirs(dirPath, topLevel, visit) {
+  /** Descend only through actual task directories, never through materials or links. */
+  async walkTaskDirs(dir, parent, visit) {
     let entries;
     try {
-      entries = await readdir(dirPath, { withFileTypes: true });
+      entries = await readdir2(dir, { withFileTypes: true });
     } catch (error) {
-      if (code(error) === "ENOENT") return;
+      if (fileErrorCode(error) === "ENOENT") return;
       throw error;
     }
-    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-    for (const entry of entries) {
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory() || !isTaskDirectoryName(entry.name)) continue;
-      if (topLevel && (entry.name === INBOX_DIRECTORY || entry.name === DELETED_DIRECTORY)) continue;
-      const childPath = join(dirPath, entry.name);
-      if (await visit(childPath, entry.name, topLevel)) await this.walkSubdirs(childPath, false, visit);
+      const path = join2(dir, entry.name);
+      const code = await visit(path, parent);
+      if (code) await this.walkTaskDirs(path, code, visit);
     }
-  }
-  async walkTaskDirs(visit) {
-    await this.walkSubdirs(this.directory, true, visit);
   }
   /** Detect cloud-sync conflict copies of `.task.json` (e.g. `.task (1).json`). */
   async findMetaConflict(dirPath) {
     try {
-      const names = await readdir(dirPath);
+      const names = await readdir2(dirPath);
       names.sort((a, b) => a.localeCompare(b));
       return names.find((name) => TASK_META_CONFLICT.test(name));
     } catch {
@@ -2060,94 +2117,70 @@ var TaskFiles = class {
   }
   async readOptionalReadme(dirPath) {
     try {
-      return await text(join(dirPath, TASK_README_FILE), MAX_DOCUMENT);
+      return await text(join2(dirPath, TASK_README_FILE), MAX_DOCUMENT);
     } catch (error) {
-      if (code(error) === "ENOENT") return "";
+      if (fileErrorCode(error) === "ENOENT") return "";
       throw error;
     }
   }
-  async readFolderRecord(dirPath) {
-    const title = basename(dirPath);
-    const rawMeta = await text(join(dirPath, TASK_META_FILE), MAX_LOCAL);
-    const meta = parseMeta(rawMeta, title);
-    const body = await this.readOptionalReadme(dirPath);
-    const task = {
-      id: meta.id,
-      title,
-      ...meta.code !== void 0 ? { code: meta.code } : {},
-      ...meta.summary !== void 0 ? { summary: meta.summary } : {},
-      parent: meta.parent,
-      order: meta.order,
-      archived: meta.archived,
-      body
-    };
-    return {
-      task,
-      version: versionOf(title, rawMeta, body),
-      path: dirPath
-    };
+  async readFolderRecord(path, parent) {
+    const rawMeta = await text(join2(path, TASK_META_FILE), MAX_LOCAL);
+    const meta = parseMeta(rawMeta);
+    const body = await this.readOptionalReadme(path);
+    const task = { ...meta, title: basename(path), parent, body };
+    validateTask(task);
+    return { task, path, version: versionOf(path, parent, rawMeta, body) };
   }
+  /** Keep conflicts in the internal index so no operation can pick a duplicate by accident. */
   async scan() {
     const state = { settings: { ...this.settings }, tasks: [], diagnostics: [] };
     if (!this.directory) return state;
     await this.assertDirectory();
-    const seen = /* @__PURE__ */ new Map();
-    const registerRecord = /* @__PURE__ */ __name((dirPath, name, record) => {
-      const previous = seen.get(record.task.id);
-      if (previous) {
-        state.diagnostics.push({ path: dirPath, message: `Task ID ${record.task.id} is also used by ${previous}.` });
-        return false;
-      }
-      seen.set(record.task.id, name);
-      state.tasks.push(record);
-      return true;
-    }, "registerRecord");
-    const visitExisting = /* @__PURE__ */ __name(async (dirPath, name) => {
-      const conflict = await this.findMetaConflict(dirPath);
-      if (conflict) {
-        state.diagnostics.push({
-          path: dirPath,
-          message: `Cloud sync conflict copy ${conflict} exists; resolve the conflict copy before editing ${TASK_META_FILE}.`
-        });
-      }
-      if (!await exists(join(dirPath, TASK_META_FILE))) {
-        return false;
-      }
-      let record;
+    await this.walkTaskDirs(this.directory, null, async (path, parent) => {
+      const conflict = await this.findMetaConflict(path);
+      if (conflict) state.diagnostics.push({ path, message: `Cloud sync conflict copy ${conflict} exists; resolve it before editing ${TASK_META_FILE}.` });
+      if (!await exists(join2(path, TASK_META_FILE))) return;
       try {
-        record = await this.readFolderRecord(dirPath);
+        const record = await this.readFolderRecord(path, parent);
+        state.tasks.push(record);
+        return record.task.code;
       } catch (error) {
-        state.diagnostics.push({ path: dirPath, message: error.message });
-        return false;
+        state.diagnostics.push({ path, message: `${TASK_META_FILE}: ${error.message}` });
       }
-      return registerRecord(dirPath, name, record);
-    }, "visitExisting");
-    await this.walkTaskDirs(visitExisting);
-    state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.id.localeCompare(b.task.id));
-    const tasks = state.tasks.map((record) => record.task);
-    const seenCodes = /* @__PURE__ */ new Map();
-    for (const record of state.tasks) {
-      const message = parentError(record.task, tasks);
-      if (message) state.diagnostics.push({ path: record.path, message });
-      if (record.task.code !== void 0) {
-        const key = taskCodeKey(record.task.code);
-        const previous = seenCodes.get(key);
-        if (previous) {
-          state.diagnostics.push({ path: record.path, message: `Task code ${record.task.code} is also used by ${previous}.` });
-        } else {
-          seenCodes.set(key, record.task.title);
-        }
-      }
+    });
+    return state;
+  }
+  /** A duplicate code and its subtrees cannot be represented by a code-keyed UI. */
+  async visibleState() {
+    const state = await this.scan();
+    const seen = /* @__PURE__ */ new Set();
+    const duplicates = /* @__PURE__ */ new Set();
+    for (const { task } of state.tasks) {
+      const key = taskCodeKey(task.code);
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
     }
+    if (duplicates.size) {
+      const hidden = /* @__PURE__ */ new Set();
+      state.tasks = state.tasks.filter(({ task, path }) => {
+        if (duplicates.has(taskCodeKey(task.code))) {
+          state.diagnostics.push({ path, message: `Duplicate task code ${task.code}.` });
+        } else if (!hidden.has(dirname(path))) return true;
+        hidden.add(path);
+        return false;
+      });
+    }
+    state.tasks.sort((a, b) => a.task.order - b.task.order || a.task.title.localeCompare(b.task.title) || a.task.code.localeCompare(b.task.code));
     return state;
   }
   async snapshotFingerprint() {
-    return hash(JSON.stringify([await this.scan(), await this.bindingData()]));
+    const bindings = this.shared ? decodeBindings(await json(this.shared.path))[this.directory] : await this.bindingData();
+    return hash(JSON.stringify([await this.scan(), bindings]));
   }
   state() {
     return serialized(async () => {
       await this.prepare();
-      return this.scan();
+      return this.visibleState();
     });
   }
   configure(settings) {
@@ -2155,87 +2188,88 @@ var TaskFiles = class {
       await this.prepareLocal();
       const next = settingsOf(settings);
       const paths = await this.paths(next);
-      await writeJson(join(this.localDirectory, "settings.json"), next);
+      await writeJson(join2(this.localDirectory, "settings.json"), next);
       this.settings = next;
       this.home = paths.home;
       this.directory = paths.directory;
-      const state = await this.scan();
+      const state = await this.visibleState();
       this.notify();
       return state;
     });
   }
   async prepareLocal() {
-    await mkdir(this.localDirectory, { recursive: true, mode: 448 });
+    await mkdir2(this.localDirectory, { recursive: true, mode: 448 });
   }
-  /** Folder names are display labels; `.task.json` UUID is the lookup key. */
-  async findPath(id) {
-    const short = id.slice(0, 8);
-    const matches = [];
-    await this.walkTaskDirs(async (dirPath, name, topLevel) => {
-      if (!topLevel && !await exists(join(dirPath, TASK_META_FILE))) return false;
-      try {
-        if (parseMeta(await text(join(dirPath, TASK_META_FILE), MAX_LOCAL), name).id === id) matches.push({ path: dirPath, name });
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    const found = matches.find((item) => item.name.includes(short)) ?? matches[0];
-    if (found) return found.path;
-    throw new TaskError("not_found", "Task does not exist.");
-  }
-  async readCurrent(id, expected) {
+  current(state, code, expectedVersion) {
     this.configured();
-    validateId(id);
-    await this.assertDirectory();
-    const dirPath = await this.findPath(id);
     let record;
     try {
-      record = await this.readFolderRecord(dirPath);
+      record = taskByCode(state.tasks, code);
     } catch (error) {
-      if (code(error) === "ENOENT") throw new TaskError("not_found", "Task does not exist.");
+      if (error instanceof TaskError && error.code === "task_not_found") throw new TaskError("not_found", "Task does not exist.");
       throw error;
     }
-    if (expected && expected.version !== record.version) {
+    if (expectedVersion !== void 0 && expectedVersion !== record.version) {
       throw new TaskError("version_conflict", "Task changed. Reload and merge your draft before saving.", { latestVersion: record.version });
     }
-    if (record.task.id !== id) throw new TaskError("invalid_document", "Task ID does not match its metadata.");
     return record;
   }
-  read(id) {
+  read(code) {
     return serialized(async () => {
       await this.prepare();
-      return this.readCurrent(id);
+      return this.current(await this.scan(), code);
     });
   }
-  hasTask(id) {
+  async hasTask(code) {
+    try {
+      await this.read(code);
+      return true;
+    } catch (error) {
+      if (error instanceof TaskError && ["not_found", "not_configured"].includes(error.code)) return false;
+      throw error;
+    }
+  }
+  async resolveCode(code) {
     return serialized(async () => {
       await this.prepare();
-      if (!this.directory) return false;
-      try {
-        await this.readCurrent(id);
-        return true;
-      } catch (error) {
-        if (error instanceof TaskError && error.code === "not_found") return false;
-        throw error;
-      }
+      return taskByCode((await this.scan()).tasks, code);
     });
   }
-  create(input) {
+  /** Code allocation, renames and binding writes share a lock across DSH profiles. */
+  mutate(operation) {
     return serialized(async () => {
       await this.prepare();
       this.configured();
-      if (!object(input) || Object.keys(input).some((key) => !["title", "parent", "body", "summary", "code"].includes(key))) throw new TaskError("invalid_document", "Invalid create input.");
+      const store = this.shared;
+      const result = store ? await withBindingLock(store.directory, async () => {
+        const data = decodeBindings(await json(store.path));
+        const rows = data[this.directory] ?? {};
+        const before = JSON.stringify(rows);
+        const result2 = await operation(rows);
+        if (JSON.stringify(rows) !== before) {
+          if (Object.keys(rows).length) data[this.directory] = rows;
+          else delete data[this.directory];
+          await writeJson(store.path, data);
+          this.fingerprint = void 0;
+        }
+        return result2;
+      }) : await operation();
+      this.notify();
+      return result;
+    });
+  }
+  create(input) {
+    return this.mutate(async (rows) => {
+      if (!object2(input) || Object.keys(input).some((key) => !["title", "parent", "body", "summary", "code"].includes(key))) throw new TaskError("invalid_document", "Invalid create input.");
       if (input.code !== void 0 && typeof input.code !== "string") throw new TaskError("invalid_document", "Task code must be a string.");
       const state = await this.scan();
-      const parent = input.parent ?? null;
+      const container = this.parentRecord(input.parent ?? null, state);
+      const parent = container?.task.code ?? null;
       const siblings = state.tasks.filter((record) => record.task.parent === parent);
       const order = Math.max(-1, ...siblings.map((record) => record.task.order)) + 1;
-      const id = randomUUID();
       const body = input.body ?? "";
       const taskCode = allocateCodeForCreate(state.tasks.map((record) => record.task), parent, input.code);
       const task = {
-        id,
         title: input.title,
         code: taskCode,
         ...input.summary !== void 0 ? { summary: input.summary } : {},
@@ -2245,133 +2279,85 @@ var TaskFiles = class {
         body
       };
       validateTask(task);
-      this.validateParent(task, state);
       await this.assertDirectory();
-      const dirPath = await this.createFolder(task.title, task.id, this.baseDirOf(parent, state));
-      const meta = {
-        taskmd: 1,
-        id: task.id,
-        parent: task.parent,
-        order: task.order,
-        archived: task.archived,
-        code: taskCode,
-        ...task.summary !== void 0 ? { summary: task.summary } : {}
-      };
-      const rawMeta = serializeMeta(meta);
-      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
+      const dirPath = await this.createFolder(task.title, task.code, container?.path ?? this.directory);
+      const rawMeta = serializeMeta(task);
+      await atomicWrite(join2(dirPath, TASK_META_FILE), rawMeta);
       if (body.length > 0) {
-        await atomicWrite(join(dirPath, TASK_README_FILE), body);
+        await atomicWrite(join2(dirPath, TASK_README_FILE), body);
       }
       const created = {
         task: { ...task, title: basename(dirPath) },
-        version: versionOf(basename(dirPath), rawMeta, body),
+        version: versionOf(dirPath, parent, rawMeta, body),
         path: dirPath
       };
-      this.notify();
+      if (rows) delete rows[taskCodeKey(taskCode)];
       return created;
     });
   }
-  /** A child task folder lives inside its parent task folder; top-level tasks live in the tasks directory. */
-  baseDirOf(parent, state) {
-    if (parent === null) return this.directory;
-    const record = state.tasks.find((item) => item.task.id === parent);
-    if (!record) throw new TaskError("invalid_parent", `Parent ${parent} does not exist.`);
-    return record.path;
+  parentRecord(code, state) {
+    if (code === null) return;
+    try {
+      return taskByCode(state.tasks, code);
+    } catch (error) {
+      if (error instanceof TaskError && error.code === "task_not_found") throw new TaskError("invalid_parent", `Parent ${code} does not exist.`);
+      throw error;
+    }
   }
-  async createFolder(title, id, baseDir) {
-    const candidates = [taskFolderName(title), ...ID_LENGTHS.map((length) => taskFolderName(title, id, length))];
+  async createFolder(title, code, baseDir) {
+    const candidates = [taskFolderName(title), taskFolderName(title, code)];
     for (const folder of candidates) {
-      const dirPath = join(baseDir, folder);
+      const dirPath = join2(baseDir, folder);
       try {
-        await mkdir(dirPath, { mode: 493 });
+        await mkdir2(dirPath, { mode: 493 });
         return dirPath;
       } catch (error) {
-        if (code(error) !== "EEXIST") throw error;
+        if (fileErrorCode(error) !== "EEXIST") throw error;
       }
     }
     throw new TaskError("filename_conflict", "Could not find a unique task folder name.");
   }
-  validateParent(task, state) {
-    const message = parentError(task, [...state.tasks.filter((record) => record.task.id !== task.id).map((record) => record.task), task]);
-    if (message) throw new TaskError("invalid_parent", message);
-  }
-  async checkVersion(id, expectedVersion) {
-    return this.readCurrent(id, { version: expectedVersion });
-  }
-  /** Rename a task folder and keep it inside the folder of its current parent. */
-  async placeFolder(currentPath, title, id, baseDir) {
+  async placeFolder(currentPath, title, code, baseDir) {
     if (within(currentPath, baseDir)) throw new TaskError("invalid_parent", "A task folder cannot move inside itself.");
-    const candidates = [taskFolderName(title), ...ID_LENGTHS.map((length) => taskFolderName(title, id, length))];
+    const candidates = [taskFolderName(title), taskFolderName(title, code)];
     for (const folder of candidates) {
-      const target = join(baseDir, folder);
+      const target = join2(baseDir, folder);
       if (target === currentPath) return currentPath;
       try {
         await lstat(target);
         continue;
       } catch (error) {
-        if (code(error) !== "ENOENT") throw error;
+        if (fileErrorCode(error) !== "ENOENT") throw error;
       }
-      await rename(currentPath, target);
+      await rename2(currentPath, target);
       return target;
     }
     throw new TaskError("filename_conflict", "Could not find a unique task folder name.");
   }
-  update(id, changes, expectedVersion) {
-    return serialized(async () => {
-      await this.prepare();
+  update(code, changes, expectedVersion) {
+    return this.mutate(async (rows) => {
       validateChanges(changes);
-      const current = await this.checkVersion(id, expectedVersion);
-      const normalizedChanges = { ...changes };
-      let reallocateCode = false;
-      if (normalizedChanges.code !== void 0) {
-        if (typeof normalizedChanges.code !== "string") {
-          throw new TaskError("invalid_document", "Task code must be a string.");
-        }
-        const trimmed = normalizeTaskCode(normalizedChanges.code);
-        if (!trimmed) {
-          reallocateCode = true;
-          delete normalizedChanges.code;
-        } else {
-          validateTaskCode(trimmed);
-          normalizedChanges.code = trimmed;
-        }
-      }
-      const nextTask = { ...current.task, ...normalizedChanges };
-      if (reallocateCode) {
-        delete nextTask.code;
-      }
-      validateTask(nextTask);
       const state = await this.scan();
-      this.validateParent(nextTask, state);
-      if (reallocateCode || nextTask.code === void 0) {
-        const otherTasks = state.tasks.filter((record) => record.task.id !== id).map((record) => record.task);
-        nextTask.code = allocateCodeForCreate(otherTasks, nextTask.parent);
-        validateTask(nextTask);
-      } else if (changes.code !== void 0) {
-        assertUniqueExplicitCode(state.tasks.map((record) => record.task), nextTask.code, id);
-      }
+      const current = this.current(state, code, expectedVersion);
+      const nextTask = { ...current.task, ...changes };
+      validateTask(nextTask);
+      nextTask.code = normalizeTaskCode(nextTask.code);
+      assertUniqueExplicitCode(state.tasks.map((r) => r.task), nextTask.code, current.task.code);
+      const container = this.parentRecord(nextTask.parent, state);
+      nextTask.parent = container?.task.code ?? null;
+      const baseDir = container?.path ?? this.directory;
       let dirPath = current.path;
-      const baseDir = nextTask.parent === current.task.parent ? dirname(current.path) : this.baseDirOf(nextTask.parent, state);
-      if (baseDir !== dirname(current.path) || changes.title !== void 0 && changes.title !== current.task.title) {
-        dirPath = await this.placeFolder(current.path, nextTask.title, nextTask.id, baseDir);
+      if (baseDir !== dirname(current.path) || nextTask.title !== current.task.title) {
+        dirPath = await this.placeFolder(current.path, nextTask.title, nextTask.code, baseDir);
       }
-      const meta = {
-        taskmd: 1,
-        id: nextTask.id,
-        parent: nextTask.parent,
-        order: nextTask.order,
-        archived: nextTask.archived,
-        code: nextTask.code,
-        ...nextTask.summary !== void 0 ? { summary: nextTask.summary } : {}
-      };
-      const rawMeta = serializeMeta(meta);
-      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
+      const rawMeta = serializeMeta(nextTask);
+      await atomicWrite(join2(dirPath, TASK_META_FILE), rawMeta);
       const body = nextTask.body;
       if (changes.body !== void 0) {
-        const readmePath = join(dirPath, TASK_README_FILE);
+        const readmePath = join2(dirPath, TASK_README_FILE);
         if (body.length === 0) {
           await unlink(readmePath).catch((error) => {
-            if (code(error) !== "ENOENT") throw error;
+            if (fileErrorCode(error) !== "ENOENT") throw error;
           });
         } else {
           await atomicWrite(readmePath, body);
@@ -2379,82 +2365,81 @@ var TaskFiles = class {
       }
       const updated = {
         task: { ...nextTask, title: basename(dirPath) },
-        version: versionOf(basename(dirPath), rawMeta, body),
+        version: versionOf(dirPath, nextTask.parent, rawMeta, body),
         path: dirPath
       };
-      this.notify();
+      if (rows) {
+        const from = taskCodeKey(current.task.code);
+        const to = taskCodeKey(nextTask.code);
+        if (from !== to) {
+          if (rows[from]) rows[to] = rows[from];
+          else delete rows[to];
+          delete rows[from];
+        }
+        if (nextTask.archived) delete rows[to];
+      } else if (current.task.code !== nextTask.code) {
+        const from = taskCodeKey(current.task.code);
+        const data = await this.bindingData();
+        const key = this.bindingKey();
+        const items = data[key];
+        if (items?.some((item) => taskCodeKey(item.taskId) === from)) {
+          data[key] = items.map((item) => taskCodeKey(item.taskId) === from ? { ...item, taskId: nextTask.code } : item);
+          await writeJson(join2(this.localDirectory, "bindings.json"), data);
+        }
+      }
       return updated;
     });
   }
-  /** Deleting a task moves its folder and whole subtree into `<Home>/deleted/<timestamp>`. */
-  remove(id, expectedVersion) {
-    return serialized(async () => {
-      await this.prepare();
-      let current;
-      try {
-        current = await this.checkVersion(id, expectedVersion);
-      } catch (error) {
-        if (!(error instanceof TaskError) || error.code !== "not_found") throw error;
-        const data2 = await this.bindingData();
-        const key2 = this.bindingKey();
-        data2[key2] = (data2[key2] ?? []).filter((binding) => binding.taskId !== id);
-        await writeJson(join(this.localDirectory, "bindings.json"), data2);
-        this.notify();
-        return [id];
-      }
+  remove(code, expectedVersion) {
+    return this.mutate(async (rows) => {
       const state = await this.scan();
-      if (state.diagnostics.length) throw new TaskError("invalid_structure", "Resolve task diagnostics before deleting; descendants cannot be safely determined.", state.diagnostics);
-      const doomed = /* @__PURE__ */ new Set([id]);
-      for (let growing = true; growing; ) {
-        growing = false;
-        for (const record of state.tasks) {
-          if (record.task.parent !== null && doomed.has(record.task.parent) && !doomed.has(record.task.id)) {
-            doomed.add(record.task.id);
-            growing = true;
-          }
-        }
+      let root;
+      try {
+        root = this.current(state, code, expectedVersion);
+      } catch (error) {
+        if (!(error instanceof TaskError) || error.code !== "not_found" || state.diagnostics.length) throw error;
+        if (rows) delete rows[taskCodeKey(code)];
+        else await this.dropBindings(/* @__PURE__ */ new Set([code]));
+        return [code];
       }
-      const insideDoomed = /* @__PURE__ */ __name((record) => state.tasks.some((other) => other.path !== record.path && doomed.has(other.task.id) && within(other.path, record.path)), "insideDoomed");
-      for (let growing = true; growing; ) {
-        growing = false;
-        for (const record of state.tasks) {
-          if (!doomed.has(record.task.id) && insideDoomed(record)) {
-            doomed.add(record.task.id);
-            growing = true;
-          }
-        }
+      if (state.diagnostics.length) throw new TaskError("invalid_structure", "Resolve task diagnostics before deleting.", { diagnostics: state.diagnostics });
+      const subtree = state.tasks.filter((record) => within(root.path, record.path));
+      const doomed = new Set(subtree.map(({ task }) => task.code));
+      const keys = new Set(subtree.map(({ task }) => taskCodeKey(task.code)));
+      if (keys.size !== subtree.length || state.tasks.some((r) => !within(root.path, r.path) && keys.has(taskCodeKey(r.task.code)))) {
+        throw new TaskError("duplicate_code", "Resolve duplicate task codes before deleting.");
       }
-      const roots = state.tasks.filter((record) => doomed.has(record.task.id) && !insideDoomed(record));
-      const data = await this.bindingData();
-      const key = this.bindingKey();
-      data[key] = (data[key] ?? []).filter((binding) => !doomed.has(binding.taskId));
-      await this.checkVersion(id, expectedVersion);
-      const trash = await this.trashRoot();
-      for (const record of roots) await this.moveToTrash(record, trash);
-      await writeJson(join(this.localDirectory, "bindings.json"), data);
-      this.notify();
+      const commit = /* @__PURE__ */ __name(async () => {
+        const latest = await this.readFolderRecord(root.path, root.task.parent);
+        if (latest.version !== expectedVersion) throw new TaskError("version_conflict", "Task changed during deletion.");
+        await this.moveToTrash(root, await this.trashRoot());
+      }, "commit");
+      if (rows) {
+        await commit();
+        for (const key of keys) delete rows[key];
+      } else await this.dropBindings(doomed, commit);
       return [...doomed];
     });
   }
   /** The trash lives next to the task folders so a move stays on the same filesystem. */
   async trashRoot() {
-    const root = join(this.directory, DELETED_DIRECTORY);
-    await mkdir(root, { recursive: true, mode: 448 });
+    const root = join2(this.directory, DELETED_DIRECTORY);
+    await mkdir2(root, { recursive: true, mode: 448 });
     return root;
   }
-  /** Keep the task folder name; a previously deleted task with the same name gets its short ID appended. */
+  /** Keep the task folder name; a previously deleted task with the same name gets its code appended. */
   async moveToTrash(record, trash) {
     const name = basename(record.path);
-    const candidates = [name, `${name}--${record.task.id.slice(0, 8)}`, `${name}--${record.task.id.slice(0, 8)}-${randomUUID().slice(0, 4)}`];
+    const candidates = [name, `${name}--${record.task.code}`, `${name}--${record.task.code}-${randomBytes2(10).toString("hex").slice(0, 4)}`];
     for (const candidate of candidates) {
-      const target = join(trash, candidate);
+      const target = join2(trash, candidate);
       try {
         await lstat(target);
         continue;
       } catch (error) {
-        if (code(error) !== "ENOENT") throw error;
+        if (fileErrorCode(error) !== "ENOENT") throw error;
       }
-      await rename(record.path, target);
+      await rename2(record.path, target);
       return;
     }
     throw new TaskError("trash_unavailable", "Could not find a free name under deleted/.");
@@ -2466,22 +2451,88 @@ var TaskFiles = class {
   bindingKey() {
     return hash(this.directory);
   }
+  /** Profile-local legacy storage. Shared hosts never open this file. */
   async bindingData() {
-    const data = await json(join(this.localDirectory, "bindings.json")) ?? {};
-    if (!object(data)) throw new TaskError("invalid_local_data", "Bindings must be a JSON object.");
+    const data = await json(join2(this.localDirectory, "bindings.json")) ?? {};
+    if (!object2(data)) throw new TaskError("invalid_local_data", "Bindings must be a JSON object.");
     for (const [key, items] of Object.entries(data)) {
-      if (!/^[a-f0-9]{64}$/.test(key) || !Array.isArray(items) || items.some((item) => !object(item) || typeof item.taskId !== "string" || !UUID.test(item.taskId) || typeof item.sessionId !== "string" || !item.sessionId.trim() || typeof item.createdAt !== "string" || item.lastOpenedAt !== void 0 && typeof item.lastOpenedAt !== "string")) {
+      if (!/^[a-f0-9]{64}$/.test(key) || !Array.isArray(items) || items.some((item) => !object2(item) || typeof item.taskId !== "string" || !isValidTaskCode(item.taskId) || typeof item.sessionId !== "string" || !item.sessionId.trim() || typeof item.createdAt !== "string" || item.lastOpenedAt !== void 0 && typeof item.lastOpenedAt !== "string")) {
         throw new TaskError("invalid_local_data", "Invalid session bindings.");
       }
     }
     return data;
   }
+  mainSessions(code) {
+    return serialized(async () => {
+      await this.prepare();
+      if (!this.shared || !this.directory) return [];
+      if (code !== void 0) validateTaskCode(code);
+      const rows = decodeBindings(await json(this.shared.path))[this.directory];
+      if (!rows) return [];
+      const result = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const { task } of (await this.scan()).tasks) {
+        const key = taskCodeKey(task.code);
+        if (code !== void 0 && key !== taskCodeKey(code)) continue;
+        const row = rows[key];
+        if (!row) continue;
+        if (seen.has(key)) throw new TaskError("duplicate_code", `\u4EFB\u52A1\u4EE3\u53F7 ${key} \u91CD\u590D\u3002`);
+        seen.add(key);
+        if (!task.archived) result.push({ code: task.code, ...row, local: isLocal(this.shared.host, row) });
+      }
+      return result;
+    });
+  }
+  async mainTaskCode(id) {
+    assertSessionId(id);
+    return (await this.mainSessions()).find((row) => row.local && row.sessionId === id)?.code;
+  }
+  bindMain(code, sessionId, canReplace) {
+    return this.mutate(async (rows) => {
+      if (!rows || !this.shared) throw new TaskError("invalid_settings", "Main session storage is unavailable.");
+      assertSessionId(sessionId);
+      const { task } = taskByCode((await this.scan()).tasks, code);
+      if (task.archived) throw new TaskError("task_archived", "\u5DF2\u5F52\u6863\u4EFB\u52A1\u4E0D\u80FD\u5173\u8054\u4E3B\u4F1A\u8BDD\u3002");
+      const key = taskCodeKey(code);
+      const { host } = this.shared;
+      const previous = rows[key];
+      if (previous && canReplace && !canReplace({ code, ...previous, local: isLocal(host, previous) })) {
+        throw new TaskError("access_denied", "\u6CA1\u6709\u6743\u9650\u66F4\u6362\u6B64\u4EFB\u52A1\u7684\u4E3B\u4F1A\u8BDD\u3002");
+      }
+      for (const [other, row] of Object.entries(rows)) {
+        if (other !== key && isLocal(host, row) && row.sessionId === sessionId) delete rows[other];
+      }
+      rows[key] = { ...host, sessionId };
+    });
+  }
+  unbindMain(code, sessionId) {
+    return this.mutate(async (rows) => {
+      if (!rows || !this.shared) throw new TaskError("invalid_settings", "Main session storage is unavailable.");
+      validateTaskCode(code);
+      assertSessionId(sessionId);
+      const key = taskCodeKey(code);
+      const row = rows[key];
+      if (row?.sessionId === sessionId && isLocal(this.shared.host, row)) delete rows[key];
+    });
+  }
+  // The independent AGY sidecar keeps its profile-local list.
+  async dropBindings(tasks, commit) {
+    const doomedKeys = new Set([...tasks].map(taskCodeKey));
+    const data = await this.bindingData();
+    const key = this.bindingKey();
+    data[key] = (data[key] ?? []).filter((binding) => !doomedKeys.has(taskCodeKey(binding.taskId)));
+    await commit?.();
+    await writeJson(join2(this.localDirectory, "bindings.json"), data);
+  }
   bindings(taskId) {
     return serialized(async () => {
       await this.prepare();
       if (!this.directory) return [];
-      if (taskId !== void 0) validateId(taskId);
-      return ((await this.bindingData())[this.bindingKey()] ?? []).filter((item) => taskId === void 0 || item.taskId === taskId);
+      if (taskId !== void 0) validateTaskCode(taskId);
+      const targetKey = taskId !== void 0 ? taskCodeKey(taskId) : void 0;
+      return ((await this.bindingData())[this.bindingKey()] ?? []).filter(
+        (item) => targetKey === void 0 || taskCodeKey(item.taskId) === targetKey
+      );
     });
   }
   /** The Task that currently owns one Session in this Home, if any. */
@@ -2496,15 +2547,15 @@ var TaskFiles = class {
   bind(taskId, id) {
     return serialized(async () => {
       await this.prepare();
-      await this.readCurrent(taskId);
+      taskId = this.current(await this.scan(), taskId).task.code;
       assertSessionId(id);
       const data = await this.bindingData();
       const key = this.bindingKey();
       const items = data[key] ?? [];
       const previous = items.find((item) => item.sessionId === id);
-      if (previous?.taskId === taskId) return;
+      if (previous && taskCodeKey(previous.taskId) === taskCodeKey(taskId) && previous.taskId === taskId) return;
       data[key] = [...items.filter((item) => item.sessionId !== id), { taskId, sessionId: id, createdAt: (/* @__PURE__ */ new Date()).toISOString() }];
-      await writeJson(join(this.localDirectory, "bindings.json"), data);
+      await writeJson(join2(this.localDirectory, "bindings.json"), data);
       this.notify();
     });
   }
@@ -2512,12 +2563,13 @@ var TaskFiles = class {
     return serialized(async () => {
       await this.prepare();
       this.configured();
-      validateId(taskId);
+      validateTaskCode(taskId);
       assertSessionId(id);
+      const targetKey = taskCodeKey(taskId);
       const data = await this.bindingData();
       const key = this.bindingKey();
-      data[key] = (data[key] ?? []).filter((item) => item.taskId !== taskId || item.sessionId !== id);
-      await writeJson(join(this.localDirectory, "bindings.json"), data);
+      data[key] = (data[key] ?? []).filter((item) => taskCodeKey(item.taskId) !== targetKey || item.sessionId !== id);
+      await writeJson(join2(this.localDirectory, "bindings.json"), data);
       this.notify();
     });
   }
@@ -2530,15 +2582,15 @@ var TaskFiles = class {
       const binding = (data[this.bindingKey()] ?? []).find((item) => item.sessionId === id);
       if (!binding) return false;
       binding.lastOpenedAt = (/* @__PURE__ */ new Date()).toISOString();
-      await writeJson(join(this.localDirectory, "bindings.json"), data);
+      await writeJson(join2(this.localDirectory, "bindings.json"), data);
       this.notify();
       return true;
     });
   }
-  attachment(id, href) {
+  attachment(code, href) {
     return serialized(async () => {
       await this.prepare();
-      const task = await this.readCurrent(id);
+      const task = this.current(await this.scan(), code);
       if (typeof href !== "string" || !href) throw new TaskError("invalid_attachment", "Attachment must be a relative path.");
       let pathname;
       try {
@@ -2546,7 +2598,7 @@ var TaskFiles = class {
       } catch {
         throw new TaskError("invalid_attachment", "Invalid attachment path encoding.");
       }
-      if (!pathname || isAbsolute(pathname) || /^[a-z][a-z0-9+.-]*:/i.test(pathname) || /[\\\0]/.test(pathname)) {
+      if (!pathname || isAbsolute2(pathname) || /^[a-z][a-z0-9+.-]*:/i.test(pathname) || /[\\\0]/.test(pathname)) {
         throw new TaskError("invalid_attachment", "Attachment must be a relative path.");
       }
       const candidate = resolve(task.path, pathname);
@@ -2574,59 +2626,79 @@ var TaskFiles = class {
 
 // src/agy/cdp-composer.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import { homedir } from "node:os";
-import { join as join3 } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
 
-// src/core/prompt.ts
-function initialPrompt(record) {
-  return `\u4EFB\u52A1\uFF1A${record.task.title}
-\u4EFB\u52A1\u76EE\u5F55\uFF1A${record.path}
-\u8BF7\u5148\u9605\u8BFB\u8BE5\u76EE\u5F55\u4E0B\u7684 README.md \u4E0E\u5176\u4E2D\u7684\u6750\u6599\u3002`;
+// src/dsh/main-session-prompt.ts
+var DEFAULT_MAIN_SESSION_PROMPT = `\u4F60\u662F\u4EFB\u52A1\u300C{{code}} \xB7 {{title}}\u300D\u7684\u4E3B\u4F1A\u8BDD\uFF0C\u8D1F\u8D23\u957F\u671F\u63A8\u8FDB\u8BE5\u4EFB\u52A1\u3002
+\u4EFB\u52A1\u76EE\u5F55\uFF1A{{path}}
+
+- \u5982\u679C\u5DF2\u6709\u6B63\u6587\uFF0C\u5148\u8BFB README.md \u548C\u5FC5\u8981\u6750\u6599\uFF0C\u4E86\u89E3\u76EE\u6807\u3001\u8FDB\u5C55\u3001\u5DF2\u6709\u51B3\u7B56\u548C\u672A\u51B3\u95EE\u9898\uFF0C\u518D\u7ED3\u5408\u8FD9\u6B21\u7684\u8981\u6C42\u7EE7\u7EED\u3002
+- \u5982\u679C\u4EFB\u52A1\u8FD8\u662F\u7A7A\u7684\uFF0C\u6839\u636E\u5F53\u524D\u8BA8\u8BBA\u548C\u6211\u7684\u9700\u6C42\u5199\u597D\u4E00\u53E5\u8BDD\u6458\u8981\u548C\u7B80\u77ED\u6B63\u6587\uFF0C\u8BF4\u660E\u76EE\u6807\u3001\u5DF2\u77E5\u7EA6\u675F\u548C\u4E0B\u4E00\u6B65\u3002\u4FE1\u606F\u4E0D\u8DB3\u65F6\u5148\u95EE\u6211\u3002
+- \u4FDD\u6301\u72EC\u7ACB\u5224\u65AD\uFF0C\u4E3B\u52A8\u5206\u6790\u3001\u8D28\u7591\u548C\u8BA8\u8BBA\uFF0C\u5206\u6E05\u4E8B\u5B9E\u3001\u63D0\u8BAE\u548C\u5DF2\u786E\u8BA4\u7684\u51B3\u7B56\u3002
+- \u5728\u5DF2\u6709\u6388\u6743\u5185\u4E3B\u52A8\u63A8\u8FDB\u5DE5\u4F5C\uFF0C\u6309\u9700\u7EC4\u7EC7\u8C03\u7814\u3001\u6267\u884C\u548C\u72EC\u7ACB\u5BA1\u67E5\uFF0C\u6536\u56DE\u7ED3\u8BBA\u548C\u8BC1\u636E\u3002\u4E34\u65F6\u4F1A\u8BDD\u4E0D\u5173\u8054\u4EFB\u52A1\u3002
+- \u91CD\u8981\u51B3\u7B56\u786E\u8BA4\u3001\u9636\u6BB5\u6210\u679C\u4EA7\u751F\u6216\u5173\u952E\u4E8B\u5B9E\u53D8\u5316\u65F6\uFF0C\u4E3B\u52A8\u589E\u91CF\u66F4\u65B0\u4EFB\u52A1\u6750\u6599\uFF0C\u4FEE\u6B63\u8FC7\u65F6\u5185\u5BB9\uFF0C\u4FDD\u7559\u51B3\u7B56\u4F9D\u636E\u548C\u4EBA\u5DE5\u7F16\u8F91\u3002
+- \u4FDD\u6301\u6B63\u6587\u7B80\u6D01\uFF0C\u8BE6\u7EC6\u6750\u6599\u5355\u72EC\u5B58\u653E\u5E76\u7528\u76F8\u5BF9\u94FE\u63A5\u5F15\u7528\uFF0C\u8BA9\u6CA1\u6709\u804A\u5929\u5386\u53F2\u7684\u65B0\u4F1A\u8BDD\u4E5F\u80FD\u63A5\u624B\u3002
+- \u4E3B\u52A8\u6307\u51FA\u76EE\u6807\u504F\u79FB\u3001\u9057\u6F0F\u548C\u98CE\u9669\uFF0C\u9047\u5230\u9700\u8981\u6211\u51B3\u5B9A\u7684\u4E8B\u9879\u53CA\u65F6\u63D0\u51FA\u3002
+- \u4E0A\u4E0B\u6587\u8FC7\u957F\u5F71\u54CD\u5DE5\u4F5C\u8D28\u91CF\u65F6\uFF0C\u6574\u7406\u5DF2\u9A8C\u8BC1\u7684\u7ED3\u8BBA\u3001\u8BC1\u636E\u3001\u672A\u51B3\u95EE\u9898\u548C\u4E0B\u4E00\u6B65\uFF0C\u5EFA\u8BAE\u66F4\u6362\u4E3B\u4F1A\u8BDD\u3002\u7531\u6211\u624B\u52A8\u6539\u7ED1\u3002`;
+function mainSessionPrompt({ task, path }, template) {
+  if (!task.code) throw new Error("\u8BF7\u5148\u5728\u4EFB\u52A1\u8BBE\u7F6E\u4E2D\u586B\u5199\u4EE3\u53F7\uFF0C\u518D\u5173\u8054\u4E3B\u4F1A\u8BDD\u3002");
+  const fields = { code: task.code, title: task.title, path };
+  return (template?.trim() || DEFAULT_MAIN_SESSION_PROMPT).replace(
+    /\{\{(code|title|path)\}\}/g,
+    (_, key) => fields[key]
+  );
 }
-__name(initialPrompt, "initialPrompt");
+__name(mainSessionPrompt, "mainSessionPrompt");
+
+// src/ui/main-session.ts
+function bindingHost2(binding) {
+  if (binding.runtime === "agy") return "AGY";
+  return binding.profile ? `DSH \xB7 ${binding.profile}` : "DSH";
+}
+__name(bindingHost2, "bindingHost");
 
 // src/ui/shared.ts
 var import_react = __toESM(require_react(), 1);
-var compareTasks = /* @__PURE__ */ __name((a, b) => a.order - b.order || a.id.localeCompare(b.id), "compareTasks");
+var compareTasks = /* @__PURE__ */ __name((a, b) => a.order - b.order || a.code.localeCompare(b.code), "compareTasks");
 
 // src/ui/outline-model.ts
-function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", matcher) {
+function outlineRows(records, collapsed = /* @__PURE__ */ new Set(), showArchived = false, query = "", options = {}) {
   const tasks = records.map((record) => record.task);
-  const codes = resolveTaskCodes(tasks);
-  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const byCode = new Map(tasks.map((task) => [task.code, task]));
   const visible = tasks.filter((task) => {
     const seen = /* @__PURE__ */ new Set();
     let cursor = task;
-    while (cursor && !seen.has(cursor.id)) {
+    while (cursor && !seen.has(cursor.code)) {
       if (!showArchived && cursor.archived) return false;
-      seen.add(cursor.id);
-      cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
+      seen.add(cursor.code);
+      cursor = cursor.parent ? byCode.get(cursor.parent) : void 0;
     }
     return true;
   });
   const matching = /* @__PURE__ */ new Set();
   const needle = query.trim().toLocaleLowerCase();
-  const matches = matcher ?? ((task) => `${codes.get(task.id) ?? ""} ${task.title} ${task.id}`.toLocaleLowerCase().includes(needle));
-  for (const task of visible) if (matches(task, codes.get(task.id) ?? "")) {
+  const matches = options.matcher ?? ((task, code) => `${code} ${task.title}`.toLocaleLowerCase().includes(needle));
+  for (const task of visible) if (matches(task, task.code)) {
     let cursor = task;
-    while (cursor && !matching.has(cursor.id)) {
-      matching.add(cursor.id);
-      cursor = cursor.parent ? byId.get(cursor.parent) : void 0;
+    while (cursor && !matching.has(cursor.code)) {
+      matching.add(cursor.code);
+      cursor = cursor.parent ? byCode.get(cursor.parent) : void 0;
     }
   }
   const children = /* @__PURE__ */ new Map();
-  for (const task of visible) if (matching.has(task.id)) {
-    const parent = task.parent && byId.has(task.parent) ? task.parent : null;
+  for (const task of visible) if (matching.has(task.code)) {
+    const parent = task.parent && byCode.has(task.parent) ? task.parent : null;
     children.set(parent, [...children.get(parent) ?? [], task]);
   }
   const rows = [];
   const visited = /* @__PURE__ */ new Set();
   const visit = /* @__PURE__ */ __name((parent, depth) => {
     for (const task of (children.get(parent) ?? []).sort(compareTasks)) {
-      if (visited.has(task.id)) continue;
-      visited.add(task.id);
-      rows.push({ task, code: codes.get(task.id) ?? "", depth, hasChildren: !!children.get(task.id)?.length });
-      if (query || !collapsed.has(task.id)) visit(task.id, depth + 1);
+      if (visited.has(task.code)) continue;
+      visited.add(task.code);
+      rows.push({ task, code: task.code, depth, hasChildren: !!children.get(task.code)?.length });
+      if (query || !collapsed.has(task.code)) visit(task.code, depth + 1);
     }
   }, "visit");
   visit(null, 0);
@@ -2675,7 +2747,7 @@ function buildComposerInjectionScript() {
   var TASKMD_TAB_ID = 'sidecar__taskmd/taskmd__/';
   var seq = 0;
   var pendingCalls = new Map();
-  var cachedState = { tasks: [], taskCodes: {}, taskTitles: {}, bindings: [], sessionTitles: {} };
+  var cachedState = { tasks: [], taskCodes: {}, taskTitles: {}, taskOwners: {}, bindings: [], sessionTitles: {} };
   var cachedPrefs = { autoOpenSidePanel: false };
   var autoOpenedCids = new Set();
   var draftAutoOpened = false;
@@ -3065,7 +3137,7 @@ function buildComposerInjectionScript() {
     }
   }
 
-  function autoFillPrompt(anchor, taskId) {
+  function autoFillPrompt(anchor, taskId, expectCid) {
     var mySeq = ++latestFillSeq;
     fillQueue = fillQueue.then(async function () {
       try {
@@ -3073,7 +3145,12 @@ function buildComposerInjectionScript() {
         var res = await callBridge('getPrompt', { taskId: taskId });
         if (disposed || mySeq !== latestFillSeq) return;
         if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
-        if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
+        var liveCid = currentConversationId(anchor);
+        if (expectCid) {
+          if (liveCid !== expectCid) return;
+        } else if (liveCid || getPendingTaskId() !== taskId) {
+          return;
+        }
         var input = findComposerInput(anchor);
         if (!input) return;
         var current = readComposerText(input);
@@ -3129,10 +3206,12 @@ function buildComposerInjectionScript() {
           closeMenu();
           try {
             var res = await callBridge('create', cid ? { title: raw, sessionId: cid } : { title: raw });
-            if (!cid && res && res.task && res.task.id) {
-              setPendingTaskId(res.task.id);
-              updateAllPills();
-              void autoFillPrompt(anchor, res.task.id);
+            if (res && res.task && res.task.id) {
+              if (!cid) {
+                setPendingTaskId(res.task.id);
+                updateAllPills();
+              }
+              void autoFillPrompt(anchor, res.task.id, cid || '');
             }
             await refreshState();
           } catch (_) {}
@@ -3154,8 +3233,13 @@ function buildComposerInjectionScript() {
         if (!raw && typeof task.depth === 'number' && task.depth > 0) {
           btn.style.paddingLeft = (8 + Math.min(task.depth, 4) * 12) + 'px';
         }
-        if (task.path) {
-          btn.title = (cid && active && !selected) ? ('\u70B9\u51FB\u6539\u7ED1\u5230\u6B64\u4EFB\u52A1\\n' + task.path) : task.path;
+        var owner = cachedState.taskOwners && cachedState.taskOwners[task.id];
+        if (task.path || owner) {
+          var tipParts = [];
+          if (owner && !selected) tipParts.push('\u5F53\u524D\u4E3B\u4F1A\u8BDD\uFF1A' + owner + '\uFF08\u70B9\u51FB\u8986\u76D6\uFF09');
+          else if (cid && active && !selected) tipParts.push('\u70B9\u51FB\u6539\u7ED1\u5230\u6B64\u4EFB\u52A1');
+          if (task.path) tipParts.push(task.path);
+          btn.title = tipParts.join('\\n');
         }
         if (task.code) {
           var codeSpan = document.createElement('span');
@@ -3172,11 +3256,12 @@ function buildComposerInjectionScript() {
           closeMenu();
           if (cid) {
             await callBridge('bind', { taskId: task.id, sessionId: cid }).catch(function () {});
+            if (!selected) void autoFillPrompt(anchor, task.id, cid);
             await refreshState();
           } else {
             setPendingTaskId(task.id);
             updateAllPills();
-            void autoFillPrompt(anchor, task.id);
+            void autoFillPrompt(anchor, task.id, '');
           }
         });
         list.appendChild(btn);
@@ -3189,6 +3274,16 @@ function buildComposerInjectionScript() {
     if (active) {
       var clearWrap = document.createElement('div');
       clearWrap.className = 'taskmd-cp-clear';
+      var fillBtn = document.createElement('button');
+      fillBtn.type = 'button';
+      fillBtn.className = 'taskmd-cp-item';
+      fillBtn.textContent = '\u586B\u5165\u4E3B\u4F1A\u8BDD Prompt';
+      fillBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        closeMenu();
+        void autoFillPrompt(anchor, active.id, cid || '');
+      });
+      clearWrap.appendChild(fillBtn);
       var clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'taskmd-cp-item';
@@ -3792,7 +3887,7 @@ __name(buildComposerInjectionScript, "buildComposerInjectionScript");
 
 // src/agy/prefs.ts
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname as dirname2, join as join2 } from "node:path";
+import { dirname as dirname2, join as join3 } from "node:path";
 var DEFAULT_AGY_PREFS = {
   autoOpenSidePanel: false
 };
@@ -3805,7 +3900,7 @@ function normalizeAgyPrefs(raw, fallback = DEFAULT_AGY_PREFS) {
 }
 __name(normalizeAgyPrefs, "normalizeAgyPrefs");
 function createAgyPrefsStore(dataDir) {
-  const filePath = dataDir ? join2(dataDir, "agy-prefs.json") : void 0;
+  const filePath = dataDir ? join3(dataDir, "agy-prefs.json") : void 0;
   let current = { ...DEFAULT_AGY_PREFS };
   if (filePath && existsSync(filePath)) {
     try {
@@ -3835,8 +3930,8 @@ __name(createAgyPrefsStore, "createAgyPrefsStore");
 // src/agy/cdp-composer.ts
 function resolveDevToolsPortFile(env = process.env) {
   if (env.ANTIGRAVITY_CDP_PORT_FILE) return env.ANTIGRAVITY_CDP_PORT_FILE;
-  const userDataDir = env.ANTIGRAVITY_USER_DATA_DIR || (process.platform === "darwin" ? join3(homedir(), "Library", "Application Support", "Antigravity") : process.platform === "win32" ? join3(env.APPDATA || join3(homedir(), "AppData", "Roaming"), "Antigravity") : join3(env.XDG_CONFIG_HOME || join3(homedir(), ".config"), "Antigravity"));
-  return join3(userDataDir, "DevToolsActivePort");
+  const userDataDir = env.ANTIGRAVITY_USER_DATA_DIR || (process.platform === "darwin" ? join4(homedir2(), "Library", "Application Support", "Antigravity") : process.platform === "win32" ? join4(env.APPDATA || join4(homedir2(), "AppData", "Roaming"), "Antigravity") : join4(env.XDG_CONFIG_HOME || join4(homedir2(), ".config"), "Antigravity"));
+  return join4(userDataDir, "DevToolsActivePort");
 }
 __name(resolveDevToolsPortFile, "resolveDevToolsPortFile");
 function readDevToolsPort(portFile = resolveDevToolsPortFile()) {
@@ -3932,19 +4027,27 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     return getPrefs ? getPrefs() : { ...DEFAULT_AGY_PREFS };
   }
   if (action === "getState") {
-    const [state, bindings] = await Promise.all([files.state(), files.bindings()]);
-    const byId = new Map(state.tasks.map((item) => [item.task.id, item]));
+    const [state, rawBindings] = await Promise.all([
+      files.state(),
+      files.isShared ? files.mainSessions().then((rows) => rows.map(({ code, ...session }) => ({ taskId: code, ...session }))) : files.bindings()
+    ]);
+    const localBindings = rawBindings.filter((item) => item.local !== false);
+    const taskOwners = {};
+    for (const item of rawBindings) {
+      if (item.runtime) taskOwners[item.taskId] = bindingHost2(item);
+    }
+    const byCode = new Map(state.tasks.map((item) => [item.task.code, item]));
     const resolvedCodes = resolveTaskCodes(state.tasks.map((item) => item.task));
     const taskCodes = {};
     const taskTitles = {};
     for (const record of state.tasks) {
-      const code2 = resolvedCodes.get(record.task.id);
-      if (code2) taskCodes[record.task.id] = code2;
-      taskTitles[record.task.id] = record.task.title;
+      const code = resolvedCodes.get(record.task.code) ?? record.task.code;
+      taskCodes[record.task.code] = code;
+      taskTitles[record.task.code] = record.task.title;
     }
     const sessionTitles = {};
-    if (ls && bindings.length > 0) {
-      const boundIds = new Set(bindings.map((item) => item.sessionId));
+    if (ls && localBindings.length > 0) {
+      const boundIds = new Set(localBindings.map((item) => item.sessionId));
       const statuses = await ls.listConversations({ includeArchived: true, pageSize: 100 }).catch(() => []);
       for (const status of statuses) {
         if (boundIds.has(status.sessionId) && status.title) {
@@ -3963,15 +4066,16 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     }
     return {
       tasks: outlineRows(state.tasks).map((row) => ({
-        id: row.task.id,
+        id: row.task.code,
         title: row.task.title,
         code: row.code,
         depth: row.depth,
-        path: byId.get(row.task.id)?.path ?? ""
+        path: byCode.get(row.task.code)?.path ?? ""
       })),
       taskCodes,
       taskTitles,
-      bindings: bindings.map((item) => ({ taskId: item.taskId, sessionId: item.sessionId })),
+      taskOwners,
+      bindings: localBindings.map((item) => ({ taskId: item.taskId, sessionId: item.sessionId })),
       sessionTitles
     };
   }
@@ -3980,8 +4084,8 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     if (!taskId) throw new Error("taskId is required");
     const record = await files.read(taskId);
     return {
-      taskId: record.task.id,
-      prompt: initialPrompt(record),
+      taskId: record.task.code,
+      prompt: mainSessionPrompt(record),
       marker: record.path
     };
   }
@@ -3994,16 +4098,17 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
   }
   if (action === "create") {
     const title = typeof payload.title === "string" ? payload.title.trim() : "";
-    const code2 = typeof payload.code === "string" ? payload.code.trim() : "";
+    const code = typeof payload.code === "string" ? payload.code.trim() : "";
     const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
     if (!title) throw new Error("title is required");
-    const record = await files.create({ title, ...code2 ? { code: code2 } : {} });
+    const record = await files.create({ title, ...code ? { code } : {} });
     if (sessionId) {
-      await files.bind(record.task.id, sessionId);
+      if (files.isShared) await files.bindMain(record.task.code, sessionId);
+      else await files.bind(record.task.code, sessionId);
     }
     onMutated?.();
     return {
-      task: { id: record.task.id, title: record.task.title, code: record.task.code, path: record.path }
+      task: { id: record.task.code, title: record.task.title, code: record.task.code, path: record.path }
     };
   }
   if (action === "autoBind") {
@@ -4011,9 +4116,10 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
     const armedAt = typeof payload.armedAt === "number" && Number.isFinite(payload.armedAt) ? payload.armedAt : void 0;
     if (!taskId || !sessionId) throw new Error("taskId and sessionId are required");
-    const existing = await files.taskForSession(sessionId);
+    const existing = files.isShared ? await files.mainTaskCode(sessionId) : await files.taskForSession(sessionId);
     if (existing) {
-      return { bound: existing === taskId, skipped: existing !== taskId ? "already_bound" : void 0 };
+      const same = taskCodeKey(existing) === taskCodeKey(taskId);
+      return { bound: same, skipped: same ? void 0 : "already_bound" };
     }
     if (ls && armedAt !== void 0) {
       const conv = await ls.getConversation(sessionId).catch(() => void 0);
@@ -4021,7 +4127,8 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
         return { bound: false, skipped: "existing_session" };
       }
     }
-    await files.bind(taskId, sessionId);
+    if (files.isShared) await files.bindMain(taskId, sessionId);
+    else await files.bind(taskId, sessionId);
     onMutated?.();
     return { bound: true };
   }
@@ -4029,7 +4136,8 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
     const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
     if (!taskId || !sessionId) throw new Error("taskId and sessionId are required");
-    await files.bind(taskId, sessionId);
+    if (files.isShared) await files.bindMain(taskId, sessionId);
+    else await files.bind(taskId, sessionId);
     onMutated?.();
     return { bound: true };
   }
@@ -4037,7 +4145,8 @@ async function handleBridgeRequest(files, action, payload, onMutated, insertText
     const taskId = typeof payload.taskId === "string" ? payload.taskId.trim() : "";
     const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
     if (!taskId || !sessionId) throw new Error("taskId and sessionId are required");
-    await files.unbind(taskId, sessionId);
+    if (files.isShared) await files.unbindMain(taskId, sessionId);
+    else await files.unbind(taskId, sessionId);
     onMutated?.();
     return { unbound: true };
   }
@@ -4226,8 +4335,8 @@ __name(startCdpComposerBridge, "startCdpComposerBridge");
 import { execFile } from "node:child_process";
 import { existsSync as existsSync3, readdirSync } from "node:fs";
 import { request } from "node:http";
-import { homedir as homedir2 } from "node:os";
-import { join as join4 } from "node:path";
+import { homedir as homedir3 } from "node:os";
+import { join as join5 } from "node:path";
 
 // src/agy/dsh-ref.ts
 function dshSessionKey(profile, sessionId) {
@@ -4304,11 +4413,12 @@ function buildDshSessionRecap(profile, sessionId, raw, requestedTurns) {
   const turns = hasMore ? nonEmptyTurns.slice(-safeRequested) : nonEmptyTurns;
   const touchedFiles = Array.isArray(raw.touchedFiles) ? [...new Set(raw.touchedFiles.filter((item) => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim()))] : [];
   const lastSeq = typeof raw.lastSeq === "number" && Number.isFinite(raw.lastSeq) ? raw.lastSeq : void 0;
+  const taskId = cleanString(raw.taskCode) ?? cleanString(raw.taskId);
   return {
     profile: cleanString(raw.profile) ?? profile,
     sessionId: cleanString(raw.sessionId) ?? sessionId,
     ...cleanString(raw.title) ? { title: cleanString(raw.title) } : {},
-    ...cleanString(raw.taskId) ? { taskId: cleanString(raw.taskId) } : {},
+    ...taskId ? { taskId } : {},
     ...cleanString(raw.cwd) ? { cwd: cleanString(raw.cwd) } : {},
     ...cleanString(raw.model) ? { model: cleanString(raw.model) } : {},
     ...cleanString(raw.reasoningEffort) ? { reasoningEffort: cleanString(raw.reasoningEffort) } : {},
@@ -4336,13 +4446,13 @@ function compareProfiles(a, b) {
 __name(compareProfiles, "compareProfiles");
 function discoverDshSockets(options) {
   const env = options?.env ?? process.env;
-  const root = options?.dshHome ?? (env.DSH_HOME || join4(homedir2(), ".dsh"));
-  const profilesDir = join4(root, "profiles");
+  const root = options?.dshHome ?? (env.DSH_HOME || join5(homedir3(), ".dsh"));
+  const profilesDir = join5(root, "profiles");
   const seen = /* @__PURE__ */ new Map();
   const envProfile = env.DSH_PROFILE?.trim();
   const envProfileDir = env.DSH_PROFILE_DIR?.trim();
   if (envProfile && envProfileDir) {
-    const socketPath = join4(envProfileDir, "data", "taskmd", "control.sock");
+    const socketPath = join5(envProfileDir, "data", "taskmd", "control.sock");
     if (existsSync3(socketPath)) {
       seen.set(envProfile, socketPath);
     }
@@ -4352,7 +4462,7 @@ function discoverDshSockets(options) {
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
       if (seen.has(entry.name)) continue;
-      const socketPath = join4(profilesDir, entry.name, "data", "taskmd", "control.sock");
+      const socketPath = join5(profilesDir, entry.name, "data", "taskmd", "control.sock");
       if (existsSync3(socketPath)) {
         seen.set(entry.name, socketPath);
       }
@@ -4407,7 +4517,7 @@ function mapRawDshSession(profile, raw) {
   const interaction = pendingKindRaw || summary ? { kind: pendingKindRaw ?? pending2 ?? "question", summary: summary ?? "" } : void 0;
   const updatedAt = typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : void 0;
   const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : void 0;
-  const taskId = typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : void 0;
+  const taskId = typeof raw.taskCode === "string" && raw.taskCode.trim() ? raw.taskCode.trim() : typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId.trim() : void 0;
   const cwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : void 0;
   const model = typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : void 0;
   const reasoningEffort = typeof raw.reasoningEffort === "string" && raw.reasoningEffort.trim() ? raw.reasoningEffort.trim() : void 0;
@@ -4435,7 +4545,7 @@ function findDesktopAppPath() {
   if (process.platform !== "darwin") return void 0;
   const candidates = [
     "/Applications/DeepSeek Harness.app",
-    join4(homedir2(), "Applications", "DeepSeek Harness.app")
+    join5(homedir3(), "Applications", "DeepSeek Harness.app")
   ];
   return candidates.find((candidate) => existsSync3(candidate));
 }
@@ -4495,8 +4605,8 @@ function createDshControlClient(options) {
               sessions: sessions2
             };
           } catch (error) {
-            const code2 = error?.code;
-            const isOffline = code2 === "ENOENT" || code2 === "ECONNREFUSED";
+            const code = error?.code;
+            const isOffline = code === "ENOENT" || code === "ECONNREFUSED";
             return {
               profile: {
                 profile: target.profile,
@@ -4638,7 +4748,7 @@ async function defaultRevealPath(targetPath) {
 __name(defaultRevealPath, "defaultRevealPath");
 function errorPayload(error) {
   if (error instanceof TaskError) {
-    const status = error.code === "version_conflict" ? 409 : error.code === "not_found" ? 404 : 400;
+    const status = error.code === "version_conflict" ? 409 : error.code === "not_found" || error.code === "task_not_found" ? 404 : 400;
     return {
       status,
       contentType: "application/json",
@@ -4738,6 +4848,19 @@ function registerTaskmdSidecar(app, options) {
     return next;
   }));
   app.api("/api/tasks/read", wrap(async (data) => files.read(asString(data.id, "id"))));
+  const listBindings = /* @__PURE__ */ __name(async (taskId) => {
+    if (!files.isShared) return files.bindings(taskId);
+    const rows = await files.mainSessions(taskId);
+    return rows.map(({ code, ...session }) => ({ taskId: code, ...session }));
+  }, "listBindings");
+  const bindSession = /* @__PURE__ */ __name(async (taskId, sessionId) => {
+    if (files.isShared) await files.bindMain(taskId, sessionId);
+    else await files.bind(taskId, sessionId);
+  }, "bindSession");
+  const unbindSession = /* @__PURE__ */ __name(async (taskId, sessionId) => {
+    if (files.isShared) await files.unbindMain(taskId, sessionId);
+    else await files.unbind(taskId, sessionId);
+  }, "unbindSession");
   app.api("/api/tasks/create", wrap(async (data) => {
     const input = {
       title: asString(data.title, "title"),
@@ -4748,7 +4871,7 @@ function registerTaskmdSidecar(app, options) {
     };
     const record = await files.create(input);
     if (typeof data.sessionId === "string" && data.sessionId.trim()) {
-      await files.bind(record.task.id, data.sessionId.trim());
+      await bindSession(record.task.code, data.sessionId.trim());
     }
     bumpRevision();
     return record;
@@ -4781,24 +4904,25 @@ function registerTaskmdSidecar(app, options) {
     return { revealed: true, path: record.path };
   }));
   app.api("/api/bindings", wrap(async (data) => ({
-    bindings: await files.bindings(typeof data.taskId === "string" && data.taskId ? data.taskId : void 0)
+    bindings: await listBindings(typeof data.taskId === "string" && data.taskId ? data.taskId : void 0)
   })));
   app.api("/api/bind", wrap(async (data) => {
     const taskId = asString(data.taskId, "taskId");
     const sessionId = asString(data.sessionId, "sessionId");
-    await files.bind(taskId, sessionId);
+    await bindSession(taskId, sessionId);
     bumpRevision();
     return { bound: true };
   }));
   app.api("/api/unbind", wrap(async (data) => {
     const taskId = asString(data.taskId, "taskId");
     const sessionId = asString(data.sessionId, "sessionId");
-    await files.unbind(taskId, sessionId);
+    await unbindSession(taskId, sessionId);
     bumpRevision();
     return { unbound: true };
   }));
   app.api("/api/touch", wrap(async (data) => {
     const sessionId = asString(data.sessionId, "sessionId");
+    if (files.isShared) return { touched: false };
     const touched = await files.touch(sessionId);
     if (touched) bumpRevision();
     return { touched };
@@ -4806,9 +4930,9 @@ function registerTaskmdSidecar(app, options) {
   app.api("/api/sessions/statuses", wrap(async () => {
     const statuses = [...await ls.listConversations({ includeArchived: true, pageSize: 100 })];
     const seen = new Set(statuses.map((item) => item.sessionId));
-    const bindings = await files.bindings().catch(() => []);
+    const bindings = await listBindings().catch(() => []);
     const now = Date.now();
-    const missingIds = [...new Set(bindings.map((item) => item.sessionId))].filter((id) => !seen.has(id) && now - (missedLookups.get(id) ?? 0) >= 3e4);
+    const missingIds = [...new Set(bindings.filter((item) => item.local !== false).map((item) => item.sessionId))].filter((id) => !seen.has(id) && now - (missedLookups.get(id) ?? 0) >= 3e4);
     if (missingIds.length) {
       const resolved = await Promise.all(
         missingIds.map(async (id) => ({ id, status: await ls.getConversation(id).catch(() => void 0) }))
@@ -4853,8 +4977,8 @@ function registerTaskmdSidecar(app, options) {
 __name(registerTaskmdSidecar, "registerTaskmdSidecar");
 async function loadSidecarSdk() {
   const candidates = [
-    process.env.ANTIGRAVITY_APP_DATA_DIR && join5(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
-    join5(homedir3(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
+    process.env.ANTIGRAVITY_APP_DATA_DIR && join6(process.env.ANTIGRAVITY_APP_DATA_DIR, "lib", "node_modules", "sidecar_sdk", "index.mjs"),
+    join6(homedir4(), ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "index.mjs")
   ].filter((item) => Boolean(item));
   for (const candidate of candidates) {
     if (existsSync4(candidate)) {
@@ -4868,8 +4992,13 @@ __name(loadSidecarSdk, "loadSidecarSdk");
 async function startTaskmdSidecar() {
   const { SidecarApp } = await loadSidecarSdk();
   const app = new SidecarApp();
-  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join5(homedir3(), ".gemini", "antigravity", "plugin_data", "taskmd");
-  const files = new TaskFiles({ localDirectory: dataDir, pollIntervalMs: 1e4 });
+  const dataDir = process.env.ANTIGRAVITY_SIDECAR_DATA_DIR || join6(homedir4(), ".gemini", "antigravity", "plugin_data", "taskmd");
+  const files = new TaskFiles({
+    localDirectory: dataDir,
+    pollIntervalMs: 1e4,
+    bindingsDirectory: machineBindingsDirectory(),
+    runtime: "agy"
+  });
   await files.init();
   const prefs = createAgyPrefsStore(dataDir);
   let notifyPrefs;
@@ -4882,7 +5011,7 @@ async function startTaskmdSidecar() {
     ls,
     dsh,
     projectId: process.env.ANTIGRAVITY_PROJECT_ID || void 0,
-    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join5(sidecarDir, rel)), "readAsset"),
+    readAsset: /* @__PURE__ */ __name((rel) => readFileSync3(join6(sidecarDir, rel)), "readAsset"),
     prefs,
     onPrefsChanged: /* @__PURE__ */ __name((next) => notifyPrefs?.(next), "onPrefsChanged"),
     insertIntoComposer: /* @__PURE__ */ __name((text2, insertOpts) => composerInserter ? composerInserter(text2, insertOpts) : Promise.resolve({ inserted: false, reason: "bridge_unavailable" }), "insertIntoComposer")

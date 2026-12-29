@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { TaskFiles } from '../core/files.js';
-import { resolveTaskCodes } from '../core/codes.js';
-import { initialPrompt } from '../core/prompt.js';
+import { resolveTaskCodes, taskCodeKey } from '../core/codes.js';
+import { mainSessionPrompt } from '../dsh/main-session-prompt.js';
+import { bindingHost } from '../ui/main-session.js';
 import { outlineRows } from '../ui/outline-model.js';
 import { buildComposerInjectionScript } from './composer-script.js';
 import type { ConversationServiceClient } from './ls.js';
@@ -153,19 +154,29 @@ export async function handleBridgeRequest(
     return getPrefs ? getPrefs() : { ...DEFAULT_AGY_PREFS };
   }
   if (action === 'getState') {
-    const [state, bindings] = await Promise.all([files.state(), files.bindings()]);
-    const byId = new Map(state.tasks.map(item => [item.task.id, item]));
+    const [state, rawBindings] = await Promise.all([
+      files.state(),
+      files.isShared
+        ? files.mainSessions().then(rows => rows.map(({ code, ...session }) => ({ taskId: code, ...session })))
+        : files.bindings(),
+    ]);
+    const localBindings = rawBindings.filter(item => item.local !== false);
+    const taskOwners: Record<string, string> = {};
+    for (const item of rawBindings) {
+      if (item.runtime) taskOwners[item.taskId] = bindingHost(item);
+    }
+    const byCode = new Map(state.tasks.map(item => [item.task.code, item]));
     const resolvedCodes = resolveTaskCodes(state.tasks.map(item => item.task));
     const taskCodes: Record<string, string> = {};
     const taskTitles: Record<string, string> = {};
     for (const record of state.tasks) {
-      const code = resolvedCodes.get(record.task.id);
-      if (code) taskCodes[record.task.id] = code;
-      taskTitles[record.task.id] = record.task.title;
+      const code = resolvedCodes.get(record.task.code) ?? record.task.code;
+      taskCodes[record.task.code] = code;
+      taskTitles[record.task.code] = record.task.title;
     }
     const sessionTitles: Record<string, string> = {};
-    if (ls && bindings.length > 0) {
-      const boundIds = new Set(bindings.map(item => item.sessionId));
+    if (ls && localBindings.length > 0) {
+      const boundIds = new Set(localBindings.map(item => item.sessionId));
       const statuses = await ls.listConversations({ includeArchived: true, pageSize: 100 }).catch(() => []);
       for (const status of statuses) {
         if (boundIds.has(status.sessionId) && status.title) {
@@ -184,15 +195,16 @@ export async function handleBridgeRequest(
     }
     return {
       tasks: outlineRows(state.tasks).map(row => ({
-        id: row.task.id,
+        id: row.task.code,
         title: row.task.title,
         code: row.code,
         depth: row.depth,
-        path: byId.get(row.task.id)?.path ?? '',
+        path: byCode.get(row.task.code)?.path ?? '',
       })),
       taskCodes,
       taskTitles,
-      bindings: bindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })),
+      taskOwners,
+      bindings: localBindings.map(item => ({ taskId: item.taskId, sessionId: item.sessionId })),
       sessionTitles,
     };
   }
@@ -201,8 +213,8 @@ export async function handleBridgeRequest(
     if (!taskId) throw new Error('taskId is required');
     const record = await files.read(taskId);
     return {
-      taskId: record.task.id,
-      prompt: initialPrompt(record),
+      taskId: record.task.code,
+      prompt: mainSessionPrompt(record),
       marker: record.path,
     };
   }
@@ -220,11 +232,12 @@ export async function handleBridgeRequest(
     if (!title) throw new Error('title is required');
     const record = await files.create({ title, ...(code ? { code } : {}) });
     if (sessionId) {
-      await files.bind(record.task.id, sessionId);
+      if (files.isShared) await files.bindMain(record.task.code, sessionId);
+      else await files.bind(record.task.code, sessionId);
     }
     onMutated?.();
     return {
-      task: { id: record.task.id, title: record.task.title, code: record.task.code, path: record.path },
+      task: { id: record.task.code, title: record.task.title, code: record.task.code, path: record.path },
     };
   }
   if (action === 'autoBind') {
@@ -232,9 +245,10 @@ export async function handleBridgeRequest(
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
     const armedAt = typeof payload.armedAt === 'number' && Number.isFinite(payload.armedAt) ? payload.armedAt : undefined;
     if (!taskId || !sessionId) throw new Error('taskId and sessionId are required');
-    const existing = await files.taskForSession(sessionId);
+    const existing = files.isShared ? await files.mainTaskCode(sessionId) : await files.taskForSession(sessionId);
     if (existing) {
-      return { bound: existing === taskId, skipped: existing !== taskId ? 'already_bound' : undefined };
+      const same = taskCodeKey(existing) === taskCodeKey(taskId);
+      return { bound: same, skipped: same ? undefined : 'already_bound' };
     }
     if (ls && armedAt !== undefined) {
       const conv = await ls.getConversation(sessionId).catch(() => undefined);
@@ -242,7 +256,8 @@ export async function handleBridgeRequest(
         return { bound: false, skipped: 'existing_session' };
       }
     }
-    await files.bind(taskId, sessionId);
+    if (files.isShared) await files.bindMain(taskId, sessionId);
+    else await files.bind(taskId, sessionId);
     onMutated?.();
     return { bound: true };
   }
@@ -250,7 +265,8 @@ export async function handleBridgeRequest(
     const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
     if (!taskId || !sessionId) throw new Error('taskId and sessionId are required');
-    await files.bind(taskId, sessionId);
+    if (files.isShared) await files.bindMain(taskId, sessionId);
+    else await files.bind(taskId, sessionId);
     onMutated?.();
     return { bound: true };
   }
@@ -258,7 +274,8 @@ export async function handleBridgeRequest(
     const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
     if (!taskId || !sessionId) throw new Error('taskId and sessionId are required');
-    await files.unbind(taskId, sessionId);
+    if (files.isShared) await files.unbindMain(taskId, sessionId);
+    else await files.unbind(taskId, sessionId);
     onMutated?.();
     return { unbound: true };
   }

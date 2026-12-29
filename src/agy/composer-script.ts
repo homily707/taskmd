@@ -42,7 +42,7 @@ export function buildComposerInjectionScript(): string {
   var TASKMD_TAB_ID = 'sidecar__taskmd/taskmd__/';
   var seq = 0;
   var pendingCalls = new Map();
-  var cachedState = { tasks: [], taskCodes: {}, taskTitles: {}, bindings: [], sessionTitles: {} };
+  var cachedState = { tasks: [], taskCodes: {}, taskTitles: {}, taskOwners: {}, bindings: [], sessionTitles: {} };
   var cachedPrefs = { autoOpenSidePanel: false };
   var autoOpenedCids = new Set();
   var draftAutoOpened = false;
@@ -432,7 +432,7 @@ export function buildComposerInjectionScript(): string {
     }
   }
 
-  function autoFillPrompt(anchor, taskId) {
+  function autoFillPrompt(anchor, taskId, expectCid) {
     var mySeq = ++latestFillSeq;
     fillQueue = fillQueue.then(async function () {
       try {
@@ -440,7 +440,12 @@ export function buildComposerInjectionScript(): string {
         var res = await callBridge('getPrompt', { taskId: taskId });
         if (disposed || mySeq !== latestFillSeq) return;
         if (!res || typeof res.prompt !== 'string' || !res.prompt) return;
-        if (currentConversationId(anchor) || getPendingTaskId() !== taskId) return;
+        var liveCid = currentConversationId(anchor);
+        if (expectCid) {
+          if (liveCid !== expectCid) return;
+        } else if (liveCid || getPendingTaskId() !== taskId) {
+          return;
+        }
         var input = findComposerInput(anchor);
         if (!input) return;
         var current = readComposerText(input);
@@ -496,10 +501,12 @@ export function buildComposerInjectionScript(): string {
           closeMenu();
           try {
             var res = await callBridge('create', cid ? { title: raw, sessionId: cid } : { title: raw });
-            if (!cid && res && res.task && res.task.id) {
-              setPendingTaskId(res.task.id);
-              updateAllPills();
-              void autoFillPrompt(anchor, res.task.id);
+            if (res && res.task && res.task.id) {
+              if (!cid) {
+                setPendingTaskId(res.task.id);
+                updateAllPills();
+              }
+              void autoFillPrompt(anchor, res.task.id, cid || '');
             }
             await refreshState();
           } catch (_) {}
@@ -521,8 +528,13 @@ export function buildComposerInjectionScript(): string {
         if (!raw && typeof task.depth === 'number' && task.depth > 0) {
           btn.style.paddingLeft = (8 + Math.min(task.depth, 4) * 12) + 'px';
         }
-        if (task.path) {
-          btn.title = (cid && active && !selected) ? ('点击改绑到此任务\\n' + task.path) : task.path;
+        var owner = cachedState.taskOwners && cachedState.taskOwners[task.id];
+        if (task.path || owner) {
+          var tipParts = [];
+          if (owner && !selected) tipParts.push('当前主会话：' + owner + '（点击覆盖）');
+          else if (cid && active && !selected) tipParts.push('点击改绑到此任务');
+          if (task.path) tipParts.push(task.path);
+          btn.title = tipParts.join('\\n');
         }
         if (task.code) {
           var codeSpan = document.createElement('span');
@@ -539,11 +551,12 @@ export function buildComposerInjectionScript(): string {
           closeMenu();
           if (cid) {
             await callBridge('bind', { taskId: task.id, sessionId: cid }).catch(function () {});
+            if (!selected) void autoFillPrompt(anchor, task.id, cid);
             await refreshState();
           } else {
             setPendingTaskId(task.id);
             updateAllPills();
-            void autoFillPrompt(anchor, task.id);
+            void autoFillPrompt(anchor, task.id, '');
           }
         });
         list.appendChild(btn);
@@ -556,6 +569,16 @@ export function buildComposerInjectionScript(): string {
     if (active) {
       var clearWrap = document.createElement('div');
       clearWrap.className = 'taskmd-cp-clear';
+      var fillBtn = document.createElement('button');
+      fillBtn.type = 'button';
+      fillBtn.className = 'taskmd-cp-item';
+      fillBtn.textContent = '填入主会话 Prompt';
+      fillBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        closeMenu();
+        void autoFillPrompt(anchor, active.id, cid || '');
+      });
+      clearWrap.appendChild(fillBtn);
       var clearBtn = document.createElement('button');
       clearBtn.type = 'button';
       clearBtn.className = 'taskmd-cp-item';

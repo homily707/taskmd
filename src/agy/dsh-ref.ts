@@ -121,6 +121,7 @@ export interface RawDshHistoryRecord {
 export interface RawDshMessagesResponse {
   profile?: unknown;
   sessionId?: unknown;
+  taskCode?: unknown;
   taskId?: unknown;
   title?: unknown;
   cwd?: unknown;
@@ -224,11 +225,12 @@ export function buildDshSessionRecap(
 
   const lastSeq = typeof raw.lastSeq === 'number' && Number.isFinite(raw.lastSeq) ? raw.lastSeq : undefined;
 
+  const taskId = cleanString(raw.taskCode) ?? cleanString(raw.taskId);
   return {
     profile: cleanString(raw.profile) ?? profile,
     sessionId: cleanString(raw.sessionId) ?? sessionId,
     ...(cleanString(raw.title) ? { title: cleanString(raw.title) } : {}),
-    ...(cleanString(raw.taskId) ? { taskId: cleanString(raw.taskId) } : {}),
+    ...(taskId ? { taskId } : {}),
     ...(cleanString(raw.cwd) ? { cwd: cleanString(raw.cwd) } : {}),
     ...(cleanString(raw.model) ? { model: cleanString(raw.model) } : {}),
     ...(cleanString(raw.reasoningEffort) ? { reasoningEffort: cleanString(raw.reasoningEffort) } : {}),

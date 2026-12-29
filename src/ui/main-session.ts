@@ -25,12 +25,12 @@ export function mainSession(binding: TaskSessionBinding | undefined, statuses: M
   if (!binding) return;
   const status = bindingStatus(binding, statuses);
   const local = binding.local !== false;
-  const level = !status ? (local ? 'missing' : 'idle') : status.archived ? 'archived' : status.missing ? 'missing' : levelOf(status);
-  const label = !status ? (local ? '不可达' : '仅资料')
+  const level = !status ? (local ? 'missing' : 'remote') : status.archived ? 'archived' : status.missing ? 'missing' : levelOf(status);
+  const label = level === 'remote' ? '其他端' : !status ? '不可达'
     : status.archived ? '已归档' : status.missing ? '已失效' : levelLabels[level];
   const canOpen = local && !!status && !status.archived && !status.missing;
   const host = bindingHost(binding);
-  const hint = canOpen ? '打开主会话' : local ? '查看资料并重新指定主会话' : `查看资料，主会话在 ${host}`;
+  const hint = canOpen ? '打开主会话' : local ? '查看任务并重新指定主会话' : `查看任务，主会话在 ${host}`;
   return { binding, host, status, label, level, canOpen, hint };
 }
 
@@ -39,7 +39,7 @@ export async function checkMainSession(sessions: SessionCapability, expected: Ta
   const current = (await sessions.list(expected.taskId)).find(item => item.taskId === expected.taskId);
   if (!current || current.local === false || expected.local === false || current.sessionId !== expected.sessionId
     || current.runtime !== expected.runtime || current.profile !== expected.profile) {
-    throw new Error('主会话关联已变化，请查看最新的任务资料。');
+    throw new Error('主会话关联已变化，请查看最新的任务详情。');
   }
   if (!mainSession(current, sessions.statuses?.().get([current]) ?? new Map())?.canOpen) {
     throw new Error('主会话不可达，请重新指定。');
