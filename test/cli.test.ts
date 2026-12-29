@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { controlWorkspaces } from '../src/dsh/workspaces.js';
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 interface Call { method: string; path: string; query: Record<string, string>; body?: unknown }
@@ -89,7 +90,11 @@ test('create and ask default to the Home workspace and pin the profile before po
   const { root, calls, listen, run } = await fixture(t);
   const homeDirectory = join(root, 'Home link');
   await symlink(root, homeDirectory);
-  const workspaces = [{ id: 'unrelated', cwd: resolve('.') }, { id: 'home', cwd: await realpath(root) }];
+  const home = await realpath(root);
+  const workspaces = controlWorkspaces({
+    list: () => [{ id: 'unrelated', title: 'Other', defaultEnvironmentId: 'e1' }, { id: 'home', title: 'Home', defaultEnvironmentId: 'e2' }],
+    environments: { mainDirectory: id => id === 'e2' ? home : resolve('.') },
+  });
   let first = true;
   await listen('desktop', async ({ path, method }) => {
     if (path === '/v1/meta') {
@@ -121,21 +126,33 @@ test('explicit workspace overrides cwd for both commands without a Home lookup',
   assert.deepEqual(calls.map(c => c.body), [{ workspaceId: 'chosen' }, { workspaceId: 'chosen', prompt: 'go', idempotencyKey: 'r' }]);
 });
 
+test('control metadata preserves DSH 0.3 paths and handles an absent registry', () => {
+  assert.deepEqual(controlWorkspaces(undefined), []);
+  assert.deepEqual(controlWorkspaces({ list: () => [{ id: 'w', title: 'Home', path: '/home' }] }),
+    [{ id: 'w', title: 'Home', cwd: '/home' }]);
+});
+
 test('missing, unmatched and ambiguous Home never issue a write', async t => {
   const { root, calls, listen, run } = await fixture(t);
   const cwd = await realpath(root);
   const entries = [
     { homeDirectory: '', workspaces: [] },
     { homeDirectory: cwd, workspaces: [{ id: 'other', cwd: resolve('.') }] },
-    { homeDirectory: cwd, workspaces: [{ id: 'a', cwd }, { id: 'b', cwd }] },
+    { homeDirectory: cwd, workspaces: controlWorkspaces({
+      list: () => [{ id: 'a', title: 'A', defaultEnvironmentId: 'missing', path: cwd }],
+    }) },
+    { homeDirectory: cwd, workspaces: controlWorkspaces({
+      list: () => ['a', 'b'].map(id => ({ id, title: id, defaultEnvironmentId: `env-${id}` })),
+      environments: { mainDirectory: () => cwd },
+    }) },
   ];
   await listen('web', () => ({ profile: 'web', ...entries.shift() }));
-  for (const args of [['ask', '--prompt', 'go'], ['create'], ['ask', '--prompt', 'go']]) {
+  for (const args of [['ask', '--prompt', 'go'], ['create'], ['create'], ['ask', '--prompt', 'go']]) {
     const result = await run([...args, '--json']);
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.err).error.code, /^home_/);
   }
-  assert.deepEqual(calls.map(c => c.path), Array(3).fill('/v1/meta'));
+  assert.deepEqual(calls.map(c => c.path), Array(4).fill('/v1/meta'));
 });
 
 test('task filters, bindings and session actions use the right HTTP verbs and paths', async t => {

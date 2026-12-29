@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session';
 import { machineBindingsDirectory, TaskFiles } from '../core/files.js';
 import { checkBindingTarget, controlHandler, type Controller, type Services } from './control.js';
 import { startControlServer } from './control-server.js';
+import { controlWorkspaces, type WorkspaceRegistry } from './workspaces.js';
 import { TaskError, type Attachment, type CreateTaskInput, type HomeSettings, type MainSessionBinding, type State, type TaskChanges, type TaskRecord } from '../types.js';
 import type { TaskmdChange, TaskmdRemote, TaskmdFileError } from './remote.js';
 import { registerTaskTools } from './tools.js';
@@ -98,8 +99,7 @@ export default class TaskmdHost extends TypertRemoteService implements TaskmdRem
         },
         validateModel: model => (scope.get('llm') as { resolveCallConfig: Services['validateModel'] }).resolveCallConfig(model),
         workspaces() {
-          const registry = scope.get('workspaceRegistry') as { list(): { id: string; path: string; title: string }[] } | undefined;
-          return registry?.list().map(({ id, path, title }) => ({ id, cwd: path, title })) ?? [];
+          return controlWorkspaces(scope.get('workspaceRegistry') as WorkspaceRegistry | undefined);
         },
         archivedSessionIds: () => archivedSessionIds(scope),
         changes(id, seq) {
