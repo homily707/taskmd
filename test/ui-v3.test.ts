@@ -33,6 +33,7 @@ function fixture(records = [record('a')]) {
       const previous = await port.readTask(code);
       if (previous.version !== version) throw new TaskError('version_conflict', '文件已变化');
       const next = { ...previous, version: `v${Number(previous.version.slice(1)) + 1}`, task: { ...previous.task, ...changes } };
+      if (changes.archived) { await port.deleteTask(code, version); return next; }
       state = { ...state, tasks: state.tasks.map(item => item.task.code === code ? next : item) }; emit(); return next;
     },
     deleteTask: async (code, _version) => {
@@ -92,6 +93,8 @@ test('archived task rows are visually marked as archived', async t => {
   const archived = view.root.findAllByType('div').filter(node => rowClass(node).includes('taskmd-nav-row') && rowClass(node).includes('is-archived'));
   assert.equal(archived.length, 1);
   assert.match(text(archived[0]!), /Task old/);
+  await act(async () => f.external('old', { archived: false }));
+  assert.equal(view.root.findAllByProps({ type: 'checkbox' }).length, 0);
 });
 test('sibling order moves use a single numeric update', () => {
   const tasks = [record('a', { order: 0 }).task, record('b', { order: 10 }).task, record('c', { order: 20 }).task];
@@ -354,13 +357,12 @@ test('save completion after navigation preserves a newer draft reverted to origi
   assert.equal(f.state().tasks[0]!.task.body, '# Saved body');
 });
 
-test('Sidebar archives, restores and confirms cascade delete', async t => {
+test('Sidebar restores a legacy task and confirms cascade delete', async t => {
   const f = fixture([record('a'), record('child', { parent: 'a' })]);
   const capability = sessions({ list: async () => [owner('a', 'current')] });
   const view = await mount(t, createElement(TaskmdSidebar, { port: f.port, sessions: capability, sessionId: 'current', onOpenTask() {} }));
   assert.match(text(view.root), /Task a/);
-  await click(view, '归档任务');
-  assert.equal(f.state().tasks.find(item => item.task.code === 'a')!.task.archived, true);
+  await act(async () => f.external('a', { archived: true }));
   await click(view, '恢复任务');
   assert.equal(f.state().tasks.find(item => item.task.code === 'a')!.task.archived, false);
   await click(view, '删除（含 1 个子任务）');
@@ -510,15 +512,16 @@ test('right detail offers archive and a single Session entry', async t => {
   const f = fixture();
   const view = await mount(t, createElement(TaskmdDetailPanel, { port: f.port, sessions: sessions(), taskCode: 'a' }));
   assert.equal(view.root.findAllByType('button').filter(node => text(node) === '＋ 新建 Session').length, 0);
-  await click(view, '归档任务');
-  assert.equal(f.state().tasks[0]!.task.archived, true);
-  assert.match(text(view.root), /ARCHIVED TASK/);
   assert.ok(view.root.findAllByProps({ className: 'taskmd-editor-tabs' }).length);
   await click(view, '编辑正文');
   await body(view, 'updated body');
   assert.ok(view.root.findAllByProps({ className: 'taskmd-save-indicator is-dirty' }).length);
   await click(view, '保存正文');
   assert.equal(f.state().tasks[0]!.task.body, 'updated body');
+  await click(view, '归档任务');
+  assert.equal(f.state().tasks.length, 0);
+  assert.match(text(view.root), /archived\//);
+  assert.doesNotMatch(text(view.root), /恢复任务/);
 });
 
 test('unbound session promotes the binding form without changing the bound layout', async t => {

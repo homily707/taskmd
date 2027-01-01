@@ -144,7 +144,7 @@ export function TaskmdLeftSidebar({ port, sessions, wide, expandSidebar, onOpenT
     </div>
     <footer className="taskmd-left-footer">
       <div className="taskmd-left-footer-row">
-        <label className="taskmd-check taskmd-archive-toggle" title="显示已归档任务"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />已归档</label>
+        {state?.tasks.some(item => item.task.archived) && <label className="taskmd-check taskmd-archive-toggle" title="显示仍在原目录的旧归档任务"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />旧归档</label>}
         <p className="taskmd-home" title={state?.settings.homeDirectory}>Home · {homeName || '尚未配置'}</p>
       </div>
       <HomeConfiguration key={`${state?.settings.homeDirectory}:${state?.settings.tasksDirectory}`} settings={state?.settings ?? { homeDirectory: '', homeWorkspaceId: null, tasksDirectory: 'tasks' }} port={port} sessions={sessions} onChanged={refresh} />

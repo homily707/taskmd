@@ -174,7 +174,7 @@ export function TaskDetail({ record, state, port, sessions, sessionId, onChanged
         <h2 className="taskmd-detail-title" ref={heading} tabIndex={-1}>{record.task.title}</h2>
       </div>
       <div className="taskmd-detail-actions">
-        <button type="button" disabled={busy} onClick={() => run(() => port.updateTask(record.task.code, { archived: !record.task.archived }, record.version))}>
+        <button type="button" disabled={busy} title={record.task.archived ? '恢复原目录中的任务' : '将任务和子任务移入 archived/ 并解除全部会话关联'} onClick={() => run(() => port.updateTask(record.task.code, { archived: !record.task.archived }, record.version))}>
           {record.task.archived ? '恢复任务' : '归档任务'}
         </button>
         <button type="button" className="taskmd-danger" disabled={busy} onClick={() => setConfirming(true)}>
@@ -202,7 +202,7 @@ export function TaskmdDetailPanel({ port, sessions, taskCode, sessionId, onCodeC
   useEffect(() => setSelected(taskCode), [taskCode]);
   const record = state?.tasks.find(item => item.task.code.toUpperCase() === selected.toUpperCase());
   return <div className="taskmd-app taskmd-detail-panel"><style>{styles}</style>{error && <p role="alert">{error}</p>}{record && state ? <TaskDetail key={draftKey(state.settings, record.task.code)} record={record} state={state} port={port} sessions={sessions} sessionId={sessionId} onChanged={refresh}
-    onCodeChanged={code => { setSelected(code); onCodeChanged?.(code); }} /> : <p>{state ? '任务不存在或 Home 已切换。' : '正在读取任务…'}</p>}</div>;
+    onCodeChanged={code => { setSelected(code); onCodeChanged?.(code); }} /> : <p>{state ? '当前任务不在大纲中。已归档的任务可在任务目录下的 archived/ 中查看。' : '正在读取任务…'}</p>}</div>;
 }
 
 export function TaskmdSidebar({ port, sessions, sessionId, onOpenTask }: { port: TaskPort; sessions: SessionCapability; sessionId: string; onOpenTask(id: string): void }) {

@@ -186,6 +186,7 @@ export function TaskContextMenu({
         type="button"
         role="menuitem"
         data-task-menu-item
+        title={archived ? '恢复原目录中的任务' : '将任务和子任务移入 archived/ 并解除全部会话关联'}
         className="taskmd-task-menu-item"
         onClick={() => {
           onClose();

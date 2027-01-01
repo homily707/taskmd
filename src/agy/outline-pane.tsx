@@ -361,7 +361,8 @@ export function AgyOutlinePane({ port, sessions, dsh, sessionId, revealTask, get
     if (detailTaskId && state && !detailRecord) {
       setDetailTaskId(undefined);
     }
-  }, [detailTaskId, detailRecord, state]);
+    if (selected && state && !state.tasks.some(item => item.task.code === selected)) setSelected(undefined);
+  }, [detailTaskId, detailRecord, selected, state]);
 
   useEffect(() => {
     if (contextMenu && state && !contextMenuRecord) {

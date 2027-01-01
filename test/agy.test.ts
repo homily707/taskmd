@@ -490,6 +490,7 @@ test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, 
     updateTask: async (code, changes: TaskChanges) => {
       const prev = await port.readTask(code);
       const next = { ...prev, version: `${prev.version}+`, task: { ...prev.task, ...changes } };
+      if (changes.archived) { await port.deleteTask(code, prev.version); return next; }
       state = { ...state, tasks: state.tasks.map(item => item.task.code === code ? next : item) };
       emit();
       return next;
@@ -542,7 +543,8 @@ test('AgyOutlinePane opens detail view for sessionless tasks, archives/deletes, 
   assert.match(textOf(view.root), /Sessionless Task/);
   const archiveBtn = view.root.findAllByType('button').find(node => textOf(node) === '归档任务')!;
   await act(async () => { archiveBtn.props.onClick(); });
-  assert.equal(state.tasks[0]?.task.archived, true);
+  assert.doesNotMatch(textOf(view.root), /Sessionless Task|恢复任务/);
+  assert.equal(textOf(view.root.findByProps({ className: 'taskmd-count' })), '1');
 });
 
 test('composer injection script inserts prompt once even when editor commits asynchronously', async t => {

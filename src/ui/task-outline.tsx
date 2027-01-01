@@ -69,7 +69,7 @@ export function TaskOutline({
     <div className="taskmd-filters">
       <label className="taskmd-visually-hidden" htmlFor={`${ids}-search`}>搜索任务</label>
       <input id={`${ids}-search`} type="search" aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
-      <label className="taskmd-check"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />含归档</label>
+      {state.tasks.some(item => item.task.archived) && <label className="taskmd-check"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} />含旧归档</label>}
     </div>
     <details className="taskmd-create"><summary><span aria-hidden="true">＋</span> 新建任务</summary>
       <form onSubmit={event => {

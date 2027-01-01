@@ -13,6 +13,7 @@ const defaults: HomeSettings = { homeDirectory: '', homeWorkspaceId: null, tasks
 const INBOX_DIRECTORY = 'inbox';
 /** Deleted task folders move here, inside the tasks directory, instead of being removed. */
 export const DELETED_DIRECTORY = 'deleted';
+export const ARCHIVED_DIRECTORY = 'archived';
 export const TASK_META_FILE = '.task.json';
 export const TASK_README_FILE = 'README.md';
 const TASK_META_CONFLICT = /^\.task(?:\s*\(\d+\)|\s+\([^)]*conflict[^)]*\)|\.sync-conflict-[^/]+)\.json$/i;
@@ -59,9 +60,7 @@ function cleanFolderBase(title: string): string {
     .replace(/[. ]+$/g, '');
   const clipped = clipBytes(cleaned, MAX_TITLE_BYTES).replace(/[. ]+$/g, '');
   const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clipped)
-    || clipped === INBOX_DIRECTORY
-    || clipped === DELETED_DIRECTORY
-    || clipped.startsWith('.');
+    || !isTaskDirectoryName(clipped);
   return clipped && !reserved ? clipped : `_${clipped || 'task'}`;
 }
 export function taskFolderName(title: string, code?: string): string {
@@ -159,7 +158,7 @@ function parseMeta(raw: string): TaskMeta {
   };
 }
 function isTaskDirectoryName(name: string): boolean {
-  return Boolean(name) && !name.startsWith('.') && name !== INBOX_DIRECTORY && name !== DELETED_DIRECTORY;
+  return Boolean(name) && !name.startsWith('.') && name !== INBOX_DIRECTORY && name !== DELETED_DIRECTORY && name.toLowerCase() !== ARCHIVED_DIRECTORY;
 }
 
 export class TaskFiles {
@@ -518,22 +517,39 @@ export class TaskFiles {
       const container = this.parentRecord(nextTask.parent, state);
       nextTask.parent = container?.task.code ?? null;
       const baseDir = container?.path ?? this.directory;
+      const rawMeta = serializeMeta(nextTask);
+      const body = nextTask.body;
+      const save = async (path: string) => {
+        if (changes.body !== undefined) {
+          const readmePath = join(path, TASK_README_FILE);
+          if (body.length === 0) {
+            await unlink(readmePath).catch(error => { if (fileErrorCode(error) !== 'ENOENT') throw error; });
+          } else {
+            await atomicWrite(readmePath, body);
+          }
+        }
+        await atomicWrite(join(path, TASK_META_FILE), rawMeta);
+      };
       let dirPath = current.path;
+      // Editing a legacy in-place archive must not implicitly move it.
+      if (changes.archived === true) {
+        if (within(current.path, baseDir)) throw new TaskError('invalid_parent', 'A task folder cannot move inside itself.');
+        nextTask.parent = null;
+        const name = changes.title === undefined ? basename(current.path) : taskFolderName(nextTask.title);
+        await this.releaseSubtree(state, current, rows, async () => {
+          dirPath = await this.moveAside(current.path, ARCHIVED_DIRECTORY, name, nextTask.code);
+          try { await save(dirPath); }
+          catch (error) {
+            if (!(await exists(current.path))) await rename(dirPath, current.path);
+            throw error;
+          }
+        });
+        return { task: { ...nextTask, title: basename(dirPath) }, path: dirPath, version: versionOf(dirPath, null, rawMeta, body) };
+      }
       if (baseDir !== dirname(current.path) || nextTask.title !== current.task.title) {
         dirPath = await this.placeFolder(current.path, nextTask.title, nextTask.code, baseDir);
       }
-      const rawMeta = serializeMeta(nextTask);
-      await atomicWrite(join(dirPath, TASK_META_FILE), rawMeta);
-      const body = nextTask.body;
-      if (changes.body !== undefined) {
-        const readmePath = join(dirPath, TASK_README_FILE);
-        if (body.length === 0) {
-          await unlink(readmePath).catch(error => { if (fileErrorCode(error) !== 'ENOENT') throw error; });
-        } else {
-          await atomicWrite(readmePath, body);
-        }
-      }
-
+      await save(dirPath);
       const updated: TaskRecord = {
         task: { ...nextTask, title: basename(dirPath) },
         version: versionOf(dirPath, nextTask.parent, rawMeta, body),
@@ -573,43 +589,41 @@ export class TaskFiles {
         else await this.dropBindings(new Set([code]));
         return [code];
       }
-      if (state.diagnostics.length) throw new TaskError('invalid_structure', 'Resolve task diagnostics before deleting.', { diagnostics: state.diagnostics });
-      const subtree = state.tasks.filter(record => within(root.path, record.path));
-      const doomed = new Set(subtree.map(({ task }) => task.code));
-      const keys = new Set(subtree.map(({ task }) => taskCodeKey(task.code)));
-      if (keys.size !== subtree.length || state.tasks.some(r => !within(root.path, r.path) && keys.has(taskCodeKey(r.task.code)))) {
-        throw new TaskError('duplicate_code', 'Resolve duplicate task codes before deleting.');
-      }
-      const commit = async () => {
-        const latest = await this.readFolderRecord(root.path, root.task.parent);
-        if (latest.version !== expectedVersion) throw new TaskError('version_conflict', 'Task changed during deletion.');
-        await this.moveToTrash(root, await this.trashRoot());
-      };
-      if (rows) {
-        await commit();
-        for (const key of keys) delete rows[key];
-      } else await this.dropBindings(doomed, commit);
-      return [...doomed];
+      return this.releaseSubtree(state, root, rows, async () => {
+        await this.moveAside(root.path, DELETED_DIRECTORY, basename(root.path), root.task.code);
+      });
     });
   }
-  /** The trash lives next to the task folders so a move stays on the same filesystem. */
-  private async trashRoot(): Promise<string> {
-    const root = join(this.directory, DELETED_DIRECTORY);
-    await mkdir(root, { recursive: true, mode: 0o700 });
-    return root;
-  }
-  /** Keep the task folder name; a previously deleted task with the same name gets its code appended. */
-  private async moveToTrash(record: TaskRecord, trash: string): Promise<void> {
-    const name = basename(record.path);
-    const candidates = [name, `${name}--${record.task.code}`, `${name}--${record.task.code}-${randomBytes(10).toString('hex').slice(0, 4)}`];
-    for (const candidate of candidates) {
-      const target = join(trash, candidate);
-      try { await lstat(target); continue; }
-      catch (error) { if (fileErrorCode(error) !== 'ENOENT') throw error; }
-      await rename(record.path, target);
-      return;
+  private async releaseSubtree(state: State, root: TaskRecord, rows: MainSessions | undefined, move: () => Promise<void>): Promise<string[]> {
+    if (state.diagnostics.length) throw new TaskError('invalid_structure', 'Resolve task diagnostics before moving a subtree.', { diagnostics: state.diagnostics });
+    const subtree = state.tasks.filter(record => within(root.path, record.path));
+    const doomed = new Set(subtree.map(({ task }) => task.code));
+    const keys = new Set([...doomed].map(taskCodeKey));
+    if (keys.size !== subtree.length || state.tasks.some(r => !within(root.path, r.path) && keys.has(taskCodeKey(r.task.code)))) {
+      throw new TaskError('duplicate_code', 'Resolve duplicate task codes before moving a subtree.');
     }
-    throw new TaskError('trash_unavailable', 'Could not find a free name under deleted/.');
+    const commit = async () => {
+      const latest = await this.readFolderRecord(root.path, root.task.parent);
+      if (latest.version !== root.version) throw new TaskError('version_conflict', 'Task changed during move.');
+      await move();
+    };
+    if (rows) {
+      await commit();
+      for (const key of keys) delete rows[key];
+    } else await this.dropBindings(doomed, commit);
+    return [...doomed];
+  }
+  private async moveAside(path: string, directory: typeof DELETED_DIRECTORY | typeof ARCHIVED_DIRECTORY, name: string, code: string): Promise<string> {
+    const root = join(this.directory, directory);
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    if (!(await lstat(root)).isDirectory()) throw new TaskError('invalid_structure', `${directory}/ must be a real directory.`);
+    for (const candidate of [name, `${name}--${code}`, `${name}--${code}-${randomBytes(2).toString('hex')}`]) {
+      const target = join(root, candidate);
+      if (await exists(target)) continue;
+      await rename(path, target);
+      return target;
+    }
+    throw new TaskError(directory === DELETED_DIRECTORY ? 'trash_unavailable' : 'archive_unavailable', `Could not find a free name under ${directory}/.`);
   }
   /** Stable partition key for local state tied to the current task directory. */
   homeKey(): string { return this.directory ? this.bindingKey() : ''; }

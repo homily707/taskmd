@@ -16907,9 +16907,9 @@
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "taskmd-filters", children: [
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("label", { className: "taskmd-visually-hidden", htmlFor: `${ids}-search`, children: "\u641C\u7D22\u4EFB\u52A1" }),
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("input", { id: `${ids}-search`, type: "search", "aria-label": "\u641C\u7D22\u4EFB\u52A1", placeholder: "\u641C\u7D22\u4EFB\u52A1", value: query, onChange: (event) => setQuery(event.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("label", { className: "taskmd-check", children: [
+        state.tasks.some((item) => item.task.archived) && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("label", { className: "taskmd-check", children: [
           /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("input", { type: "checkbox", checked: archived, onChange: (event) => setArchived(event.target.checked) }),
-          "\u542B\u5F52\u6863"
+          "\u542B\u65E7\u5F52\u6863"
         ] })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { className: "taskmd-create", children: [
@@ -17670,7 +17670,7 @@
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "taskmd-detail-title", ref: heading, tabIndex: -1, children: record.task.title })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "taskmd-detail-actions", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, onClick: () => run(() => port.updateTask(record.task.code, { archived: !record.task.archived }, record.version)), children: record.task.archived ? "\u6062\u590D\u4EFB\u52A1" : "\u5F52\u6863\u4EFB\u52A1" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: busy, title: record.task.archived ? "\u6062\u590D\u539F\u76EE\u5F55\u4E2D\u7684\u4EFB\u52A1" : "\u5C06\u4EFB\u52A1\u548C\u5B50\u4EFB\u52A1\u79FB\u5165 archived/ \u5E76\u89E3\u9664\u5168\u90E8\u4F1A\u8BDD\u5173\u8054", onClick: () => run(() => port.updateTask(record.task.code, { archived: !record.task.archived }, record.version)), children: record.task.archived ? "\u6062\u590D\u4EFB\u52A1" : "\u5F52\u6863\u4EFB\u52A1" }),
           /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("button", { type: "button", className: "taskmd-danger", disabled: busy, onClick: () => setConfirming(true), children: [
             "\u5220\u9664",
             subtree > 1 ? `\uFF08\u542B ${subtree - 1} \u4E2A\u5B50\u4EFB\u52A1\uFF09` : ""
@@ -18151,6 +18151,7 @@
               type: "button",
               role: "menuitem",
               "data-task-menu-item": true,
+              title: archived ? "\u6062\u590D\u539F\u76EE\u5F55\u4E2D\u7684\u4EFB\u52A1" : "\u5C06\u4EFB\u52A1\u548C\u5B50\u4EFB\u52A1\u79FB\u5165 archived/ \u5E76\u89E3\u9664\u5168\u90E8\u4F1A\u8BDD\u5173\u8054",
               className: "taskmd-task-menu-item",
               onClick: () => {
                 onClose();
@@ -18474,7 +18475,8 @@
       if (detailTaskId && state && !detailRecord) {
         setDetailTaskId(void 0);
       }
-    }, [detailTaskId, detailRecord, state]);
+      if (selected && state && !state.tasks.some((item) => item.task.code === selected)) setSelected(void 0);
+    }, [detailTaskId, detailRecord, selected, state]);
     (0, import_react11.useEffect)(() => {
       if (contextMenu && state && !contextMenuRecord) {
         setContextMenu(void 0);

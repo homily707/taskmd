@@ -61,7 +61,7 @@ test('the code map stores only session coordinates and the last bind replaces bo
 });
 
 test('a task code change moves its link, archive and subtree deletion release it before reuse', async t => {
-  const { web, desktop } = await fixture(t);
+  const { web, desktop, saved } = await fixture(t);
   const parent = await web.create({ title: 'parent', code: 'A' });
   const child = await web.create({ title: 'child', parent: 'a' });
   assert.equal(child.task.code, 'A.1');
@@ -80,11 +80,14 @@ test('a task code change moves its link, archive and subtree deletion release it
   await web.create({ title: 'reuse', code: 'A' });
   assert.deepEqual(await web.mainSessions('A'), []);
   assert.equal((await web.read('A.1')).task.parent, 'New');
-  const archived = await web.update('NEW', { archived: true }, renamed.version);
-  await assert.rejects(desktop.bindMain('New', 'd'), { code: 'task_archived' });
-  const restored = await web.update('new', { archived: false }, archived.version);
+  await web.update('NEW', { archived: true }, renamed.version);
+  await assert.rejects(desktop.bindMain('New', 'd'), { code: 'task_not_found' });
+  assert.equal(await saved(), undefined);
   assert.equal(await desktop.mainTaskCode('d'), undefined);
-  assert.equal(await web.mainTaskCode('w'), 'A.1');
+  assert.equal(await web.mainTaskCode('w'), undefined);
+  const restored = await web.create({ title: 'parent', code: 'New' });
+  await web.create({ title: 'child', code: 'A.1', parent: 'New' });
+  await web.bindMain('A.1', 'w');
   await desktop.bindMain('New', 'd');
   assert.deepEqual((await web.remove('nEw', restored.version)).sort(), ['A.1', 'New']);
   assert.deepEqual(await web.mainSessions('New'), []);

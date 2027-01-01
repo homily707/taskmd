@@ -146,7 +146,7 @@ test('two instances serialize updates and JSON bindings without losing writes', 
   assert.equal((await files.bindings()).length, 2);
 });
 
-test('parent structure is enforced without state, cancellation, or archive cascades', async t => {
+test('parent structure is enforced and deletion cascades', async t => {
   const { files } = await fixture(t);
   const parent = await files.create({ title: 'Parent' });
   const child = await files.create({ title: 'Child', parent: parent.task.code });
@@ -154,18 +154,89 @@ test('parent structure is enforced without state, cancellation, or archive casca
   await assert.rejects(files.create({ title: 'Orphan', parent: 'Missing' }), errorCode('invalid_parent'));
   await assert.rejects(files.update(parent.task.code, { parent: grandchild.task.code }, parent.version), errorCode('invalid_parent'));
   await assert.rejects(files.update(child.task.code, { parent: child.task.code }, child.version), errorCode('invalid_parent'));
-  const done = await files.update(parent.task.code, { archived: true }, parent.version);
-  assert.deepEqual((await files.read(child.task.code)).task, child.task);
-  await files.create({ title: 'New child of archived done parent', parent: parent.task.code });
-  const restored = await files.update(parent.task.code, { archived: false }, done.version);
-  assert.equal((await files.read(child.task.code)).task.archived, false);
   await files.bind(child.task.code, 'session-child'); await files.bind(grandchild.task.code, 'session-grandchild');
-  const deleted = await files.remove(parent.task.code, restored.version);
-  assert.equal(deleted.length, 4);
+  const deleted = await files.remove(parent.task.code, parent.version);
+  assert.equal(deleted.length, 3);
   assert.ok(deleted.includes(parent.task.code) && deleted.includes(child.task.code) && deleted.includes(grandchild.task.code));
   await assert.rejects(files.read(parent.task.code), errorCode('not_found'));
   await assert.rejects(files.read(child.task.code), errorCode('not_found'));
   assert.deepEqual(await files.bindings(), []);
+});
+
+test('archive moves a complete subtree, frees codes and removes only its local bindings', async t => {
+  const { files, home, settings } = await fixture(t);
+  await files.configure({ ...settings, tasksDirectory: 'notes/work' });
+  await files.create({ title: 'Keep', code: 'K' });
+  const root = await files.create({ title: 'Project', code: 'P', parent: 'K' });
+  await files.create({ title: 'Child', code: 'C', parent: 'P' });
+  const leaf = await files.create({ title: 'Leaf', code: 'L', parent: 'C', body: 'notes' });
+  await writeFile(join(leaf.path, 'asset'), 'material');
+  for (const code of ['K', 'P', 'C', 'L']) await files.bind(code, `session-${code}`);
+  await files.bind('c', 'second');
+  const archived = await files.update('p', { archived: true }, root.version);
+  assert.equal(archived.path, join(await realpath(home), 'notes/work/archived/Project'));
+  assert.equal(archived.task.parent, null);
+  assert.equal((await readMeta(archived.path)).archived, true);
+  assert.equal((await readMeta(join(archived.path, 'Child'))).archived, false);
+  assert.equal(await readFile(join(archived.path, 'Child/Leaf/asset'), 'utf8'), 'material');
+  await assert.rejects(lstat(root.path), { code: 'ENOENT' });
+  assert.deepEqual((await files.bindings()).map(b => b.taskId), ['K']);
+  assert.deepEqual((await files.state()).tasks.map(r => r.task.code), ['K']);
+  await assert.rejects(files.create({ title: 'Orphan', parent: 'P' }), errorCode('invalid_parent'));
+  for (const code of ['P', 'C', 'L']) await files.create({ title: code, code });
+  assert.deepEqual((await files.state()).diagnostics, []);
+});
+
+test('archive never overwrites names and skips even metadata on archived/ itself', async t => {
+  const { files, home } = await fixture(t);
+  const archive = join(home, 'tasks/archived');
+  await mkdir(archive);
+  await writeMeta(archive, { code: 'X' });
+  for (const [i, pattern] of [/^Same$/, /^Same--X$/, /^Same--X-[a-f0-9]{4}$/].entries()) {
+    const task = await files.create({ title: 'Same', code: 'X', body: String(i) });
+    const moved = await files.update('X', { archived: true }, task.version);
+    assert.match(basename(moved.path), pattern);
+    assert.equal(await readFile(join(moved.path, TASK_README_FILE), 'utf8'), String(i));
+  }
+  assert.equal(await readFile(join(archive, 'Same', TASK_README_FILE), 'utf8'), '0');
+  assert.deepEqual((await files.state()).tasks, []);
+});
+
+test('reserved archive names are escaped on create, parent rename and child move', async t => {
+  const { files } = await fixture(t);
+  const root = await files.create({ title: 'Root', code: 'R' });
+  await files.create({ title: 'Child', parent: 'R', code: 'C' });
+  const renamed = await files.update('R', { title: 'archived' }, root.version);
+  assert.equal(basename(renamed.path), '_archived');
+  const child = await files.read('C');
+  const moved = await files.update('C', { parent: null, title: 'archived' }, child.version);
+  assert.equal(basename(moved.path), '_archived--C');
+  assert.equal((await files.create({ title: 'Archived', parent: 'C' })).task.title, '_Archived');
+  assert.equal((await files.state()).tasks.length, 3);
+});
+
+test('legacy archives remain restorable in place and explicit archive moves them', async t => {
+  const { files } = await fixture(t);
+  const old = await files.create({ title: 'Old', code: 'OLD' });
+  await writeMeta(old.path, { code: 'OLD', archived: true });
+  const edited = await files.update('OLD', { summary: 'legacy' }, (await files.read('OLD')).version);
+  assert.equal(edited.path, old.path);
+  assert.equal(edited.task.archived, true);
+  const restored = await files.update('OLD', { archived: false }, edited.version);
+  assert.equal((await readMeta(old.path)).archived, false);
+  await assert.rejects(files.update('OLD', { archived: true }, edited.version), errorCode('version_conflict'));
+  await files.update('OLD', { archived: true }, restored.version);
+  assert.equal(await files.hasTask('OLD'), false);
+});
+
+test('archive rejects a symlink destination before changing metadata or bindings', async t => {
+  const { files, home, root } = await fixture(t);
+  const task = await files.create({ title: 'Keep', code: 'K' });
+  await files.bind('K', 'session');
+  await symlink(root, join(home, 'tasks/archived'), 'junction');
+  await assert.rejects(files.update('K', { archived: true }, task.version), errorCode('invalid_structure'));
+  assert.equal((await files.read('K')).version, task.version);
+  assert.equal(await files.taskForSession('session'), 'K');
 });
 
 test('code alone defines a task, and versions cannot be reused across Homes', async t => {
